@@ -308,6 +308,7 @@ export interface MotionRenderOptions {
     plan: MotionPlanData;
     audioUrl?: string | null;
     audioDurationMs?: number;
+    syncOffsetMs?: number;
     showSubtitle: boolean;
     subtitleStyle?: SubtitleCanvasStyle;
     kineticConfig?: KineticStyleConfig;
@@ -364,6 +365,8 @@ export async function renderMotionToMp4(options: MotionRenderOptions): Promise<B
             : [];
         const subStyle = options.subtitleStyle ?? DEFAULT_SUBTITLE_STYLE;
 
+        const syncOffsetMs = options.syncOffsetMs ?? 0;
+
         return await encodeWithHardwareAndSoftwareFallback({
             width,
             height,
@@ -374,7 +377,8 @@ export async function renderMotionToMp4(options: MotionRenderOptions): Promise<B
             signal: options.signal,
             onProgress: options.onProgress,
             renderFrame: (ctx, frameIdx, w, h) => {
-                const timeMs = (frameIdx / fps) * 1000;
+                const rawTimeMs = (frameIdx / fps) * 1000;
+                const timeMs = Math.max(0, Math.min(totalMs, rawTimeMs + syncOffsetMs));
                 const scene =
                     renderPlan.scenes.find((s) => timeMs >= s.start_ms && timeMs < s.start_ms + s.duration_ms) ??
                     renderPlan.scenes[renderPlan.scenes.length - 1];

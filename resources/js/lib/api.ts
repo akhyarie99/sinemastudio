@@ -131,7 +131,7 @@ export const api = {
         file: File,
         durationMs: number,
         scriptText?: string,
-    ): Promise<{ asset_uuid: string; audio_url: string; duration_ms: number }> {
+    ): Promise<{ asset_uuid: string; audio_url: string; duration_ms: number; plan?: Record<string, unknown> | null }> {
         const form = new FormData();
         form.append('audio', file);
         form.append('duration_ms', String(Math.round(durationMs)));

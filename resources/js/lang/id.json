@@ -236,7 +236,8 @@
     "kinetic_fx_watermark": "Watermark Raksasa",
     "kinetic_fx_letterbox": "Letterbox & HUD",
     "kinetic_fx_glow": "Neon Glow",
-    "kinetic_fx_shake": "Camera Punch"
+    "kinetic_fx_shake": "Camera Punch",
+    "sync_offset_label": "Kalibrasi Timing Voice ({ms} ms)"
   },
   "video_ai": {
     "change_niche": "← Ganti Niche",

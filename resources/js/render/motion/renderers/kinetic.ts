@@ -416,6 +416,35 @@ function drawCorner3DScene(
     ctx.restore();
 }
 
+function computeBeatTiming(
+    beats: string[][],
+    progress: number,
+): { beatIdx: number; beatProgress: number } {
+    const weights = beats.map((beat) => {
+        const joined = beat.join(' ');
+        const commas = (joined.match(/[,;:]/g) ?? []).length;
+        const ends = (joined.match(/[.!?…]/g) ?? []).length;
+        return Math.max(4, joined.length + commas * 6 + ends * 14);
+    });
+    const total = weights.reduce((a, b) => a + b, 0) || 1;
+    const target = Math.max(0, Math.min(1, progress)) * total;
+
+    let acc = 0;
+    for (let i = 0; i < beats.length; i++) {
+        const nextAcc = acc + weights[i];
+        if (target <= nextAcc || i === beats.length - 1) {
+            const span = Math.max(1, weights[i]);
+            return {
+                beatIdx: i,
+                beatProgress: Math.max(0, Math.min(1, (target - acc) / span)),
+            };
+        }
+        acc = nextAcc;
+    }
+
+    return { beatIdx: 0, beatProgress: 0 };
+}
+
 export const drawKineticTypographyScene: MotionDrawFn = (ctx, t, scene, plan, w, h) => {
     const cfg = mergeConfig(plan.kinetic, plan.palette.accent);
     const bgRgb = hexToRgb(cfg.bgColor);
@@ -445,9 +474,9 @@ export const drawKineticTypographyScene: MotionDrawFn = (ctx, t, scene, plan, w,
             ? chunkIntoBeats(words, isPortrait ? 5 : 6, isPortrait ? 28 : 34)
             : chunkIntoBeats(words, 3, isPortrait ? 18 : 24);
 
-    const rawBeatIdx = Math.min(beats.length - 1, Math.floor(progress * beats.length));
-    const beatSlice = 1 / Math.max(1, beats.length);
-    const beatProgress = Math.max(0, Math.min(1, (progress - rawBeatIdx * beatSlice) / beatSlice));
+    const timing = computeBeatTiming(beats, progress);
+    const rawBeatIdx = timing.beatIdx;
+    const beatProgress = timing.beatProgress;
 
     const currentBeat = beats[rawBeatIdx] ?? ['SINEMA', 'STUDIO'];
     const prevBeat = rawBeatIdx > 0 ? beats[rawBeatIdx - 1] : null;

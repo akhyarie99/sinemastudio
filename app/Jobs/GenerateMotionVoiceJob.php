@@ -117,6 +117,7 @@ final class GenerateMotionVoiceJob implements ShouldQueue
                     'asset_uuid' => $asset->uuid,
                     'audio_url' => $assetService->signedUrl($asset),
                     'duration_ms' => $audio->durationMs,
+                    'plan' => ! empty($planData['scenes']) ? $planData : null,
                 ],
                 'finished_at' => now(),
             ])->save();

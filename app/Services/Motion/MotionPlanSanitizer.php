@@ -313,9 +313,13 @@ final class MotionPlanSanitizer
         $totalWeight = 0;
 
         foreach ($scenes as $scene) {
-            $words = max(1, str_word_count((string) ($scene['narration'] ?? '')));
-            $weights[] = $words;
-            $totalWeight += $words;
+            $narration = trim((string) ($scene['narration'] ?? ''));
+            $chars = mb_strlen((string) preg_replace('/\s+/', ' ', $narration));
+            $commas = substr_count($narration, ',') + substr_count($narration, ';') + substr_count($narration, ':');
+            $ends = (int) preg_match_all('/[.!?…]/u', $narration);
+            $effort = max(1, $chars + ($commas * 6) + ($ends * 14));
+            $weights[] = $effort;
+            $totalWeight += $effort;
         }
 
         $cursor = 0;

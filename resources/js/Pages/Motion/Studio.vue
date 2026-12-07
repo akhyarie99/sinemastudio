@@ -27,6 +27,7 @@ interface ProjectProp {
         motion_script?: string;
         show_subtitle?: boolean;
         director_note?: string;
+        sync_offset_ms?: number;
         kinetic_config?: Partial<KineticStyleConfig>;
     } | null;
     motion_style: { slug: string; name: string; renderer: string } | null;
@@ -56,6 +57,7 @@ const styleNote = ref(props.project.voice_style_note ?? '');
 const orientation = ref<'9:16' | '16:9'>(props.project.aspect_ratio === '16:9' ? '16:9' : '9:16');
 const showSubtitle = ref<boolean>(props.project.render_settings?.show_subtitle ?? true);
 const directorNote = ref(props.project.render_settings?.director_note ?? '');
+const syncOffsetMs = ref<number>(props.project.render_settings?.sync_offset_ms ?? 0);
 
 const audioUrl = ref<string | null>(props.audio_url);
 const audioDurationMs = ref<number>(props.project.motion_plan?.audio_duration_ms ?? 0);
@@ -196,15 +198,16 @@ function drawPreviewFrame(): void {
         canvas.height = h;
     }
 
+    const effectiveMs = Math.max(0, Math.min(totalDurationMs.value, playheadMs.value + syncOffsetMs.value));
     const scene =
-        plan.value.scenes.find((s) => playheadMs.value >= s.start_ms && playheadMs.value < s.start_ms + s.duration_ms) ??
+        plan.value.scenes.find((s) => effectiveMs >= s.start_ms && effectiveMs < s.start_ms + s.duration_ms) ??
         plan.value.scenes[0];
 
     if (!scene) {
         return;
     }
 
-    const localSec = Math.max(0, (playheadMs.value - scene.start_ms) / 1000);
+    const localSec = Math.max(0, (effectiveMs - scene.start_ms) / 1000);
     const drawPlan: MotionPlanData =
         rendererKey.value === 'kinetic'
             ? { ...plan.value, kinetic: kineticConfig.value }
@@ -214,9 +217,9 @@ function drawPreviewFrame(): void {
 
     if (showSubtitle.value) {
         const chunks = splitIntoSubtitleChunks(scene.subtitle || scene.narration, scene.duration_ms, scene.start_ms);
-        const chunk = chunks.find((c) => playheadMs.value >= c.startMs && playheadMs.value < c.endMs) ?? null;
+        const chunk = chunks.find((c) => effectiveMs >= c.startMs && effectiveMs < c.endMs) ?? null;
         if (chunk) {
-            const ratio = (playheadMs.value - chunk.startMs) / Math.max(1, chunk.endMs - chunk.startMs);
+            const ratio = (effectiveMs - chunk.startMs) / Math.max(1, chunk.endMs - chunk.startMs);
             drawSubtitle(ctx, w, h, chunk, DEFAULT_SUBTITLE_STYLE, 'bottom', 'medium', ratio);
         }
     }
@@ -231,7 +234,11 @@ function tickPreview(ts: number): void {
     }
     const delta = ts - lastFrameTs;
     lastFrameTs = ts;
-    playheadMs.value += delta;
+    if (audioElRef.value && audioUrl.value && !audioElRef.value.paused && !audioElRef.value.ended) {
+        playheadMs.value = Math.round(audioElRef.value.currentTime * 1000);
+    } else {
+        playheadMs.value += delta;
+    }
 
     if (playheadMs.value >= totalDurationMs.value) {
         playheadMs.value = 0;
@@ -323,6 +330,11 @@ async function handleGenerateVoice(): Promise<void> {
         if (res) {
             audioUrl.value = typeof res.audio_url === 'string' ? res.audio_url : null;
             audioDurationMs.value = typeof res.duration_ms === 'number' ? res.duration_ms : 0;
+            if (res.plan && typeof res.plan === 'object') {
+                plan.value = res.plan as MotionPlanData;
+                jsonDraft.value = JSON.stringify(plan.value, null, 2);
+                resetPreview();
+            }
         }
     } catch (err) {
         errorMessage.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
@@ -350,6 +362,11 @@ async function handleAudioUpload(event: Event): Promise<void> {
         const res = await api.uploadMotionAudio(props.project.uuid, file, durationMs, scriptText.value);
         audioUrl.value = res.audio_url;
         audioDurationMs.value = res.duration_ms;
+        if (res.plan && typeof res.plan === 'object') {
+            plan.value = res.plan as unknown as MotionPlanData;
+            jsonDraft.value = JSON.stringify(plan.value, null, 2);
+            resetPreview();
+        }
     } catch (err) {
         errorMessage.value = extractApiError(err).message;
     }
@@ -410,6 +427,7 @@ async function handleRenderMp4(): Promise<void> {
             plan: plan.value,
             audioUrl: audioUrl.value,
             audioDurationMs: audioDurationMs.value,
+            syncOffsetMs: syncOffsetMs.value,
             showSubtitle: showSubtitle.value,
             kineticConfig: rendererKey.value === 'kinetic' ? kineticConfig.value : undefined,
             onProgress: (p) => {
@@ -438,9 +456,29 @@ async function handleRenderMp4(): Promise<void> {
     }
 }
 
-watch([orientation, showSubtitle], () => {
+watch([orientation, showSubtitle, syncOffsetMs], () => {
     plan.value = { ...plan.value, orientation: orientation.value };
     drawPreviewFrame();
+});
+
+watch(syncOffsetMs, () => {
+    if (saveKineticTimer) {
+        clearTimeout(saveKineticTimer);
+    }
+    saveKineticTimer = setTimeout(() => {
+        void api
+            .updateProject(props.project.uuid, {
+                render_settings: {
+                    ...(props.project.render_settings ?? {}),
+                    motion_script: scriptText.value,
+                    show_subtitle: showSubtitle.value,
+                    director_note: directorNote.value,
+                    sync_offset_ms: syncOffsetMs.value,
+                    kinetic_config: kineticConfig.value,
+                },
+            })
+            .catch(() => {});
+    }, 600);
 });
 
 watch(
@@ -659,6 +697,20 @@ onBeforeUnmount(() => {
                         <input v-model="showSubtitle" type="checkbox" class="accent-amber-400" />
                         <span>{{ t('motion.subtitle_label') }}</span>
                     </label>
+                </div>
+
+                <div>
+                    <label class="mb-1 block text-xs text-slate-400">
+                        {{ t('motion.sync_offset_label', { ms: syncOffsetMs > 0 ? `+${syncOffsetMs}` : syncOffsetMs }) }}
+                    </label>
+                    <input
+                        v-model.number="syncOffsetMs"
+                        type="range"
+                        min="-800"
+                        max="800"
+                        step="50"
+                        class="w-full accent-amber-400"
+                    />
                 </div>
 
                 <div>

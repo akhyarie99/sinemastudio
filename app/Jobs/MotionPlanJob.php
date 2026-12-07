@@ -62,8 +62,10 @@ final class MotionPlanJob implements ShouldQueue
             $presets = implode(', ', MotionPlanSanitizer::PRESET_BACKGROUNDS);
 
             $system = "Sutradara animasi gaya \"{$styleName}\". {$directorPrompt} "
-                ."Ubah naskah menjadi scene JSON v1. Aturan: tiap adegan 3000–7000 ms; maksimal 2 aktor/adegan; "
-                ."judul besar maksimal 6 kata; pakai HANYA preset latar: [{$presets}]. "
+                ."Ubah naskah menjadi scene JSON v1. Aturan WAJIB: "
+                ."(1) Pertahankan kata-kata naskah PERSIS sama kata-per-kata (verbatim) pada field narration — JANGAN mengubah, menambah, atau meringkas satu kata pun, cukup pecah per kalimat/frasa alami antar adegan; "
+                ."(2) Tiap adegan sekitar 3000–7000 ms; (3) maksimal 2 aktor/adegan; (4) judul besar maksimal 6 kata; "
+                ."(5) pakai HANYA preset latar: [{$presets}]. "
                 ."Orientasi: {$orientation}. Catatan sutradara: {$directorNote}";
 
             $userPrompt = "Naskah narasi:\n{$scriptText}";

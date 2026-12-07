@@ -128,6 +128,13 @@ final class MotionController extends Controller
             'scenes' => [],
         ];
 
+        if (! empty($planData['scenes']) && is_array($planData['scenes'])) {
+            $planData['scenes'] = $this->motionService->alignPlanScenesToAudio(
+                $planData['scenes'],
+                (int) $validated['duration_ms'],
+            );
+        }
+
         MotionPlan::query()->updateOrCreate(
             ['project_id' => $project->id],
             [
@@ -149,6 +156,7 @@ final class MotionController extends Controller
             'asset_uuid' => $asset->uuid,
             'audio_url' => $this->assetService->signedUrl($asset),
             'duration_ms' => (int) $validated['duration_ms'],
+            'plan' => ! empty($planData['scenes']) ? $planData : null,
         ], 201);
     }
 

@@ -85,6 +85,7 @@ final class GeminiProvider implements TextProvider, TtsProvider
         }
 
         $combinedPcm = $this->concatPcmWithCrossfade($pcmSegments, 24000, 30);
+        $combinedPcm = $this->trimPcmSilence($combinedPcm, 24000, 40, 120);
         $wavBytes = $this->wrapPcmInWav($combinedPcm, 24000, 1, 16);
         $durationMs = max(1000, (int) round(strlen($combinedPcm) / (24000 * 2) * 1000));
 
@@ -358,6 +359,48 @@ final class GeminiProvider implements TextProvider, TtsProvider
         }
 
         return $output;
+    }
+
+    /**
+     * Trim excessive leading and trailing silence from 16-bit mono PCM so speech starts crisply near t=0.
+     */
+    private function trimPcmSilence(string $pcm, int $sampleRate, int $leadMs, int $tailMs): string
+    {
+        $totalSamples = intdiv(strlen($pcm), 2);
+        if ($totalSamples < 4800) {
+            return $pcm;
+        }
+
+        $threshold = 350;
+        $firstActive = -1;
+        $lastActive = -1;
+
+        for ($i = 0; $i < $totalSamples; $i++) {
+            /** @var array{1: int} $unpacked */
+            $unpacked = unpack('s', substr($pcm, $i * 2, 2));
+            if (abs($unpacked[1]) >= $threshold) {
+                if ($firstActive === -1) {
+                    $firstActive = $i;
+                }
+                $lastActive = $i;
+            }
+        }
+
+        if ($firstActive === -1 || $lastActive <= $firstActive) {
+            return $pcm;
+        }
+
+        $leadSamples = (int) round($sampleRate * ($leadMs / 1000));
+        $tailSamples = (int) round($sampleRate * ($tailMs / 1000));
+        $startSample = max(0, $firstActive - $leadSamples);
+        $endSample = min($totalSamples - 1, $lastActive + $tailSamples);
+        $sliceSamples = $endSample - $startSample + 1;
+
+        if ($sliceSamples < 2400) {
+            return $pcm;
+        }
+
+        return substr($pcm, $startSample * 2, $sliceSamples * 2);
     }
 
     private function wrapPcmInWav(string $pcmBytes, int $sampleRate, int $channels, int $bitsPerSample): string

@@ -73,15 +73,22 @@ export function splitIntoSubtitleChunks(
         }
     }
 
-    const totalChars = rawChunks.reduce((acc, lines) => acc + lines.join(' ').length, 0) || 1;
+    const chunkEffort = (text: string): number => {
+        const commas = (text.match(/[,;:]/g) ?? []).length;
+        const ends = (text.match(/[.!?…]/g) ?? []).length;
+        return Math.max(1, text.length + commas * 5 + ends * 12);
+    };
+
+    const totalEffort = rawChunks.reduce((acc, lines) => acc + chunkEffort(lines.join(' ')), 0) || 1;
     let cursor = startOffsetMs;
 
     return rawChunks.map((lines, index) => {
         const joined = lines.join(' ');
         const isLast = index === rawChunks.length - 1;
+        const effort = chunkEffort(joined);
         const dur = isLast
             ? Math.max(250, startOffsetMs + totalDurationMs - cursor)
-            : Math.max(300, Math.round((totalDurationMs * joined.length) / totalChars));
+            : Math.max(280, Math.round((totalDurationMs * effort) / totalEffort));
 
         const chunk: SubtitleChunk = {
             text: joined,

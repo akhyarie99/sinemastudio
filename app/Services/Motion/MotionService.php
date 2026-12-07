@@ -139,6 +139,15 @@ final class MotionService
         );
     }
 
+    /**
+     * @param  list<array<string, mixed>>  $scenes
+     * @return list<array<string, mixed>>
+     */
+    public function alignPlanScenesToAudio(array $scenes, int $audioDurationMs): array
+    {
+        return $this->sanitizer->alignScenesToAudio($scenes, $audioDurationMs);
+    }
+
     private function assertHasGeminiKey(User $user): void
     {
         $hasValid = $this->keyPool->acquire($user, ApiKeyProvider::Gemini) !== null;
