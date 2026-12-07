@@ -5,3 +5,4 @@ All notable changes to Sinema Studio will be documented in this file.
 ## [Unreleased] - Fase 1 (Fondasi)
 - `chore: scaffold` — Laravel 12 + Vue 3 + Inertia.js + Tailwind CSS + Pinia + Vue I18n + Pest + Larastan (level 6) + Pint + Vitest + GitHub Actions CI.
 - `feat(db): core tables` — Migrasi dan model inti (`users`, `user_api_keys`, `user_preferences`, `credit_ledger`, `site_settings`) beserta enum & test.
+- `feat(db): catalog tables + seeders` — Migrasi 14 tabel katalog (`PRD §7.2`) dan seluruh seeder (`NicheSeeder`, `MotionStyleSeeder`, `VisualStyleSeeder`, `VoiceSeeder`, `SubtitleStyleSeeder`, `CameraEffectSeeder`, `OverlayEffectSeeder`, `ColorFilterSeeder`, `BgmTrackSeeder`, `LanguageSeeder`, `AiModelSeeder`, `CreditPackageSeeder`, `FaqSeeder`, `AnnouncementSeeder`, `SiteSettingSeeder`, `DemoSeeder`).
