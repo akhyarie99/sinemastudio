@@ -104,3 +104,63 @@ it('runs full Voice-Only Studio flow for 10 minute story and blocks cross-user a
     $this->actingAs($owner)->get($audioUrl)->assertOk();
     $this->actingAs($otherUser)->get($audioUrl)->assertForbidden();
 });
+
+it('splits 5-minute narration scripts (~650 words) into multiple compact TTS chunks under timeout threshold', function () {
+    $this->seed(DatabaseSeeder::class);
+
+    $ttsChunkCount = 0;
+    Http::fake([
+        'https://generativelanguage.googleapis.com/v1beta/models?*' => Http::response(['models' => []], 200),
+        'https://generativelanguage.googleapis.com/v1beta/models/*:generateContent*' => function ($request) use (&$ttsChunkCount) {
+            $body = $request->data();
+            $modalities = $body['generationConfig']['responseModalities'] ?? [];
+            if (in_array('AUDIO', $modalities, true)) {
+                $ttsChunkCount++;
+                $pcm = str_repeat("\x00\x01", 24000);
+
+                return Http::response([
+                    'candidates' => [[
+                        'content' => ['parts' => [['inlineData' => [
+                            'mimeType' => 'audio/L16',
+                            'data' => base64_encode($pcm),
+                        ]]]],
+                    ]],
+                ], 200);
+            }
+
+            return Http::response([], 404);
+        },
+    ]);
+
+    $owner = User::factory()->create(['credit_balance' => 4]);
+    app(ApiKeyService::class)->store($owner, ApiKeyProvider::Gemini, ['api_key' => 'AIzaVoiceChunkKey000001']);
+
+    $createRes = $this->actingAs($owner)
+        ->postJson('/api/projects', [
+            'type' => 'voice',
+            'topic' => 'Uji pemecahan naskah panjang',
+            'language_code' => 'id',
+            'duration_minutes' => 5,
+        ])
+        ->assertCreated();
+
+    $uuid = $createRes->json('project.uuid');
+    $voice = Voice::query()->firstOrFail();
+
+    // ~650 words / ~4400 chars matching a 5-minute Indonesian narration
+    $longScript = str_repeat('Seorang pelajar berjalan menuju ruang ujian dengan tekad kuat dan doa tulus di hatinya. ', 46);
+
+    $audioJob = $this->actingAs($owner)
+        ->postJson("/api/projects/{$uuid}/voice/audio", [
+            'script_text' => $longScript,
+            'voice_id' => $voice->id,
+        ])
+        ->assertAccepted();
+
+    $this->actingAs($owner)
+        ->getJson('/api/jobs/'.$audioJob->json('job.uuid'))
+        ->assertOk()
+        ->assertJsonPath('status', 'succeeded');
+
+    expect($ttsChunkCount)->toBeGreaterThanOrEqual(7);
+});

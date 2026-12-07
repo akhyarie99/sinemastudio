@@ -75,7 +75,8 @@ final class GeminiProvider implements TextProvider, TtsProvider
         }
 
         $model = $this->resolveModel(AiModelKind::Tts, 'gemini-2.5-flash-preview-tts');
-        $chunks = $this->splitTextIntoChunks($text, 900);
+        // Keep each TTS chunk compact (~30-40s of speech) so Gemini TTS does not time out on 5-10 min scripts.
+        $chunks = $this->splitTextIntoChunks($text, 90, 650);
         $styleInstruction = trim("Bacakan dengan gaya {$voice->style_prompt}. ".($styleNote ?? ''));
 
         $pcmSegments = [];
@@ -176,40 +177,52 @@ final class GeminiProvider implements TextProvider, TtsProvider
     private function callTtsApi(string $model, string $apiKey, string $voiceName, string $prompt): string
     {
         $baseUrl = rtrim((string) config('studio.providers.gemini_base_url'), '/');
+        $candidates = array_values(array_unique([
+            $model,
+            'gemini-2.5-flash-preview-tts',
+            'gemini-2.5-pro-preview-tts',
+        ]));
+
         $response = null;
 
-        for ($attempt = 0; $attempt < 2; $attempt++) {
-            try {
-                $response = Http::timeout(90)->post("{$baseUrl}/models/{$model}:generateContent?key={$apiKey}", [
-                    'contents' => [
-                        ['role' => 'user', 'parts' => [['text' => $prompt]]],
-                    ],
-                    'generationConfig' => [
-                        'responseModalities' => ['AUDIO'],
-                        'speechConfig' => [
-                            'voiceConfig' => [
-                                'prebuiltVoiceConfig' => [
-                                    'voiceName' => $voiceName,
+        foreach ($candidates as $candidateModel) {
+            for ($attempt = 0; $attempt < 3; $attempt++) {
+                try {
+                    $response = Http::timeout(120)->post("{$baseUrl}/models/{$candidateModel}:generateContent?key={$apiKey}", [
+                        'contents' => [
+                            ['role' => 'user', 'parts' => [['text' => $prompt]]],
+                        ],
+                        'generationConfig' => [
+                            'responseModalities' => ['AUDIO'],
+                            'speechConfig' => [
+                                'voiceConfig' => [
+                                    'prebuiltVoiceConfig' => [
+                                        'voiceName' => $voiceName,
+                                    ],
                                 ],
                             ],
                         ],
-                    ],
-                ]);
-            } catch (ConnectionException) {
-                if ($attempt === 0) {
+                    ]);
+                } catch (ConnectionException) {
+                    $response = null;
+                    if (! app()->runningUnitTests()) {
+                        usleep(800_000);
+                    }
+
                     continue;
                 }
 
-                throw new ProviderKeyException(
-                    'Koneksi ke Gemini TTS terputus. Silakan coba lagi.',
-                    'PROVIDER_UNREACHABLE',
-                    retryable: true,
-                    statusCode: 503,
-                );
-            }
+                if ($response->successful()) {
+                    break 2;
+                }
 
-            if ($response->successful() || ! in_array($response->status(), [500, 502, 503, 504], true)) {
-                break;
+                if (! in_array($response->status(), [404, 500, 502, 503, 504], true)) {
+                    break 2;
+                }
+
+                if (! app()->runningUnitTests()) {
+                    usleep(600_000);
+                }
             }
         }
 
@@ -313,18 +326,55 @@ final class GeminiProvider implements TextProvider, TtsProvider
     }
 
     /**
+     * Split narration text into compact sentence-aligned chunks bounded by both word and character limits
+     * so long 5-15 minute scripts do not exceed per-request TTS timeouts.
+     *
      * @return list<string>
      */
-    private function splitTextIntoChunks(string $text, int $maxWords): array
+    private function splitTextIntoChunks(string $text, int $maxWords, int $maxChars = 650): array
     {
-        $sentences = preg_split('/(?<=[.!?])\s+/', trim($text)) ?: [$text];
+        $rawSegments = preg_split('/(?<=[.!?؟])\s+|\R+/u', trim($text)) ?: [$text];
+        $segments = [];
+
+        foreach ($rawSegments as $segment) {
+            $segment = trim($segment);
+            if ($segment === '') {
+                continue;
+            }
+
+            $words = preg_split('/\s+/u', $segment, -1, PREG_SPLIT_NO_EMPTY) ?: [$segment];
+            if (count($words) <= $maxWords && mb_strlen($segment) <= $maxChars) {
+                $segments[] = $segment;
+
+                continue;
+            }
+
+            // Fallback split by word boundaries for very long sentences without punctuation.
+            $buf = '';
+            $bufWords = 0;
+            foreach ($words as $word) {
+                $nextLen = $buf === '' ? mb_strlen($word) : mb_strlen($buf) + 1 + mb_strlen($word);
+                if ($bufWords > 0 && ($bufWords + 1 > $maxWords || $nextLen > $maxChars)) {
+                    $segments[] = $buf;
+                    $buf = $word;
+                    $bufWords = 1;
+                } else {
+                    $buf = $buf === '' ? $word : "{$buf} {$word}";
+                    $bufWords++;
+                }
+            }
+            $segments[] = $buf;
+        }
+
         $chunks = [];
         $current = '';
         $wordCount = 0;
 
-        foreach ($sentences as $sentence) {
-            $sentenceWords = str_word_count($sentence);
-            if ($wordCount > 0 && ($wordCount + $sentenceWords) > $maxWords) {
+        foreach ($segments as $sentence) {
+            $sentenceWords = count(preg_split('/\s+/u', $sentence, -1, PREG_SPLIT_NO_EMPTY) ?: []);
+            $nextChars = $current === '' ? mb_strlen($sentence) : mb_strlen($current) + 1 + mb_strlen($sentence);
+
+            if ($wordCount > 0 && (($wordCount + $sentenceWords) > $maxWords || $nextChars > $maxChars)) {
                 $chunks[] = trim($current);
                 $current = $sentence;
                 $wordCount = $sentenceWords;
