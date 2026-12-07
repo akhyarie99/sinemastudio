@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Offline — Sinema Studio</title>
+    <style>
+        body {
+            margin: 0;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #020617;
+            color: #f8fafc;
+            font-family: system-ui, -apple-system, sans-serif;
+            padding: 1.5rem;
+        }
+        .card {
+            max-width: 26rem;
+            border: 1px solid #1e293b;
+            background: #0f172a;
+            border-radius: 1rem;
+            padding: 2rem;
+            text-align: center;
+        }
+        h1 { color: #fbbf24; font-size: 1.25rem; margin: 0 0 0.75rem; }
+        p { color: #94a3b8; font-size: 0.875rem; line-height: 1.5; margin: 0 0 1.25rem; }
+        button {
+            background: #fbbf24;
+            color: #020617;
+            border: 0;
+            border-radius: 0.5rem;
+            padding: 0.6rem 1.2rem;
+            font-weight: 700;
+            cursor: pointer;
+        }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <h1>Koneksi Internet Terputus</h1>
+        <p>Sinema Studio memerlukan koneksi internet untuk menyinkronkan proyek dan menjalankan antrean AI. Silakan periksa jaringan Anda lalu muat ulang halaman.</p>
+        <button onclick="window.location.reload()">Muat Ulang</button>
+    </div>
+</body>
+</html>
