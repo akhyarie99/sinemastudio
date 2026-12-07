@@ -1,7 +1,18 @@
 import {
+    clamp,
+    computeCameraFrame,
+    drawComicTitleBanner,
+    drawEllipsePath,
+    drawMotionFaceFeatures,
+    drawQuad,
+    hashString,
+    resolveMotionActors,
+    resolveSceneObjects,
+    type ResolvedActorState,
+} from '@/render/motion/renderers/shared';
+import {
     DEFAULT_STICKMAN_CONFIG,
     STICKMAN_THEME_PRESETS,
-    type MotionActor,
     type MotionDrawFn,
     type MotionObject,
     type MotionPalette,
@@ -13,29 +24,6 @@ import {
 export interface StickmanRenderInternalOptions {
     isPrehistoric?: boolean;
     defaultPalette?: MotionPalette;
-}
-
-interface ResolvedActorState {
-    actor: MotionActor;
-    dirSign: number; // +1 facing right, -1 facing left
-}
-
-function clamp(v: number, min: number, max: number): number {
-    return Math.max(min, Math.min(max, v));
-}
-
-function easeOutCubic(x: number): number {
-    const t = clamp(x, 0, 1);
-    return 1 - Math.pow(1 - t, 3);
-}
-
-function hashString(input: string): number {
-    let h = 2166136261;
-    for (let i = 0; i < input.length; i++) {
-        h ^= input.charCodeAt(i);
-        h = Math.imul(h, 16777619);
-    }
-    return Math.abs(h);
 }
 
 function resolvePalette(
@@ -70,289 +58,7 @@ function resolvePalette(
     };
 }
 
-function inferActionFromText(narration: string, sceneIdx: number, energy: StickmanStyleConfig['energy']): string {
-    const lower = narration.toLowerCase();
-    if (/lari|kejar|kabur|buru|cepat|tergesa/.test(lower)) {
-        return 'berlari';
-    }
-    if (/jalan|jejak|telusur|langkah|pergi|mengembara|cari|susur/.test(lower)) {
-        return 'berjalan';
-    }
-    if (/pikir|tanya|kenapa|mengapa|bingung|ingat|rencana|renung|solusi/.test(lower)) {
-        return 'berpikir';
-    }
-    if (/tunjuk|lihat|fokus|arah|ini dia|tujuan|fakta|penting/.test(lower)) {
-        return 'menunjuk';
-    }
-    if (/duduk|santai|diam|api unggun|istirahat|malam|tunggu/.test(lower)) {
-        return 'duduk';
-    }
-    if (/halo|hai|selamat|teman|panggil|sambut|ajak/.test(lower)) {
-        return 'melambai';
-    }
-
-    if (energy === 'energetic') {
-        const list = ['berjalan', 'berlari', 'menunjuk', 'melambai', 'berjalan'];
-        return list[sceneIdx % list.length];
-    }
-    if (energy === 'storyteller') {
-        const list = ['menunjuk', 'berjalan', 'berpikir', 'melambai', 'berdiri'];
-        return list[sceneIdx % list.length];
-    }
-    if (energy === 'comedy') {
-        const list = ['melambai', 'berlari', 'berpikir', 'menunjuk', 'duduk'];
-        return list[sceneIdx % list.length];
-    }
-    if (energy === 'calm') {
-        const list = ['berdiri', 'duduk', 'berpikir', 'melambai'];
-        return list[sceneIdx % list.length];
-    }
-
-    const cycle = ['berjalan', 'menunjuk', 'berpikir', 'berlari', 'melambai', 'duduk', 'berjalan'];
-    return cycle[sceneIdx % cycle.length];
-}
-
-function inferExpressionFromText(narration: string, sceneIdx: number, energy: StickmanStyleConfig['energy']): string {
-    const lower = narration.toLowerCase();
-    if (/tidak ada rasa takut|berani|tekad|fokus|siap|kuat|waspada/.test(lower)) {
-        return 'serius';
-    }
-    if (/kaget|tiba-tiba|ternyata|wow|kejutan|heboh|hampir/.test(lower)) {
-        return 'kaget';
-    }
-    if (/senang|gembira|bahagia|tertawa|lucu|berhasil|sukses|hebat/.test(lower)) {
-        return 'senang';
-    }
-    if (/marah|kesal|geram|murka|lawan|serang/.test(lower)) {
-        return 'marah';
-    }
-    if (/bingung|aneh|kenapa|mengapa|ragu|\?/.test(lower)) {
-        return 'bingung';
-    }
-    if (/sedih|gagal|takut|kecewa|menangis|sunyi/.test(lower)) {
-        return 'sedih';
-    }
-
-    if (energy === 'comedy') {
-        const list = ['kaget', 'senang', 'bingung', 'datar', 'marah'];
-        return list[sceneIdx % list.length];
-    }
-
-    const cycle = ['serius', 'senang', 'bingung', 'kaget', 'datar'];
-    return cycle[sceneIdx % cycle.length];
-}
-
-function inferPropsForScene(
-    narration: string,
-    preset: string,
-    isPrehistoric: boolean,
-    sceneIdx: number,
-): string[] {
-    const lower = narration.toLowerCase();
-    if (isPrehistoric) {
-        if (/api|bakar|malam|gelap|gua|obor/.test(lower) || preset === 'langit_malam') {
-            return ['kulit_hewan', 'obor'];
-        }
-        if (/buru|mamut|tombak|hewan|jejak|bahaya|takut/.test(lower)) {
-            return ['kulit_hewan', 'tombak'];
-        }
-        return sceneIdx % 2 === 0 ? ['kulit_hewan', 'tombak'] : ['kulit_hewan', 'obor'];
-    }
-
-    const props: string[] = [];
-    if (/kerja|kantor|coding|laptop|deadline|nugas/.test(lower) || preset === 'kantor') {
-        props.push('kacamata');
-    }
-    if (/kopi|pagi|ngantuk|santai/.test(lower)) {
-        props.push('kopi');
-    } else if (/uang|gaji|kaya|bisnis|modal|beli/.test(lower)) {
-        props.push('uang');
-    } else if (/bicara|podcast|presentasi|suara/.test(lower)) {
-        props.push('mikrofon');
-    } else if (/jalan|sekolah|kuliah|pergi|travel/.test(lower)) {
-        props.push(sceneIdx % 2 === 0 ? 'topi_biru' : 'tas');
-    } else if (/baca|belajar|buku|tips|rahasia/.test(lower) || preset === 'kelas') {
-        props.push('buku');
-    }
-    return props;
-}
-
-function resolveActors(
-    scene: MotionScene,
-    plan: MotionPlanData,
-    sceneIdx: number,
-    cfg: StickmanStyleConfig,
-    isPrehistoric: boolean,
-): ResolvedActorState[] {
-    const existing = scene.actors ?? [];
-    const autoPopulate = cfg.effects?.autoPopulate !== false;
-
-    const sceneList = plan.scenes ?? [];
-    let monotonousActors = false;
-    if (sceneList.length > 1) {
-        let total = 0;
-        let staticCount = 0;
-        for (const s of sceneList) {
-            for (const a of s.actors ?? []) {
-                total++;
-                if ((a.action === 'berdiri' || !a.action) && (a.expression === 'datar' || !a.expression)) {
-                    staticCount++;
-                }
-            }
-        }
-        monotonousActors = total > 0 && staticCount / total >= 0.75;
-    }
-
-    let sourceActors: MotionActor[] = existing;
-    if (existing.length === 0 && autoPopulate) {
-        const anchors = [0.38, 0.62, 0.48, 0.35, 0.6];
-        sourceActors = [
-            {
-                id: `auto_${scene.id}`,
-                type: isPrehistoric ? 'stickman_prehistoric' : 'stickman',
-                variant: isPrehistoric ? 'purba' : 'dewasa',
-                pos: [anchors[sceneIdx % anchors.length], 0.77],
-                scale: 1.08,
-                expression: inferExpressionFromText(scene.narration, sceneIdx, cfg.energy),
-                action: inferActionFromText(scene.narration, sceneIdx, cfg.energy),
-                props: inferPropsForScene(scene.narration, scene.background?.preset ?? 'studio_minimal', isPrehistoric, sceneIdx),
-            },
-        ];
-
-        // Add companion when narration references group/other character
-        if (/kami|kita|mereka|teman|keluarga|suami|istri|pemburu|orang/.test(scene.narration.toLowerCase())) {
-            sourceActors.push({
-                id: `auto_companion_${scene.id}`,
-                type: isPrehistoric ? 'stickman_prehistoric' : 'stickman',
-                variant: isPrehistoric ? 'anak_purba' : 'anak',
-                pos: [sceneIdx % 2 === 0 ? 0.72 : 0.26, 0.77],
-                scale: 0.9,
-                expression: 'senang',
-                action: sceneIdx % 2 === 0 ? 'melambai' : 'berjalan',
-                props: isPrehistoric ? ['kulit_hewan'] : ['topi_biru'],
-            });
-        }
-    }
-
-    return sourceActors.map((raw, aIdx) => {
-        const shouldEnrich =
-            autoPopulate &&
-            (monotonousActors || (cfg.energy !== 'calm' && raw.action === 'berdiri' && raw.expression === 'datar' && sceneIdx > 0));
-
-        const action = shouldEnrich
-            ? inferActionFromText(scene.narration, sceneIdx + aIdx, cfg.energy)
-            : raw.action || 'berdiri';
-        const expression = shouldEnrich
-            ? inferExpressionFromText(scene.narration, sceneIdx + aIdx, cfg.energy)
-            : raw.expression || 'datar';
-        const props =
-            raw.props && raw.props.length > 0
-                ? raw.props
-                : autoPopulate
-                  ? inferPropsForScene(scene.narration, scene.background?.preset ?? 'studio_minimal', isPrehistoric, sceneIdx + aIdx)
-                  : [];
-
-        const dirSign =
-            cfg.direction === 'left_to_right'
-                ? 1
-                : cfg.direction === 'right_to_left'
-                  ? -1
-                  : cfg.direction === 'center'
-                    ? aIdx % 2 === 0
-                        ? 1
-                        : -1
-                    : (sceneIdx + aIdx) % 2 === 0
-                      ? 1
-                      : -1;
-
-        return {
-            actor: {
-                ...raw,
-                action,
-                expression,
-                props,
-            },
-            dirSign,
-        };
-    });
-}
-
-function resolveSceneObjects(
-    scene: MotionScene,
-    sceneIdx: number,
-    isPrehistoric: boolean,
-    autoPopulate: boolean,
-): MotionObject[] {
-    const existing = scene.objects ?? [];
-    if (existing.length > 0 || !autoPopulate) {
-        return existing;
-    }
-
-    const lower = scene.narration.toLowerCase();
-    const out: MotionObject[] = [];
-    if (isPrehistoric) {
-        if (/mamut|gajah|raksasa|hewan|buru/.test(lower)) {
-            out.push({ type: 'mamut', pos: [0.76, 0.76] });
-        }
-        if (/jejak|tanah|berbatu|langkah|telusur/.test(lower)) {
-            out.push({ type: 'jejak', pos: [0.65, 0.78] });
-        }
-        if (/api|malam|hangat|gua|masak/.test(lower) || sceneIdx % 3 === 0) {
-            out.push({ type: 'api_unggun', pos: [0.22, 0.77] });
-        }
-        if (out.length === 0) {
-            const fallbackTypes: Array<{ type: string; pos: [number, number] }> = [
-                { type: 'batu', pos: [0.8, 0.77] },
-                { type: 'pohon', pos: [0.16, 0.77] },
-                { type: 'jejak', pos: [0.72, 0.78] },
-                { type: 'mamut', pos: [0.78, 0.76] },
-            ];
-            out.push(fallbackTypes[sceneIdx % fallbackTypes.length]);
-        }
-        return out;
-    }
-
-    if (/ide|solusi|kreatif|paham|aha|kunci/.test(lower)) {
-        out.push({ type: 'lampu_ide', pos: [0.78, 0.34] });
-    } else if (/waktu|jam|deadline|telat|menunda/.test(lower)) {
-        out.push({ type: 'jam', pos: [0.8, 0.34] });
-    } else if (/uang|nabung|investasi|kaya|biaya|harga/.test(lower)) {
-        out.push({ type: 'uang', pos: [0.78, 0.77] });
-    } else if (/grafik|naik|turun|target|data|hasil/.test(lower)) {
-        out.push({ type: 'grafik', pos: [0.78, 0.76] });
-    } else if (scene.background?.preset === 'taman' || scene.background?.preset === 'hutan') {
-        out.push({ type: 'pohon', pos: [0.82, 0.77] });
-    } else if (scene.background?.preset === 'kantor') {
-        out.push({ type: 'meja', pos: [0.75, 0.77] });
-    }
-
-    return out;
-}
-
-function drawEllipsePath(ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number): void {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.scale(1, Math.max(0.05, ry / Math.max(1, rx)));
-    ctx.beginPath();
-    ctx.arc(0, 0, Math.max(1, rx), 0, Math.PI * 2);
-    ctx.restore();
-}
-
-function drawQuad(
-    ctx: CanvasRenderingContext2D,
-    cpx: number,
-    cpy: number,
-    x: number,
-    y: number,
-): void {
-    if (typeof ctx.quadraticCurveTo === 'function') {
-        ctx.quadraticCurveTo(cpx, cpy, x, y);
-    } else {
-        ctx.lineTo(x, y);
-    }
-}
-
-function drawBackdrop(
+export function drawBackdrop(
     ctx: CanvasRenderingContext2D,
     preset: string,
     variant: number,
@@ -797,7 +503,7 @@ function drawMammoth(
     ctx.restore();
 }
 
-function drawSceneObject(
+export function drawSceneObject(
     ctx: CanvasRenderingContext2D,
     obj: MotionObject,
     t: number,
@@ -993,6 +699,8 @@ function drawArticulatedStickman(
     const action = actor.action || 'berdiri';
     const expression = actor.expression || 'datar';
     const isChild = actor.variant?.includes('anak');
+    const isWoman = /wanita|perempuan|ibu|istri|gadis/.test(actor.variant ?? '');
+    const isElder = /tua|kakek|nenek/.test(actor.variant ?? '');
     const isPrehistoricActor =
         isPrehistoric || actor.variant?.includes('purba') || actor.variant?.includes('kulit') || actor.props.includes('kulit_hewan');
 
@@ -1125,7 +833,7 @@ function drawArticulatedStickman(
     ctx.lineTo(shoulderX, shoulderY);
     ctx.stroke();
 
-    // Prehistoric animal-skin fur tunic draped diagonally across torso!
+    // Woman skirt silhouette or Prehistoric animal-skin fur tunic
     if (isPrehistoricActor) {
         ctx.save();
         ctx.fillStyle = '#D97706';
@@ -1139,12 +847,37 @@ function drawArticulatedStickman(
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
-        // Fur spots
         ctx.fillStyle = '#78350F';
         ctx.beginPath();
         ctx.arc(-unit * 0.05, (shoulderY + hipY) * 0.5, unit * 0.07, 0, Math.PI * 2);
         ctx.arc(unit * 0.1, hipY - unit * 0.18, unit * 0.06, 0, Math.PI * 2);
         ctx.fill();
+        ctx.restore();
+    } else if (isWoman) {
+        ctx.save();
+        ctx.fillStyle = palette.accent;
+        ctx.strokeStyle = palette.ink;
+        ctx.lineWidth = Math.max(2, strokeW * 0.55);
+        ctx.beginPath();
+        ctx.moveTo(-unit * 0.16, hipY - unit * 0.22);
+        ctx.lineTo(unit * 0.16, hipY - unit * 0.22);
+        ctx.lineTo(unit * 0.34, hipY + unit * 0.18);
+        ctx.lineTo(-unit * 0.34, hipY + unit * 0.18);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+    }
+
+    if (actor.props.includes('tas')) {
+        ctx.save();
+        ctx.fillStyle = '#2563EB';
+        ctx.strokeStyle = palette.ink;
+        ctx.lineWidth = Math.max(2, strokeW * 0.55);
+        ctx.beginPath();
+        ctx.roundRect(shoulderX - unit * 0.38, shoulderY + unit * 0.12, unit * 0.3, unit * 0.52, 6);
+        ctx.fill();
+        ctx.stroke();
         ctx.restore();
     }
 
@@ -1264,6 +997,23 @@ function drawArticulatedStickman(
         ctx.beginPath();
         ctx.arc(rHand[0] - unit * 0.12, rHand[1] - unit * 0.38, unit * 0.12, 0, Math.PI * 2);
         ctx.fill();
+    } else if (actor.props.includes('laptop')) {
+        ctx.save();
+        ctx.fillStyle = '#334155';
+        ctx.strokeStyle = palette.ink;
+        ctx.lineWidth = 2;
+        ctx.fillRect(rHand[0] - unit * 0.08, rHand[1] - unit * 0.28, unit * 0.38, unit * 0.26);
+        ctx.strokeRect(rHand[0] - unit * 0.08, rHand[1] - unit * 0.28, unit * 0.38, unit * 0.26);
+        ctx.fillRect(rHand[0] - unit * 0.12, rHand[1] - unit * 0.02, unit * 0.44, unit * 0.06);
+        ctx.restore();
+    } else if (actor.props.includes('buku')) {
+        ctx.save();
+        ctx.fillStyle = '#3B82F6';
+        ctx.strokeStyle = palette.ink;
+        ctx.lineWidth = 2;
+        ctx.fillRect(rHand[0] - unit * 0.1, rHand[1] - unit * 0.22, unit * 0.32, unit * 0.24);
+        ctx.strokeRect(rHand[0] - unit * 0.1, rHand[1] - unit * 0.22, unit * 0.32, unit * 0.24);
+        ctx.restore();
     }
 
     // Head (with subtle nod while speaking/acting)
@@ -1291,7 +1041,6 @@ function drawArticulatedStickman(
 
     // Hair / Hat Props
     if (isPrehistoricActor) {
-        // Messy caveman hair tufts + bone pin
         ctx.fillStyle = '#291D12';
         ctx.beginPath();
         ctx.moveTo(-headR * 0.85, -headR * 0.45);
@@ -1302,6 +1051,20 @@ function drawArticulatedStickman(
         ctx.lineTo(headR * 0.88, -headR * 0.55);
         ctx.arc(0, 0, headR * 0.96, -0.35, Math.PI + 0.35, true);
         ctx.fill();
+    } else if (isWoman) {
+        // Stylized bob hair & back ponytail
+        ctx.fillStyle = '#1E293B';
+        ctx.beginPath();
+        ctx.arc(0, -headR * 0.12, headR * 1.03, Math.PI * 0.9, Math.PI * 0.05);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(-headR * 1.05, headR * 0.05, headR * 0.32, 0, Math.PI * 2);
+        ctx.fill();
+    } else if (isElder) {
+        ctx.fillStyle = '#CBD5E1';
+        ctx.beginPath();
+        ctx.arc(0, -headR * 0.15, headR * 1.0, Math.PI, 0);
+        ctx.fill();
     } else if (actor.props.includes('topi_biru')) {
         ctx.fillStyle = '#2563EB';
         ctx.beginPath();
@@ -1310,68 +1073,10 @@ function drawArticulatedStickman(
         ctx.fillRect(-headR * 0.9, -headR * 0.36, headR * 2.1, headR * 0.18);
     }
 
-    // Eyes with automatic blink cycle every ~2.9s
-    const blinkCycle = t % 2.9;
-    const isBlinking = blinkCycle > 2.76;
-    const eyeY = -headR * 0.1;
-    const eyeR = Math.max(2, headR * (expression === 'kaget' ? 0.16 : 0.11));
-
-    ctx.fillStyle = palette.ink;
-    ctx.strokeStyle = palette.ink;
-    ctx.lineWidth = Math.max(2, unit * 0.055);
-
-    if (isBlinking && expression !== 'kaget') {
-        ctx.beginPath();
-        ctx.moveTo(-headR * 0.34, eyeY);
-        ctx.lineTo(-headR * 0.08, eyeY);
-        ctx.moveTo(headR * 0.18, eyeY);
-        ctx.lineTo(headR * 0.46, eyeY);
-        ctx.stroke();
-    } else if (expression === 'kaget') {
-        ctx.fillStyle = '#FFFFFF';
-        ctx.beginPath();
-        ctx.arc(-headR * 0.16, eyeY, eyeR * 1.4, 0, Math.PI * 2);
-        ctx.arc(headR * 0.36, eyeY, eyeR * 1.4, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = palette.ink;
-        ctx.beginPath();
-        ctx.arc(-headR * 0.16, eyeY, eyeR * 0.5, 0, Math.PI * 2);
-        ctx.arc(headR * 0.36, eyeY, eyeR * 0.5, 0, Math.PI * 2);
-        ctx.fill();
-    } else {
-        ctx.beginPath();
-        ctx.arc(-headR * 0.16, eyeY, eyeR, 0, Math.PI * 2);
-        ctx.arc(headR * 0.38, eyeY, eyeR, 0, Math.PI * 2);
-        ctx.fill();
-    }
-
-    // Eyebrows for expression!
-    ctx.beginPath();
-    if (expression === 'marah') {
-        ctx.moveTo(-headR * 0.34, eyeY - headR * 0.34);
-        ctx.lineTo(-headR * 0.04, eyeY - headR * 0.18);
-        ctx.moveTo(headR * 0.52, eyeY - headR * 0.34);
-        ctx.lineTo(headR * 0.22, eyeY - headR * 0.18);
-    } else if (expression === 'sedih') {
-        ctx.moveTo(-headR * 0.34, eyeY - headR * 0.18);
-        ctx.lineTo(-headR * 0.04, eyeY - headR * 0.34);
-        ctx.moveTo(headR * 0.52, eyeY - headR * 0.18);
-        ctx.lineTo(headR * 0.22, eyeY - headR * 0.34);
-    } else if (expression === 'bingung') {
-        ctx.moveTo(-headR * 0.34, eyeY - headR * 0.26);
-        ctx.lineTo(-headR * 0.04, eyeY - headR * 0.26);
-        ctx.moveTo(headR * 0.22, eyeY - headR * 0.42);
-        ctx.lineTo(headR * 0.52, eyeY - headR * 0.34);
-    } else if (expression === 'serius') {
-        ctx.moveTo(-headR * 0.34, eyeY - headR * 0.24);
-        ctx.lineTo(-headR * 0.04, eyeY - headR * 0.2);
-        ctx.moveTo(headR * 0.22, eyeY - headR * 0.2);
-        ctx.lineTo(headR * 0.52, eyeY - headR * 0.24);
-    }
-    ctx.stroke();
+    drawMotionFaceFeatures(ctx, headR, expression, palette.ink, t, unit, headR * 0.1);
 
     if (actor.props.includes('kacamata')) {
+        const eyeY = -headR * 0.1;
         ctx.strokeStyle = palette.ink;
         ctx.lineWidth = Math.max(2, unit * 0.05);
         ctx.strokeRect(-headR * 0.38, eyeY - headR * 0.18, headR * 0.42, headR * 0.34);
@@ -1381,29 +1086,6 @@ function drawArticulatedStickman(
         ctx.lineTo(headR * 0.14, eyeY);
         ctx.stroke();
     }
-
-    // Talking mouth lip-sync + expression
-    const mouthY = headR * 0.36;
-    const talkOpen = Math.abs(Math.sin(t * 14) * Math.sin(t * 5.7));
-    ctx.beginPath();
-    ctx.lineWidth = Math.max(2, unit * 0.058);
-    if (expression === 'senang') {
-        ctx.arc(headR * 0.1, mouthY - headR * 0.12, headR * 0.28, 0.1 * Math.PI, 0.9 * Math.PI);
-    } else if (expression === 'sedih') {
-        ctx.arc(headR * 0.1, mouthY + headR * 0.2, headR * 0.24, 1.15 * Math.PI, 1.85 * Math.PI);
-    } else if (expression === 'kaget') {
-        drawEllipsePath(ctx, headR * 0.1, mouthY, headR * 0.15, headR * (0.14 + talkOpen * 0.08));
-    } else if (expression === 'marah') {
-        ctx.moveTo(-headR * 0.14, mouthY + headR * 0.05);
-        ctx.lineTo(headR * 0.1, mouthY - headR * 0.04);
-        ctx.lineTo(headR * 0.34, mouthY + headR * 0.05);
-    } else if (talkOpen > 0.35) {
-        drawEllipsePath(ctx, headR * 0.1, mouthY, headR * 0.16, headR * (0.06 + talkOpen * 0.08));
-    } else {
-        ctx.moveTo(-headR * 0.12, mouthY);
-        ctx.lineTo(headR * 0.32, mouthY);
-    }
-    ctx.stroke();
 
     ctx.restore(); // end head transform
     ctx.restore(); // end actor transform (before drawing non-flipped comic badge)
@@ -1448,59 +1130,6 @@ function drawArticulatedStickman(
     }
 }
 
-function drawTitleBanner(
-    ctx: CanvasRenderingContext2D,
-    scene: MotionScene,
-    palette: MotionPalette,
-    t: number,
-    w: number,
-    h: number,
-): void {
-    if (!scene.title_big) {
-        return;
-    }
-
-    const intro = easeOutCubic(t / 0.35);
-    ctx.save();
-    ctx.globalAlpha = intro;
-    ctx.translate(0, (1 - intro) * -18);
-
-    const fontSize = Math.round(Math.min(w, h) * 0.052);
-    ctx.font = `900 ${fontSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-
-    const maxW = w * 0.86;
-    const words = scene.title_big.toUpperCase().split(' ');
-    const lines: string[] = [];
-    let current = '';
-
-    for (const word of words) {
-        const next = current ? `${current} ${word}` : word;
-        if (ctx.measureText(next).width > maxW && current) {
-            lines.push(current);
-            current = word;
-        } else {
-            current = next;
-        }
-    }
-    if (current) {
-        lines.push(current);
-    }
-
-    const startY = h * 0.075;
-    const lh = fontSize * 1.15;
-    lines.forEach((line, idx) => {
-        const y = startY + idx * lh;
-        ctx.fillStyle = palette.accent || '#F59E0B';
-        ctx.strokeStyle = palette.ink || '#1B1B1B';
-        ctx.lineWidth = Math.max(4, fontSize * 0.14);
-        ctx.strokeText(line, w / 2, y);
-        ctx.fillText(line, w / 2, y);
-    });
-    ctx.restore();
-}
-
 export function renderStickmanFrame(
     ctx: CanvasRenderingContext2D,
     t: number,
@@ -1520,53 +1149,14 @@ export function renderStickmanFrame(
     };
     const isPrehistoric = Boolean(opts?.isPrehistoric);
     const palette = resolvePalette(plan, cfg, opts);
-    const sceneList = plan.scenes ?? [];
-    const foundIdx = sceneList.findIndex((s) => s.id === scene.id);
-    const sceneIdx = foundIdx >= 0 ? foundIdx : Math.round((scene.start_ms || 0) / 5000);
-
-    const sceneDurSec = Math.max(1, (scene.duration_ms || 5000) / 1000);
-    const camProgress = clamp(t / sceneDurSec, 0, 1);
-
-    // Diversify monotonous 'zoom_in_pelan' plans dynamically
-    const allZoomIn =
-        sceneList.length > 1 && sceneList.every((s) => !s.camera?.move || s.camera.move === 'zoom_in_pelan');
-    const camCycle = ['zoom_in_pelan', 'pan_kanan', 'follow_actor', 'zoom_out', 'pan_kiri', 'handheld'];
-    const effectiveCam = allZoomIn ? camCycle[sceneIdx % camCycle.length] : scene.camera?.move || 'zoom_in_pelan';
-    const camStrength = clamp(cfg.cameraIntensity ?? 1, 0, 1.6);
-
-    let camZoom = 1;
-    let camPanX = 0;
-    let camPanY = 0;
-    let scrollX = 0;
-    const followCam = effectiveCam.includes('follow');
-
-    if (effectiveCam.includes('zoom_out')) {
-        camZoom = 1 + (0.12 - 0.12 * easeOutCubic(camProgress)) * camStrength;
-    } else if (effectiveCam.includes('pan_kiri')) {
-        camZoom = 1 + 0.05 * camStrength;
-        camPanX = (0.04 - 0.08 * camProgress) * w * camStrength;
-        scrollX = -camPanX * 2;
-    } else if (effectiveCam.includes('pan_kanan')) {
-        camZoom = 1 + 0.05 * camStrength;
-        camPanX = (-0.04 + 0.08 * camProgress) * w * camStrength;
-        scrollX = -camPanX * 2;
-    } else if (followCam) {
-        camZoom = 1 + 0.04 * camStrength;
-        scrollX = -t * w * 0.085 * camStrength;
-    } else if (effectiveCam.includes('handheld')) {
-        camZoom = 1 + 0.04 * camStrength;
-        camPanX = Math.sin(t * 2.1) * w * 0.012 * camStrength;
-        camPanY = Math.cos(t * 2.7) * h * 0.01 * camStrength;
-    } else if (effectiveCam.includes('zoom_in')) {
-        camZoom = 1 + 0.1 * easeOutCubic(camProgress) * camStrength;
-    }
-
-    // Scene transition_in
-    const transProgress = clamp(t / 0.34, 0, 1);
-    let transX = 0;
-    if (scene.transition_in === 'slide' && transProgress < 1) {
-        transX = (1 - easeOutCubic(transProgress)) * w * 0.18;
-    }
+    const { camZoom, camPanX, camPanY, scrollX, followCam, transX, transProgress, sceneIdx } = computeCameraFrame(
+        scene,
+        plan,
+        t,
+        w,
+        h,
+        cfg.cameraIntensity ?? 1,
+    );
 
     const floorY = h * 0.77;
 
@@ -1593,14 +1183,14 @@ export function renderStickmanFrame(
         drawSceneObject(ctx, obj, t, floorY, palette, isPrehistoric, w, h);
     }
 
-    const actors = resolveActors(scene, plan, sceneIdx, cfg, isPrehistoric);
+    const actors = resolveMotionActors(scene, plan, sceneIdx, cfg, isPrehistoric);
     for (const resolved of actors) {
         drawArticulatedStickman(ctx, resolved, scene, t, floorY, palette, cfg, isPrehistoric, followCam, w, h);
     }
 
     ctx.restore();
 
-    drawTitleBanner(ctx, scene, palette, t, w, h);
+    drawComicTitleBanner(ctx, scene, palette, t, w, h);
 
     if (scene.transition_in === 'fade' && transProgress < 1) {
         ctx.save();

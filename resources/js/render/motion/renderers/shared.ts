@@ -1,0 +1,541 @@
+import {
+    DEFAULT_STICKMAN_CONFIG,
+    type MotionActor,
+    type MotionObject,
+    type MotionPalette,
+    type MotionPlanData,
+    type MotionScene,
+    type StickmanStyleConfig,
+} from '@/render/motion/renderers/types';
+
+export interface ResolvedActorState {
+    actor: MotionActor;
+    dirSign: number; // +1 facing right, -1 facing left
+}
+
+export interface CameraFrameState {
+    camZoom: number;
+    camPanX: number;
+    camPanY: number;
+    scrollX: number;
+    followCam: boolean;
+    transX: number;
+    transProgress: number;
+    sceneIdx: number;
+}
+
+export function clamp(v: number, min: number, max: number): number {
+    return Math.max(min, Math.min(max, v));
+}
+
+export function easeOutCubic(x: number): number {
+    const t = clamp(x, 0, 1);
+    return 1 - Math.pow(1 - t, 3);
+}
+
+export function hashString(input: string): number {
+    let h = 2166136261;
+    for (let i = 0; i < input.length; i++) {
+        h ^= input.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+    }
+    return Math.abs(h);
+}
+
+export function drawEllipsePath(ctx: CanvasRenderingContext2D, cx: number, cy: number, rx: number, ry: number): void {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(1, Math.max(0.05, ry / Math.max(1, rx)));
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(1, rx), 0, Math.PI * 2);
+    ctx.restore();
+}
+
+export function drawQuad(ctx: CanvasRenderingContext2D, cpx: number, cpy: number, x: number, y: number): void {
+    if (typeof ctx.quadraticCurveTo === 'function') {
+        ctx.quadraticCurveTo(cpx, cpy, x, y);
+    } else {
+        ctx.lineTo(x, y);
+    }
+}
+
+export function inferActionFromText(narration: string, sceneIdx: number, energy: StickmanStyleConfig['energy'] = 'auto'): string {
+    const lower = narration.toLowerCase();
+    if (/lari|kejar|kabur|buru|cepat|tergesa/.test(lower)) {
+        return 'berlari';
+    }
+    if (/jalan|jejak|telusur|langkah|pergi|mengembara|cari|susur/.test(lower)) {
+        return 'berjalan';
+    }
+    if (/pikir|tanya|kenapa|mengapa|bingung|ingat|rencana|renung|solusi/.test(lower)) {
+        return 'berpikir';
+    }
+    if (/tunjuk|lihat|fokus|arah|ini dia|tujuan|fakta|penting|data|grafik/.test(lower)) {
+        return 'menunjuk';
+    }
+    if (/duduk|santai|diam|api unggun|istirahat|malam|tunggu|kopi/.test(lower)) {
+        return 'duduk';
+    }
+    if (/halo|hai|selamat|teman|panggil|sambut|ajak/.test(lower)) {
+        return 'melambai';
+    }
+
+    if (energy === 'energetic') {
+        const list = ['berjalan', 'berlari', 'menunjuk', 'melambai', 'berjalan'];
+        return list[sceneIdx % list.length];
+    }
+    if (energy === 'storyteller') {
+        const list = ['menunjuk', 'berjalan', 'berpikir', 'melambai', 'berdiri'];
+        return list[sceneIdx % list.length];
+    }
+    if (energy === 'comedy') {
+        const list = ['melambai', 'berlari', 'berpikir', 'menunjuk', 'duduk'];
+        return list[sceneIdx % list.length];
+    }
+    if (energy === 'calm') {
+        const list = ['berdiri', 'duduk', 'berpikir', 'melambai'];
+        return list[sceneIdx % list.length];
+    }
+
+    const cycle = ['berjalan', 'menunjuk', 'berpikir', 'berlari', 'melambai', 'duduk', 'berjalan'];
+    return cycle[sceneIdx % cycle.length];
+}
+
+export function inferExpressionFromText(
+    narration: string,
+    sceneIdx: number,
+    energy: StickmanStyleConfig['energy'] = 'auto',
+): string {
+    const lower = narration.toLowerCase();
+    if (/tidak ada rasa takut|berani|tekad|fokus|siap|kuat|waspada/.test(lower)) {
+        return 'serius';
+    }
+    if (/kaget|tiba-tiba|ternyata|wow|kejutan|heboh|hampir/.test(lower)) {
+        return 'kaget';
+    }
+    if (/senang|gembira|bahagia|tertawa|lucu|berhasil|sukses|hebat/.test(lower)) {
+        return 'senang';
+    }
+    if (/marah|kesal|geram|murka|lawan|serang/.test(lower)) {
+        return 'marah';
+    }
+    if (/bingung|aneh|kenapa|mengapa|ragu|\?/.test(lower)) {
+        return 'bingung';
+    }
+    if (/sedih|gagal|takut|kecewa|menangis|sunyi/.test(lower)) {
+        return 'sedih';
+    }
+
+    if (energy === 'comedy') {
+        const list = ['kaget', 'senang', 'bingung', 'datar', 'marah'];
+        return list[sceneIdx % list.length];
+    }
+
+    const cycle = ['serius', 'senang', 'bingung', 'kaget', 'datar'];
+    return cycle[sceneIdx % cycle.length];
+}
+
+export function inferVariantFromText(narration: string, isPrehistoric: boolean, defaultVariant = 'dewasa'): string {
+    if (isPrehistoric) {
+        return /anak|kecil/.test(narration.toLowerCase()) ? 'anak_purba' : 'purba';
+    }
+    const lower = narration.toLowerCase();
+    if (/wanita|perempuan|ibu|mama|istri|gadis|putri/.test(lower)) {
+        return 'wanita';
+    }
+    if (/kakek|nenek|orang tua|lansia/.test(lower)) {
+        return 'orang_tua';
+    }
+    if (/anak|bocah|kecil|adik/.test(lower)) {
+        return 'anak';
+    }
+    return defaultVariant;
+}
+
+export function inferPropsForScene(narration: string, preset: string, isPrehistoric: boolean, sceneIdx: number): string[] {
+    const lower = narration.toLowerCase();
+    if (isPrehistoric) {
+        if (/api|bakar|malam|gelap|gua|obor/.test(lower) || preset === 'langit_malam') {
+            return ['kulit_hewan', 'obor'];
+        }
+        if (/buru|mamut|tombak|hewan|jejak|bahaya|takut/.test(lower)) {
+            return ['kulit_hewan', 'tombak'];
+        }
+        return sceneIdx % 2 === 0 ? ['kulit_hewan', 'tombak'] : ['kulit_hewan', 'obor'];
+    }
+
+    const props: string[] = [];
+    if (/kerja|kantor|coding|laptop|deadline|nugas/.test(lower) || preset === 'kantor') {
+        props.push('kacamata');
+        if (/laptop|coding|kerja/.test(lower)) {
+            props.push('laptop');
+        }
+    }
+    if (/kopi|pagi|ngantuk|santai/.test(lower)) {
+        props.push('kopi');
+    } else if (/uang|gaji|kaya|bisnis|modal|beli/.test(lower)) {
+        props.push('uang');
+    } else if (/bicara|podcast|presentasi|suara/.test(lower)) {
+        props.push('mikrofon');
+    } else if (/jalan|sekolah|kuliah|pergi|travel/.test(lower)) {
+        props.push(sceneIdx % 2 === 0 ? 'topi_biru' : 'tas');
+    } else if (/baca|belajar|buku|tips|rahasia/.test(lower) || preset === 'kelas') {
+        props.push('buku');
+    }
+    return props;
+}
+
+export function resolveMotionActors(
+    scene: MotionScene,
+    plan: MotionPlanData,
+    sceneIdx: number,
+    cfg: StickmanStyleConfig = DEFAULT_STICKMAN_CONFIG,
+    isPrehistoric = false,
+): ResolvedActorState[] {
+    const existing = scene.actors ?? [];
+    const autoPopulate = cfg.effects?.autoPopulate !== false;
+
+    const sceneList = plan.scenes ?? [];
+    let monotonousActors = false;
+    if (sceneList.length > 1) {
+        let total = 0;
+        let staticCount = 0;
+        for (const s of sceneList) {
+            for (const a of s.actors ?? []) {
+                total++;
+                if ((a.action === 'berdiri' || !a.action) && (a.expression === 'datar' || !a.expression)) {
+                    staticCount++;
+                }
+            }
+        }
+        monotonousActors = total > 0 && staticCount / total >= 0.75;
+    }
+
+    let sourceActors: MotionActor[] = existing;
+    if (existing.length === 0 && autoPopulate) {
+        const anchors = [0.38, 0.62, 0.48, 0.35, 0.6];
+        sourceActors = [
+            {
+                id: `auto_${scene.id}`,
+                type: plan.style || 'stickman',
+                variant: inferVariantFromText(scene.narration, isPrehistoric),
+                pos: [anchors[sceneIdx % anchors.length], 0.77],
+                scale: 1.05,
+                expression: inferExpressionFromText(scene.narration, sceneIdx, cfg.energy),
+                action: inferActionFromText(scene.narration, sceneIdx, cfg.energy),
+                props: inferPropsForScene(scene.narration, scene.background?.preset ?? 'studio_minimal', isPrehistoric, sceneIdx),
+            },
+        ];
+
+        if (/kami|kita|mereka|teman|keluarga|suami|istri|pemburu|orang/.test(scene.narration.toLowerCase())) {
+            sourceActors.push({
+                id: `auto_companion_${scene.id}`,
+                type: plan.style || 'stickman',
+                variant: /suami|istri/.test(scene.narration.toLowerCase()) ? 'wanita' : isPrehistoric ? 'anak_purba' : 'anak',
+                pos: [sceneIdx % 2 === 0 ? 0.72 : 0.26, 0.77],
+                scale: 0.92,
+                expression: 'senang',
+                action: sceneIdx % 2 === 0 ? 'melambai' : 'berjalan',
+                props: isPrehistoric ? ['kulit_hewan'] : ['topi_biru'],
+            });
+        }
+    }
+
+    return sourceActors.map((raw, aIdx) => {
+        const shouldEnrich =
+            autoPopulate &&
+            (monotonousActors || (cfg.energy !== 'calm' && raw.action === 'berdiri' && raw.expression === 'datar' && sceneIdx > 0));
+
+        const action = shouldEnrich ? inferActionFromText(scene.narration, sceneIdx + aIdx, cfg.energy) : raw.action || 'berdiri';
+        const expression = shouldEnrich
+            ? inferExpressionFromText(scene.narration, sceneIdx + aIdx, cfg.energy)
+            : raw.expression || 'datar';
+        const props =
+            raw.props && raw.props.length > 0
+                ? raw.props
+                : autoPopulate
+                  ? inferPropsForScene(scene.narration, scene.background?.preset ?? 'studio_minimal', isPrehistoric, sceneIdx + aIdx)
+                  : [];
+
+        const dirSign =
+            cfg.direction === 'left_to_right'
+                ? 1
+                : cfg.direction === 'right_to_left'
+                  ? -1
+                  : cfg.direction === 'center'
+                    ? aIdx % 2 === 0
+                        ? 1
+                        : -1
+                    : (sceneIdx + aIdx) % 2 === 0
+                      ? 1
+                      : -1;
+
+        return {
+            actor: {
+                ...raw,
+                action,
+                expression,
+                props,
+            },
+            dirSign,
+        };
+    });
+}
+
+export function resolveSceneObjects(
+    scene: MotionScene,
+    sceneIdx: number,
+    isPrehistoric: boolean,
+    autoPopulate = true,
+): MotionObject[] {
+    const existing = scene.objects ?? [];
+    if (existing.length > 0 || !autoPopulate) {
+        return existing;
+    }
+
+    const lower = scene.narration.toLowerCase();
+    const out: MotionObject[] = [];
+    if (isPrehistoric) {
+        if (/mamut|gajah|raksasa|hewan|buru/.test(lower)) {
+            out.push({ type: 'mamut', pos: [0.76, 0.76] });
+        }
+        if (/jejak|tanah|berbatu|langkah|telusur/.test(lower)) {
+            out.push({ type: 'jejak', pos: [0.65, 0.78] });
+        }
+        if (/api|malam|hangat|gua|masak/.test(lower) || sceneIdx % 3 === 0) {
+            out.push({ type: 'api_unggun', pos: [0.22, 0.77] });
+        }
+        if (out.length === 0) {
+            const fallbackTypes: Array<{ type: string; pos: [number, number] }> = [
+                { type: 'batu', pos: [0.8, 0.77] },
+                { type: 'pohon', pos: [0.16, 0.77] },
+                { type: 'jejak', pos: [0.72, 0.78] },
+                { type: 'mamut', pos: [0.78, 0.76] },
+            ];
+            out.push(fallbackTypes[sceneIdx % fallbackTypes.length]);
+        }
+        return out;
+    }
+
+    if (/ide|solusi|kreatif|paham|aha|kunci/.test(lower)) {
+        out.push({ type: 'lampu_ide', pos: [0.78, 0.34] });
+    } else if (/waktu|jam|deadline|telat|menunda/.test(lower)) {
+        out.push({ type: 'jam', pos: [0.8, 0.34] });
+    } else if (/uang|nabung|investasi|kaya|biaya|harga/.test(lower)) {
+        out.push({ type: 'uang', pos: [0.78, 0.77] });
+    } else if (/grafik|naik|turun|target|data|hasil/.test(lower)) {
+        out.push({ type: 'grafik', pos: [0.78, 0.76] });
+    } else if (scene.background?.preset === 'taman' || scene.background?.preset === 'hutan') {
+        out.push({ type: 'pohon', pos: [0.82, 0.77] });
+    } else if (scene.background?.preset === 'kantor') {
+        out.push({ type: 'meja', pos: [0.75, 0.77] });
+    }
+
+    return out;
+}
+
+export function computeCameraFrame(
+    scene: MotionScene,
+    plan: MotionPlanData,
+    t: number,
+    w: number,
+    h: number,
+    cameraIntensity = 1,
+): CameraFrameState {
+    const sceneList = plan.scenes ?? [];
+    const foundIdx = sceneList.findIndex((s) => s.id === scene.id);
+    const sceneIdx = foundIdx >= 0 ? foundIdx : Math.round((scene.start_ms || 0) / 5000);
+
+    const sceneDurSec = Math.max(1, (scene.duration_ms || 5000) / 1000);
+    const camProgress = clamp(t / sceneDurSec, 0, 1);
+
+    const allZoomIn = sceneList.length > 1 && sceneList.every((s) => !s.camera?.move || s.camera.move === 'zoom_in_pelan');
+    const camCycle = ['zoom_in_pelan', 'pan_kanan', 'follow_actor', 'zoom_out', 'pan_kiri', 'handheld'];
+    const effectiveCam = allZoomIn ? camCycle[sceneIdx % camCycle.length] : scene.camera?.move || 'zoom_in_pelan';
+    const camStrength = clamp(cameraIntensity, 0, 1.6);
+
+    let camZoom = 1;
+    let camPanX = 0;
+    let camPanY = 0;
+    let scrollX = 0;
+    const followCam = effectiveCam.includes('follow');
+
+    if (effectiveCam.includes('zoom_out')) {
+        camZoom = 1 + (0.12 - 0.12 * easeOutCubic(camProgress)) * camStrength;
+    } else if (effectiveCam.includes('pan_kiri')) {
+        camZoom = 1 + 0.05 * camStrength;
+        camPanX = (0.04 - 0.08 * camProgress) * w * camStrength;
+        scrollX = -camPanX * 2;
+    } else if (effectiveCam.includes('pan_kanan')) {
+        camZoom = 1 + 0.05 * camStrength;
+        camPanX = (-0.04 + 0.08 * camProgress) * w * camStrength;
+        scrollX = -camPanX * 2;
+    } else if (followCam) {
+        camZoom = 1 + 0.04 * camStrength;
+        scrollX = -t * w * 0.085 * camStrength;
+    } else if (effectiveCam.includes('handheld')) {
+        camZoom = 1 + 0.04 * camStrength;
+        camPanX = Math.sin(t * 2.1) * w * 0.012 * camStrength;
+        camPanY = Math.cos(t * 2.7) * h * 0.01 * camStrength;
+    } else if (effectiveCam.includes('zoom_in')) {
+        camZoom = 1 + 0.1 * easeOutCubic(camProgress) * camStrength;
+    }
+
+    const transProgress = clamp(t / 0.34, 0, 1);
+    const transX = scene.transition_in === 'slide' && transProgress < 1 ? (1 - easeOutCubic(transProgress)) * w * 0.18 : 0;
+
+    return {
+        camZoom,
+        camPanX,
+        camPanY,
+        scrollX,
+        followCam,
+        transX,
+        transProgress,
+        sceneIdx,
+    };
+}
+
+export function drawMotionFaceFeatures(
+    ctx: CanvasRenderingContext2D,
+    headR: number,
+    expression: string,
+    ink: string,
+    t: number,
+    unit: number,
+    faceOffsetX = 0,
+): void {
+    const blinkCycle = t % 2.9;
+    const isBlinking = blinkCycle > 2.76;
+    const eyeY = -headR * 0.1;
+    const eyeR = Math.max(2, headR * (expression === 'kaget' ? 0.16 : 0.11));
+
+    ctx.fillStyle = ink;
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = Math.max(2, unit * 0.055);
+
+    if (isBlinking && expression !== 'kaget') {
+        ctx.beginPath();
+        ctx.moveTo(faceOffsetX - headR * 0.36, eyeY);
+        ctx.lineTo(faceOffsetX - headR * 0.1, eyeY);
+        ctx.moveTo(faceOffsetX + headR * 0.1, eyeY);
+        ctx.lineTo(faceOffsetX + headR * 0.38, eyeY);
+        ctx.stroke();
+    } else if (expression === 'kaget') {
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(faceOffsetX - headR * 0.24, eyeY, eyeR * 1.35, 0, Math.PI * 2);
+        ctx.arc(faceOffsetX + headR * 0.26, eyeY, eyeR * 1.35, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = ink;
+        ctx.beginPath();
+        ctx.arc(faceOffsetX - headR * 0.24, eyeY, eyeR * 0.5, 0, Math.PI * 2);
+        ctx.arc(faceOffsetX + headR * 0.26, eyeY, eyeR * 0.5, 0, Math.PI * 2);
+        ctx.fill();
+    } else {
+        ctx.beginPath();
+        ctx.arc(faceOffsetX - headR * 0.24, eyeY, eyeR, 0, Math.PI * 2);
+        ctx.arc(faceOffsetX + headR * 0.28, eyeY, eyeR, 0, Math.PI * 2);
+        ctx.fill();
+    }
+
+    ctx.beginPath();
+    if (expression === 'marah') {
+        ctx.moveTo(faceOffsetX - headR * 0.42, eyeY - headR * 0.34);
+        ctx.lineTo(faceOffsetX - headR * 0.1, eyeY - headR * 0.18);
+        ctx.moveTo(faceOffsetX + headR * 0.44, eyeY - headR * 0.34);
+        ctx.lineTo(faceOffsetX + headR * 0.12, eyeY - headR * 0.18);
+    } else if (expression === 'sedih') {
+        ctx.moveTo(faceOffsetX - headR * 0.42, eyeY - headR * 0.18);
+        ctx.lineTo(faceOffsetX - headR * 0.1, eyeY - headR * 0.34);
+        ctx.moveTo(faceOffsetX + headR * 0.44, eyeY - headR * 0.18);
+        ctx.lineTo(faceOffsetX + headR * 0.12, eyeY - headR * 0.34);
+    } else if (expression === 'bingung') {
+        ctx.moveTo(faceOffsetX - headR * 0.4, eyeY - headR * 0.26);
+        ctx.lineTo(faceOffsetX - headR * 0.1, eyeY - headR * 0.26);
+        ctx.moveTo(faceOffsetX + headR * 0.12, eyeY - headR * 0.42);
+        ctx.lineTo(faceOffsetX + headR * 0.42, eyeY - headR * 0.32);
+    } else if (expression === 'serius') {
+        ctx.moveTo(faceOffsetX - headR * 0.4, eyeY - headR * 0.24);
+        ctx.lineTo(faceOffsetX - headR * 0.1, eyeY - headR * 0.2);
+        ctx.moveTo(faceOffsetX + headR * 0.12, eyeY - headR * 0.2);
+        ctx.lineTo(faceOffsetX + headR * 0.42, eyeY - headR * 0.24);
+    }
+    ctx.stroke();
+
+    const mouthY = headR * 0.36;
+    const talkOpen = Math.abs(Math.sin(t * 14) * Math.sin(t * 5.7));
+    ctx.beginPath();
+    ctx.lineWidth = Math.max(2, unit * 0.058);
+    if (expression === 'senang') {
+        ctx.arc(faceOffsetX, mouthY - headR * 0.12, headR * 0.28, 0.1 * Math.PI, 0.9 * Math.PI);
+    } else if (expression === 'sedih') {
+        ctx.arc(faceOffsetX, mouthY + headR * 0.2, headR * 0.24, 1.15 * Math.PI, 1.85 * Math.PI);
+    } else if (expression === 'kaget') {
+        drawEllipsePath(ctx, faceOffsetX, mouthY, headR * 0.15, headR * (0.14 + talkOpen * 0.08));
+    } else if (expression === 'marah') {
+        ctx.moveTo(faceOffsetX - headR * 0.22, mouthY + headR * 0.05);
+        ctx.lineTo(faceOffsetX, mouthY - headR * 0.04);
+        ctx.lineTo(faceOffsetX + headR * 0.24, mouthY + headR * 0.05);
+    } else if (talkOpen > 0.35) {
+        drawEllipsePath(ctx, faceOffsetX, mouthY, headR * 0.16, headR * (0.06 + talkOpen * 0.08));
+    } else {
+        ctx.moveTo(faceOffsetX - headR * 0.22, mouthY);
+        ctx.lineTo(faceOffsetX + headR * 0.22, mouthY);
+    }
+    ctx.stroke();
+}
+
+export function drawComicTitleBanner(
+    ctx: CanvasRenderingContext2D,
+    scene: MotionScene,
+    palette: MotionPalette,
+    t: number,
+    w: number,
+    h: number,
+): void {
+    if (!scene.title_big) {
+        return;
+    }
+
+    const intro = easeOutCubic(t / 0.35);
+    ctx.save();
+    ctx.globalAlpha = intro;
+    ctx.translate(0, (1 - intro) * -18);
+
+    const fontSize = Math.round(Math.min(w, h) * 0.052);
+    ctx.font = `900 ${fontSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+
+    const maxW = w * 0.86;
+    const words = scene.title_big.toUpperCase().split(' ');
+    const lines: string[] = [];
+    let current = '';
+
+    for (const word of words) {
+        const next = current ? `${current} ${word}` : word;
+        if (ctx.measureText(next).width > maxW && current) {
+            lines.push(current);
+            current = word;
+        } else {
+            current = next;
+        }
+    }
+    if (current) {
+        lines.push(current);
+    }
+
+    const startY = h * 0.075;
+    const lh = fontSize * 1.15;
+    lines.forEach((line, idx) => {
+        const y = startY + idx * lh;
+        ctx.fillStyle = palette.accent || '#F59E0B';
+        ctx.strokeStyle = palette.ink || '#1B1B1B';
+        ctx.lineWidth = Math.max(4, fontSize * 0.14);
+        ctx.strokeText(line, w / 2, y);
+        ctx.fillText(line, w / 2, y);
+    });
+    ctx.restore();
+}

@@ -33,6 +33,8 @@ function createMockCanvasContext(): CanvasRenderingContext2D {
         moveTo: vi.fn(),
         lineTo: vi.fn(),
         quadraticCurveTo: vi.fn(),
+        bezierCurveTo: vi.fn(),
+        setLineDash: vi.fn(),
         arc: vi.fn(),
         roundRect: vi.fn(),
         fill: vi.fn(),
@@ -171,6 +173,57 @@ describe('motion renderer registry', () => {
             drawPrehistoric(ctxCave, 1.8, plan.scenes[0], { ...plan, style: 'stickman_prehistoric' }, 720, 1280);
             expect(ctxCave.stroke).toHaveBeenCalled();
             expect(ctxCave.fill).toHaveBeenCalled();
+        }
+    });
+
+    it('renders flat, whiteboard, papercut, and map styles across variants and empty-actor scenes cleanly', () => {
+        const variants = ['dewasa', 'wanita', 'anak', 'orang_tua', 'purba'];
+        const styles = ['flat', 'whiteboard', 'papercut', 'map'] as const;
+
+        for (const style of styles) {
+            const drawFn = getMotionRenderer(style);
+            variants.forEach((variant, idx) => {
+                const ctx = createMockCanvasContext();
+                const plan: MotionPlanData = {
+                    version: 1,
+                    style,
+                    orientation: idx % 2 === 0 ? '9:16' : '16:9',
+                    fps: 30,
+                    palette: { bg: '#FFF1D6', accent: '#F59E0B', ink: '#1B1B1B' },
+                    scenes: [
+                        {
+                            id: `s_${idx}`,
+                            start_ms: idx * 4000,
+                            duration_ms: 4000,
+                            title_big: 'GAYA CERITA',
+                            title_small: '',
+                            narration: 'Ibu dan anak berjalan menuju taman sambil melihat ide baru.',
+                            subtitle: 'Ibu dan anak berjalan menuju taman sambil melihat ide baru.',
+                            background: { preset: 'taman', variant: (idx % 3) + 1 },
+                            actors:
+                                idx === 0
+                                    ? []
+                                    : [
+                                          {
+                                              id: `a_${idx}`,
+                                              type: style,
+                                              variant,
+                                              pos: [0.5, 0.77],
+                                              scale: 1,
+                                              expression: 'senang',
+                                              action: 'melambai',
+                                              props: ['tas', 'topi_biru', 'laptop'],
+                                          },
+                                      ],
+                            objects: [],
+                            camera: { move: 'pan_kanan' },
+                            transition_in: 'fade',
+                        },
+                    ],
+                };
+                drawFn(ctx, 1.2, plan.scenes[0], plan, idx % 2 === 0 ? 720 : 1280, idx % 2 === 0 ? 1280 : 720);
+                expect(ctx.fillRect).toHaveBeenCalled();
+            });
         }
     });
 });
