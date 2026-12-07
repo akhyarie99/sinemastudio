@@ -167,3 +167,47 @@ it('splits 5-minute narration scripts (~650 words) into multiple compact TTS chu
 
     expect($ttsChunkCount)->toBeGreaterThanOrEqual(5);
 });
+
+it('strips trailing C2PA/JUMBF metadata chunks from WAV TTS responses so chunk seams stay clean', function () {
+    $this->seed(DatabaseSeeder::class);
+
+    $pcmBody = str_repeat(pack('s', 1200).pack('s', -1200), 6000); // 12,000 samples = 24,000 bytes PCM
+    $c2paTrailer = 'C2PA'.pack('V', 32).str_repeat('X', 32);
+    $riffHeader = 'RIFF'
+        .pack('V', 36 + strlen($pcmBody) + strlen($c2paTrailer))
+        .'WAVEfmt '
+        .pack('V', 16)
+        .pack('v', 1)
+        .pack('v', 1)
+        .pack('V', 24000)
+        .pack('V', 48000)
+        .pack('v', 2)
+        .pack('v', 16)
+        .'data'
+        .pack('V', strlen($pcmBody));
+    $fakeWavWithC2pa = $riffHeader.$pcmBody.$c2paTrailer;
+
+    Http::fake([
+        'https://generativelanguage.googleapis.com/v1beta/models?*' => Http::response(['models' => []], 200),
+        'https://generativelanguage.googleapis.com/v1beta/models/*:generateContent*' => Http::response([
+            'candidates' => [[
+                'content' => ['parts' => [['inlineData' => [
+                    'mimeType' => 'audio/wav',
+                    'data' => base64_encode($fakeWavWithC2pa),
+                ]]]],
+            ]],
+        ], 200),
+    ]);
+
+    $owner = User::factory()->create(['credit_balance' => 4]);
+    app(ApiKeyService::class)->store($owner, ApiKeyProvider::Gemini, ['api_key' => 'AIzaVoiceC2paStripKey01']);
+    $key = $owner->apiKeys()->firstOrFail();
+    $voice = Voice::query()->firstOrFail();
+
+    // 2 chunks (~160 words)
+    $script = str_repeat('Kalimat cerita anak yang bersih tanpa noise sambungan sama sekali. ', 18);
+    $audio = app(App\Providers\Ai\GeminiProvider::class)->synthesize($script, $voice, null, 'id', $key);
+
+    expect($audio->bytes)->not->toContain('C2PA')
+        ->and($audio->bytes)->not->toContain('XXXXXXXX');
+});

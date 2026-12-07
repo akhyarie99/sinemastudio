@@ -98,10 +98,11 @@ final class GeminiProvider implements TextProvider, TtsProvider
                 usleep(2_000_000);
             }
             // Gemini 3.8 TTS speaks the prompt literally and rejects systemInstruction; pass pure narration text only.
-            $pcmSegments[] = $this->callTtsApi($model, $apiKey, $voice->provider_voice, trim($chunk));
+            $rawPcm = $this->callTtsApi($model, $apiKey, $voice->provider_voice, trim($chunk));
+            $pcmSegments[] = $this->trimPcmSilence($rawPcm, 24000, 40, 140);
         }
 
-        $combinedPcm = $this->concatPcmWithCrossfade($pcmSegments, 24000, 30);
+        $combinedPcm = $this->concatPcmWithCrossfade($pcmSegments, 24000, 40);
         $combinedPcm = $this->trimPcmSilence($combinedPcm, 24000, 40, 120);
         $wavBytes = $this->wrapPcmInWav($combinedPcm, 24000, 1, 16);
         $durationMs = max(1000, (int) round(strlen($combinedPcm) / (24000 * 2) * 1000));
@@ -267,7 +268,6 @@ final class GeminiProvider implements TextProvider, TtsProvider
 
         $inlineData = $response->json('candidates.0.content.parts.0.inlineData');
         $b64 = is_array($inlineData) ? (string) ($inlineData['data'] ?? '') : '';
-        $mime = is_array($inlineData) ? (string) ($inlineData['mimeType'] ?? 'audio/L16') : 'audio/L16';
 
         $decoded = base64_decode($b64, true);
         if ($decoded === false || $decoded === '') {
@@ -279,12 +279,41 @@ final class GeminiProvider implements TextProvider, TtsProvider
             );
         }
 
-        // If Gemini returned an already-wrapped RIFF/WAV file, strip 44-byte header to unify PCM mixing.
-        if (str_contains(strtolower($mime), 'wav') && str_starts_with($decoded, 'RIFF') && strlen($decoded) > 44) {
-            return substr($decoded, 44);
+        return $this->extractPcmFromAudioPayload($decoded);
+    }
+
+    /**
+     * Extract only the 16-bit PCM `data` payload from RIFF/WAV containers, stripping headers AND
+     * any trailing metadata chunks (such as Gemini 3.8 C2PA/SynthID JUMBF trailers) so seams stay glitch-free.
+     */
+    private function extractPcmFromAudioPayload(string $decoded): string
+    {
+        $len = strlen($decoded);
+        if ($len >= 44 && str_starts_with($decoded, 'RIFF') && substr($decoded, 8, 4) === 'WAVE') {
+            $offset = 12;
+            while ($offset + 8 <= $len) {
+                $chunkId = substr($decoded, $offset, 4);
+                /** @var array{1: int} $sizeArr */
+                $sizeArr = unpack('V', substr($decoded, $offset + 4, 4));
+                $chunkSize = $sizeArr[1];
+                $dataStart = $offset + 8;
+
+                if ($chunkId === 'data') {
+                    $actualSize = min($chunkSize, max(0, $len - $dataStart));
+                    $actualSize -= ($actualSize % 2);
+
+                    return substr($decoded, $dataStart, $actualSize);
+                }
+
+                $offset = $dataStart + $chunkSize + ($chunkSize % 2);
+            }
+
+            $fallback = substr($decoded, 44);
+
+            return substr($fallback, 0, strlen($fallback) - (strlen($fallback) % 2));
         }
 
-        return $decoded;
+        return substr($decoded, 0, $len - ($len % 2));
     }
 
     private function throwIfError(int $status, mixed $body): void
