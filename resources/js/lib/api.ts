@@ -148,6 +148,56 @@ export const api = {
         return data;
     },
 
+    async saveVisualizerState(
+        projectUuid: string,
+        payload: { title?: string; aspect_ratio?: string; state: Record<string, unknown>; bg_media?: Array<Record<string, unknown>> },
+    ): Promise<{ message: string; title: string }> {
+        const { data } = await http.put(`/api/projects/${projectUuid}/visualizer/state`, payload);
+        return data;
+    },
+
+    async uploadVisualizerAudio(
+        projectUuid: string,
+        file: File,
+        durationMs?: number,
+    ): Promise<{ asset_uuid: string; name: string; url: string; duration_ms: number | null }> {
+        const form = new FormData();
+        form.append('audio', file);
+        if (durationMs && Number.isFinite(durationMs)) {
+            form.append('duration_ms', String(Math.round(durationMs)));
+        }
+        const { data } = await http.post(`/api/projects/${projectUuid}/visualizer/audio`, form);
+        return data;
+    },
+
+    async uploadVisualizerMedia(
+        projectUuid: string,
+        file: File,
+    ): Promise<{ asset_uuid: string; name: string; is_video: boolean; url: string }> {
+        const form = new FormData();
+        form.append('file', file);
+        const { data } = await http.post(`/api/projects/${projectUuid}/visualizer/media`, form);
+        return data;
+    },
+
+    async uploadVisualizerLogo(
+        projectUuid: string,
+        file: File,
+    ): Promise<{ asset_uuid: string; url: string }> {
+        const form = new FormData();
+        form.append('logo', file);
+        const { data } = await http.post(`/api/projects/${projectUuid}/visualizer/logo`, form);
+        return data;
+    },
+
+    async syncVisualizerLyrics(
+        projectUuid: string,
+        payload: { audio_base64: string; mode: 'align' | 'tr'; language?: string; lines?: string[] },
+    ): Promise<{ items: Array<Record<string, unknown>> }> {
+        const { data } = await http.post(`/api/projects/${projectUuid}/visualizer/sync`, payload);
+        return data;
+    },
+
     async uploadMotionAudio(
         projectUuid: string,
         file: File,

@@ -13,7 +13,7 @@ const { t } = useI18n();
 const authStore = useAuthStore();
 const catalogStore = useCatalogStore();
 
-const activeTab = ref<'video' | 'motion' | 'voice'>('video');
+const activeTab = ref<'video' | 'motion' | 'voice' | 'visualizer'>('video');
 const nicheQuery = ref('');
 const selectedNiche = ref<NicheItem | null>(null);
 const topic = ref('');
@@ -30,6 +30,9 @@ const durations = [1, 3, 5, 8, 10, 15, 20, 30];
 
 const creatingMotion = ref(false);
 const creatingVoice = ref(false);
+const creatingVisualizer = ref(false);
+const visualizerTitle = ref('');
+const visualizerAspect = ref<'16:9' | '9:16'>('16:9');
 const voiceTopic = ref('');
 const voiceDuration = ref<number>(3);
 const voiceLanguage = ref('id');
@@ -180,6 +183,26 @@ async function startVoiceProject(): Promise<void> {
     }
 }
 
+async function startVisualizerProject(): Promise<void> {
+    if (creatingVisualizer.value) {
+        return;
+    }
+    creatingVisualizer.value = true;
+    errorMsg.value = null;
+    try {
+        const res = await api.createProject({
+            type: 'visualizer',
+            title: visualizerTitle.value.trim() || undefined,
+            aspect_ratio: visualizerAspect.value,
+        });
+        router.visit(`/visualizer/${res.project.uuid}`);
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
+    } finally {
+        creatingVisualizer.value = false;
+    }
+}
+
 onMounted(() => {
     catalogStore.ensureLoaded();
 });
@@ -312,6 +335,18 @@ onMounted(() => {
                 @click="activeTab = 'voice'"
             >
                 {{ t('dashboard.tab_voice') }}
+            </button>
+            <button
+                type="button"
+                class="rounded-xl px-4 py-2 text-sm font-semibold transition"
+                :class="
+                    activeTab === 'visualizer'
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                "
+                @click="activeTab = 'visualizer'"
+            >
+                {{ t('dashboard.tab_visualizer') }}
             </button>
         </div>
 
@@ -505,7 +540,7 @@ onMounted(() => {
         </section>
 
         <!-- TAB STUDIO VO (KHUSUS SUARA) -->
-        <section v-else class="space-y-5">
+        <section v-else-if="activeTab === 'voice'" class="space-y-5">
             <div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
                 <div class="flex flex-wrap items-start justify-between gap-3">
                     <div>
@@ -587,6 +622,81 @@ onMounted(() => {
                         @click="startVoiceProject"
                     >
                         {{ creatingVoice ? t('app.loading') : t('dashboard.start_voice_btn') }}
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB VISUALIZER MUSIK & LIRIK -->
+        <section v-else class="space-y-5">
+            <div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                        <h2 class="text-base font-bold text-slate-100">{{ t('dashboard.visualizer_card_title') }}</h2>
+                        <p class="mt-1 text-xs leading-relaxed text-slate-400">
+                            {{ t('dashboard.visualizer_intro') }}
+                        </p>
+                    </div>
+                    <span class="rounded-full bg-amber-400/15 px-3 py-1 text-[11px] font-semibold text-amber-300">
+                        {{ t('dashboard.visualizer_badge') }}
+                    </span>
+                </div>
+
+                <div class="mt-5 grid gap-4 md:grid-cols-12">
+                    <div class="md:col-span-8">
+                        <label class="mb-1.5 block text-xs font-semibold text-slate-300">
+                            {{ t('dashboard.visualizer_title_label') }}
+                        </label>
+                        <input
+                            v-model="visualizerTitle"
+                            type="text"
+                            maxlength="200"
+                            :placeholder="t('dashboard.visualizer_title_placeholder')"
+                            class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-xs text-slate-100 placeholder:text-slate-500"
+                        />
+                    </div>
+                    <div class="md:col-span-4">
+                        <label class="mb-1.5 block text-xs font-semibold text-slate-300">
+                            {{ t('dashboard.visualizer_aspect_label') }}
+                        </label>
+                        <div class="flex gap-2">
+                            <button
+                                type="button"
+                                class="flex-1 rounded-xl border px-3 py-2 text-xs font-semibold transition"
+                                :class="
+                                    visualizerAspect === '16:9'
+                                        ? 'border-amber-400 bg-amber-400/15 text-amber-300'
+                                        : 'border-slate-700 text-slate-300'
+                                "
+                                @click="visualizerAspect = '16:9'"
+                            >
+                                16:9 YouTube
+                            </button>
+                            <button
+                                type="button"
+                                class="flex-1 rounded-xl border px-3 py-2 text-xs font-semibold transition"
+                                :class="
+                                    visualizerAspect === '9:16'
+                                        ? 'border-amber-400 bg-amber-400/15 text-amber-300'
+                                        : 'border-slate-700 text-slate-300'
+                                "
+                                @click="visualizerAspect = '9:16'"
+                            >
+                                9:16 Shorts
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80 pt-4">
+                    <p class="text-xs text-slate-400">{{ t('dashboard.visualizer_features_hint') }}</p>
+                    <button
+                        type="button"
+                        :disabled="creatingVisualizer"
+                        class="rounded-xl bg-amber-400 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                        @click="startVisualizerProject"
+                    >
+                        {{ creatingVisualizer ? t('app.loading') : t('dashboard.start_visualizer_btn') }}
                     </button>
                 </div>
             </div>

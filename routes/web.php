@@ -21,6 +21,7 @@ use App\Http\Controllers\Scene\SceneController;
 use App\Http\Controllers\Shot\ShotController;
 use App\Http\Controllers\Topup\MidtransWebhookController;
 use App\Http\Controllers\Topup\TopupController;
+use App\Http\Controllers\Visualizer\VisualizerController;
 use App\Http\Controllers\Voice\VoiceStudioController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
@@ -112,6 +113,7 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
 
     Route::get('/motion/{project}', [MotionController::class, 'show'])->name('motion.show');
     Route::get('/voice/{project}', [VoiceStudioController::class, 'show'])->name('voice.show');
+    Route::get('/visualizer/{project}', [VisualizerController::class, 'show'])->name('visualizer.show');
     Route::get('/projects', [ProjectController::class, 'page'])->name('projects.page');
     Route::get('/projects/{project}/storyboard', [VideoAiController::class, 'storyboard'])->name('projects.storyboard');
     Route::get('/projects/{project}/merger', [MergerController::class, 'show'])->name('projects.merger');
@@ -179,7 +181,19 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
                 ->name('api.voice.script');
             Route::post('/projects/{project}/voice/audio', [VoiceStudioController::class, 'generateAudio'])
                 ->name('api.voice.audio');
+
+            Route::post('/projects/{project}/visualizer/sync', [VisualizerController::class, 'syncLyrics'])
+                ->name('api.visualizer.sync');
         });
+
+        Route::put('/projects/{project}/visualizer/state', [VisualizerController::class, 'saveState'])
+            ->name('api.visualizer.state');
+        Route::post('/projects/{project}/visualizer/audio', [VisualizerController::class, 'uploadAudio'])
+            ->name('api.visualizer.audio');
+        Route::post('/projects/{project}/visualizer/media', [VisualizerController::class, 'uploadMedia'])
+            ->name('api.visualizer.media');
+        Route::post('/projects/{project}/visualizer/logo', [VisualizerController::class, 'uploadLogo'])
+            ->name('api.visualizer.logo');
 
         Route::post('/projects/{project}/character-dna', [VideoAiController::class, 'saveCharacterDna'])
             ->name('api.projects.character_dna');

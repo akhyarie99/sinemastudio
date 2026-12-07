@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head, Link } from '@inertiajs/vue3';
+import { Head, Link, router } from '@inertiajs/vue3';
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import AppLayout from '@/Layouts/AppLayout.vue';
@@ -44,7 +44,7 @@ const styleNote = ref(props.project.voice_style_note ?? '');
 
 const audioUrl = ref<string | null>(props.audio_url);
 const audioDurationMs = ref<number>(props.audio_duration_ms ?? 0);
-const busy = ref<'script' | 'audio' | 'download' | null>(null);
+const busy = ref<'script' | 'audio' | 'download' | 'visualizer' | null>(null);
 const errorMessage = ref<string | null>(null);
 
 const languages = computed(() => catalogStore.catalog?.languages ?? []);
@@ -153,6 +153,26 @@ async function handleDownloadWav(): Promise<void> {
         await downloadFileFromUrl(audioUrl.value, `${safeFilename(title.value || 'voice_over', 'voice_over')}.wav`);
     } catch (err) {
         errorMessage.value = err instanceof Error ? err.message : t('voice_studio.download_error');
+    } finally {
+        busy.value = null;
+    }
+}
+
+async function handleSendToVisualizer(): Promise<void> {
+    if (!audioUrl.value || busy.value !== null) {
+        return;
+    }
+    busy.value = 'visualizer';
+    errorMessage.value = null;
+    try {
+        const res = await api.createProject({
+            type: 'visualizer',
+            title: `${title.value || props.project.title} (Visualizer)`,
+            source_project_uuid: props.project.uuid,
+        });
+        router.visit(`/visualizer/${res.project.uuid}`);
+    } catch (err) {
+        errorMessage.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
     } finally {
         busy.value = null;
     }
@@ -374,14 +394,24 @@ onMounted(async () => {
 
                     <div v-if="audioUrl" class="space-y-3">
                         <audio :src="audioUrl" controls class="w-full" />
-                        <button
-                            type="button"
-                            :disabled="busy === 'download'"
-                            class="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
-                            @click="handleDownloadWav"
-                        >
-                            {{ busy === 'download' ? t('voice_studio.downloading') : t('voice_studio.download_wav') }}
-                        </button>
+                        <div class="grid gap-2 sm:grid-cols-2">
+                            <button
+                                type="button"
+                                :disabled="busy === 'download'"
+                                class="flex items-center justify-center gap-2 rounded-xl bg-emerald-500 px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                                @click="handleDownloadWav"
+                            >
+                                {{ busy === 'download' ? t('voice_studio.downloading') : t('voice_studio.download_wav') }}
+                            </button>
+                            <button
+                                type="button"
+                                :disabled="busy !== null"
+                                class="flex items-center justify-center gap-2 rounded-xl border border-amber-400/50 bg-amber-400/15 px-4 py-2.5 text-xs font-bold text-amber-300 hover:bg-amber-400/25 disabled:opacity-50"
+                                @click="handleSendToVisualizer"
+                            >
+                                {{ busy === 'visualizer' ? t('app.loading') : t('voice_studio.send_to_visualizer') }}
+                            </button>
+                        </div>
                     </div>
                     <p v-else class="rounded-lg border border-dashed border-slate-800 p-6 text-center text-xs text-slate-500">
                         {{ t('voice_studio.output_empty') }}

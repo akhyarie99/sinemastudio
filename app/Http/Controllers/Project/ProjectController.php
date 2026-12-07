@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Project;
 use App\Enums\ProjectStatus;
 use App\Enums\ProjectType;
 use App\Http\Controllers\Controller;
+use App\Models\Asset;
 use App\Models\MotionPlan;
 use App\Models\MotionStyle;
 use App\Models\Niche;
@@ -63,9 +64,9 @@ final class ProjectController extends Controller
 
     public function store(Request $request): JsonResponse
     {
-        /** @var array{type: string, title?: string|null, niche_slug?: string|null, motion_style_slug?: string|null, topic?: string|null, language_code?: string|null, duration_minutes?: float|null, aspect_ratio?: string|null} $validated */
+        /** @var array{type: string, title?: string|null, niche_slug?: string|null, motion_style_slug?: string|null, topic?: string|null, language_code?: string|null, duration_minutes?: float|null, aspect_ratio?: string|null, source_project_uuid?: string|null} $validated */
         $validated = $request->validate([
-            'type' => ['required', Rule::in(['video', 'motion', 'voice'])],
+            'type' => ['required', Rule::in(['video', 'motion', 'voice', 'visualizer'])],
             'title' => ['nullable', 'string', 'max:200'],
             'niche_slug' => ['nullable', 'string', 'max:60'],
             'motion_style_slug' => ['nullable', 'string', 'max:60'],
@@ -73,6 +74,7 @@ final class ProjectController extends Controller
             'language_code' => ['nullable', 'string', 'max:8'],
             'duration_minutes' => ['nullable', 'numeric', 'min:0.5', 'max:30'],
             'aspect_ratio' => ['nullable', Rule::in(['16:9', '9:16', '1:1', '4:5', '4:3'])],
+            'source_project_uuid' => ['nullable', 'uuid'],
         ]);
 
         /** @var User $user */
@@ -95,10 +97,58 @@ final class ProjectController extends Controller
 
         $topic = trim((string) ($validated['topic'] ?? ''));
         $title = trim((string) ($validated['title'] ?? ''));
+        $renderSettings = null;
+        $durationMinutes = $validated['duration_minutes'] ?? null;
+        $languageCode = $validated['language_code'] ?? 'id';
+        $aspectRatio = $validated['aspect_ratio'] ?? ($type === ProjectType::Motion ? '9:16' : '16:9');
+
+        if ($type === ProjectType::Visualizer && ! empty($validated['source_project_uuid'])) {
+            $source = Project::query()->where('uuid', $validated['source_project_uuid'])->firstOrFail();
+            Gate::authorize('view', $source);
+
+            $sourceSettings = $source->render_settings ?? [];
+            $audioUuid = $sourceSettings['voice_audio_asset_uuid'] ?? null;
+            $audioDurationMs = (int) ($sourceSettings['voice_audio_duration_ms'] ?? 0);
+            $sourceScript = (string) ($sourceSettings['voice_script'] ?? $sourceSettings['motion_script'] ?? '');
+
+            if ($audioUuid === null && $source->motionPlan !== null && $source->motionPlan->audio_asset_id !== null) {
+                $motionAudio = Asset::query()->find($source->motionPlan->audio_asset_id);
+                if ($motionAudio !== null && $motionAudio->user_id === $user->id) {
+                    $audioUuid = $motionAudio->uuid;
+                    $audioDurationMs = (int) ($motionAudio->duration_ms ?? $source->motionPlan->audio_duration_ms ?? 0);
+                }
+            }
+
+            if ($title === '') {
+                $title = Str::limit($source->title.' (Visualizer)', 200, '');
+            }
+            $topic = $topic !== '' ? $topic : (string) ($source->topic ?? '');
+            $languageCode = $source->language_code ?: $languageCode;
+            $durationMinutes = $durationMinutes ?? (float) $source->duration_minutes;
+
+            $lyricLines = preg_split('/(?<=[.!?])\s+|\r?\n/', trim($sourceScript)) ?: [];
+            $lyricText = implode("\n", array_values(array_filter(array_map('trim', $lyricLines))));
+
+            $renderSettings = [
+                'visualizer_audio_asset_uuid' => $audioUuid,
+                'visualizer_audio_name' => Str::limit($source->title, 80, '').'.wav',
+                'visualizer_audio_duration_ms' => $audioDurationMs,
+                'visualizer_state' => [
+                    'tt1' => $source->title,
+                    'tt2' => 'Sinema Studio',
+                    'lyr' => $lyricText,
+                    'pb' => 'card',
+                    'pbt' => true,
+                    'lbg' => 'teks',
+                ],
+            ];
+        }
+
         if ($title === '') {
             $fallbackTitle = match ($type) {
                 ProjectType::Motion => 'Proyek Motion Baru',
                 ProjectType::Voice => 'Proyek Studio VO Baru',
+                ProjectType::Visualizer => 'Visualizer Musik Baru',
                 default => 'Proyek Video Baru',
             };
             $title = $topic !== '' ? Str::limit($topic, 80, '') : $fallbackTitle;
@@ -111,15 +161,16 @@ final class ProjectController extends Controller
             'niche_id' => $niche?->id,
             'motion_style_id' => $motionStyle?->id,
             'topic' => $topic !== '' ? $topic : null,
-            'language_code' => $validated['language_code'] ?? 'id',
-            'duration_minutes' => (float) ($validated['duration_minutes'] ?? match ($type) {
+            'language_code' => $languageCode,
+            'duration_minutes' => (float) ($durationMinutes ?? match ($type) {
                 ProjectType::Motion => 1.0,
-                ProjectType::Voice => 3.0,
+                ProjectType::Voice, ProjectType::Visualizer => 3.0,
                 default => 5.0,
             }),
             'visual_style_id' => $defaultStyle?->id,
             'voice_id' => $defaultVoice?->id,
-            'aspect_ratio' => $validated['aspect_ratio'] ?? ($type === ProjectType::Motion ? '9:16' : '16:9'),
+            'aspect_ratio' => $aspectRatio,
+            'render_settings' => $renderSettings,
             'status' => ProjectStatus::Draft,
         ]);
 
@@ -255,7 +306,7 @@ final class ProjectController extends Controller
             'data' => ['required', 'array'],
             'data.project' => ['required', 'array'],
             'data.project.title' => ['required', 'string', 'max:200'],
-            'data.project.type' => ['required', Rule::in(['video', 'motion', 'voice'])],
+            'data.project.type' => ['required', Rule::in(['video', 'motion', 'voice', 'visualizer'])],
         ]);
 
         /** @var User $user */
