@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use App\Http\Controllers\Auth\GoogleAuthController;
+use App\Http\Controllers\Credit\CreditController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
@@ -28,4 +29,8 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
     Route::get('/dashboard', function () {
         return Inertia::render('Dashboard');
     })->name('dashboard');
+
+    Route::middleware('throttle:api')->prefix('api')->group(function (): void {
+        Route::get('/credits', [CreditController::class, 'index'])->name('api.credits.index');
+    });
 });
