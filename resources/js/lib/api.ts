@@ -297,4 +297,51 @@ export const api = {
     async applyCameraAll(projectUuid: string, cameraEffect: string): Promise<void> {
         await http.post(`/api/projects/${projectUuid}/apply-camera-all`, { camera_effect: cameraEffect });
     },
+
+    async generateShotVideo(
+        shotId: number,
+        payload: { model_slug: string; video_prompt: string; aspect: string; duration: number },
+    ): Promise<{ job: { uuid: string } }> {
+        const { data } = await http.post(`/api/shots/${shotId}/video`, payload);
+        return data;
+    },
+
+    async duplicateProject(projectUuid: string): Promise<{ project: Record<string, unknown> }> {
+        const { data } = await http.post(`/api/projects/${projectUuid}/duplicate`);
+        return data;
+    },
+
+    async deleteProject(projectUuid: string): Promise<void> {
+        await http.delete(`/api/projects/${projectUuid}`);
+    },
+
+    async exportProject(projectUuid: string): Promise<Record<string, unknown>> {
+        const { data } = await http.get<Record<string, unknown>>(`/api/projects/${projectUuid}/export`);
+        return data;
+    },
+
+    async importProject(payload: Record<string, unknown>): Promise<{ project: Record<string, unknown> }> {
+        const { data } = await http.post('/api/projects/import', { data: payload });
+        return data;
+    },
+
+    async adminToggleBan(userId: number, isBanned: boolean, reason?: string): Promise<void> {
+        await http.post(`/admin/users/${userId}/ban`, { is_banned: isBanned, banned_reason: reason });
+    },
+
+    async adminAdjustCredits(userId: number, delta: number, note?: string): Promise<void> {
+        await http.post(`/admin/users/${userId}/credits`, { delta, note });
+    },
+
+    async adminToggleModel(modelId: number): Promise<void> {
+        await http.post(`/admin/models/${modelId}/toggle`);
+    },
+
+    async adminCreateAnnouncement(title: string, bodyMd: string): Promise<void> {
+        await http.post('/admin/announcements', { title, body_md: bodyMd });
+    },
+
+    async adminToggleProFlag(enabled: boolean): Promise<void> {
+        await http.post('/admin/feature-flag', { enabled });
+    },
 };

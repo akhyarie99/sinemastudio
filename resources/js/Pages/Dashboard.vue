@@ -395,19 +395,8 @@ onMounted(() => {
                     <div>
                         <div class="flex items-start justify-between gap-2">
                             <h3 class="text-sm font-semibold text-slate-100">{{ style.name }}</h3>
-                            <span
-                                class="rounded-full px-2 py-0.5 text-[10px] font-semibold"
-                                :class="
-                                    style.renderer === 'stickman' || style.renderer === 'flat'
-                                        ? 'bg-emerald-500/15 text-emerald-300'
-                                        : 'bg-slate-800 text-slate-400'
-                                "
-                            >
-                                {{
-                                    style.renderer === 'stickman' || style.renderer === 'flat'
-                                        ? t('dashboard.motion_ready_badge')
-                                        : t('dashboard.motion_soon_badge')
-                                }}
+                            <span class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                                {{ t('dashboard.motion_ready_badge') }}
                             </span>
                         </div>
                         <p class="mt-1 text-xs font-medium text-amber-300">{{ style.tagline }}</p>

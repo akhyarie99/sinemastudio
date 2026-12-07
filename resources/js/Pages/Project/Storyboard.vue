@@ -62,6 +62,51 @@ const savingDna = ref(false);
 const selectedStyleId = ref<number | null>(props.project.visual_style_id);
 const selectedVoiceId = ref<number | null>(props.project.voice_id);
 
+// Image-to-Video modal state
+const videoModalShot = ref<ShotItem | null>(null);
+const videoPromptDraft = ref('');
+const videoModelSlug = ref('bytedance-v1-pro-fast');
+const videoAspect = ref<'16:9' | '9:16'>('16:9');
+const videoModels = computed(() => (catalogStore.catalog?.ai_models ?? []).filter((m) => m.kind === 'video'));
+const selectedVideoModel = computed(() => videoModels.value.find((m) => m.slug === videoModelSlug.value) ?? videoModels.value[0]);
+
+const externalVideoTools = [
+    { name: 'Kling AI', url: 'https://klingai.com/' },
+    { name: 'Luma Dream Machine', url: 'https://lumalabs.ai/dream-machine' },
+    { name: 'Runway Gen', url: 'https://app.runwayml.com/' },
+    { name: 'Hailuo AI', url: 'https://hailuoai.video/' },
+];
+
+function openVideoModal(shot: ShotItem): void {
+    videoModalShot.value = shot;
+    videoPromptDraft.value = shot.video_prompt || shot.image_prompt;
+    videoAspect.value = batchAspect.value === '9:16' ? '9:16' : '16:9';
+}
+
+async function handleGenerateVideo(): Promise<void> {
+    if (!videoModalShot.value) {
+        return;
+    }
+    errorMessage.value = null;
+    try {
+        await api.generateShotVideo(videoModalShot.value.id, {
+            model_slug: videoModelSlug.value,
+            video_prompt: videoPromptDraft.value,
+            aspect: videoAspect.value,
+            duration: 5,
+        });
+        videoModalShot.value = null;
+        router.reload({ only: ['scenes'] });
+    } catch (err) {
+        errorMessage.value = extractApiError(err).message;
+    }
+}
+
+async function openExternalTool(url: string, prompt: string): Promise<void> {
+    await copyText('ext-video', prompt);
+    window.open(url, '_blank', 'noopener,noreferrer');
+}
+
 const visualStyles = computed(() => catalogStore.catalog?.visual_styles ?? []);
 const femaleVoices = computed(() => (catalogStore.catalog?.voices ?? []).filter((v) => v.gender === 'female'));
 const maleVoices = computed(() => (catalogStore.catalog?.voices ?? []).filter((v) => v.gender === 'male'));
@@ -570,6 +615,20 @@ onBeforeUnmount(() => {
                                 >
                                     {{ t('video_ai.shot_gen_cf') }}
                                 </button>
+                                <button
+                                    type="button"
+                                    class="w-full rounded-lg border border-amber-400/30 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-400/10"
+                                    @click="generateSingleImage(shot, 'pro')"
+                                >
+                                    {{ t('video_ai.shot_gen_pro') }}
+                                </button>
+                                <button
+                                    type="button"
+                                    class="w-full rounded-lg border border-emerald-500/30 py-1.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/10"
+                                    @click="openVideoModal(shot)"
+                                >
+                                    Image-to-Video
+                                </button>
                                 <label class="block cursor-pointer rounded-lg border border-slate-700 py-1.5 text-center text-[11px] text-slate-300 hover:bg-slate-800">
                                     {{ t('video_ai.shot_upload') }}
                                     <input
@@ -584,6 +643,71 @@ onBeforeUnmount(() => {
                     </div>
                 </div>
             </article>
+        </div>
+
+        <!-- Modal Image-to-Video -->
+        <div
+            v-if="videoModalShot"
+            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+            role="dialog"
+            aria-modal="true"
+        >
+            <div class="w-full max-w-lg rounded-2xl border border-slate-800 bg-slate-900 p-6 text-xs shadow-2xl">
+                <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+                    <h2 class="text-base font-bold text-amber-400">{{ t('video_modal.title') }}</h2>
+                    <button type="button" class="rounded border border-slate-700 px-2.5 py-1 text-slate-300" @click="videoModalShot = null">
+                        {{ t('app.close') }}
+                    </button>
+                </div>
+
+                <div class="mt-4 space-y-3">
+                    <div>
+                        <label class="mb-1 block text-slate-400">{{ t('video_modal.prompt_label') }}</label>
+                        <textarea v-model="videoPromptDraft" rows="3" class="w-full rounded-lg border border-slate-700 bg-slate-950 p-2.5 text-slate-100" />
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-3">
+                        <div>
+                            <label class="mb-1 block text-slate-400">{{ t('video_modal.model_label') }}</label>
+                            <select v-model="videoModelSlug" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-slate-100">
+                                <option v-for="m in videoModels" :key="m.slug" :value="m.slug">
+                                    {{ m.label }} ({{ m.credit_cost }} cr)
+                                </option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="mb-1 block text-slate-400">Rasio</label>
+                            <select v-model="videoAspect" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-slate-100">
+                                <option value="16:9">16:9</option>
+                                <option value="9:16">9:16</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <button
+                        type="button"
+                        class="w-full rounded-xl bg-amber-400 py-2.5 font-bold text-slate-950 hover:bg-amber-300"
+                        @click="handleGenerateVideo"
+                    >
+                        {{ t('video_modal.submit', { cost: selectedVideoModel?.credit_cost ?? 16 }) }}
+                    </button>
+
+                    <div class="border-t border-slate-800 pt-3">
+                        <p class="mb-2 font-semibold text-slate-300">{{ t('video_modal.external_title') }}</p>
+                        <div class="grid grid-cols-2 gap-2">
+                            <button
+                                v-for="tool in externalVideoTools"
+                                :key="tool.name"
+                                type="button"
+                                class="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-200 hover:bg-slate-800"
+                                @click="openExternalTool(tool.url, videoPromptDraft)"
+                            >
+                                {{ tool.name }} ↗
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
     </AppLayout>
 </template>

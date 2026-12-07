@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Http\Controllers\Admin\AdminController;
 use App\Http\Controllers\AssetController;
 use App\Http\Controllers\Auth\GoogleAuthController;
 use App\Http\Controllers\Batch\BatchController;
@@ -49,8 +50,19 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
     })->name('dashboard');
 
     Route::get('/motion/{project}', [MotionController::class, 'show'])->name('motion.show');
+    Route::get('/projects', [ProjectController::class, 'page'])->name('projects.page');
     Route::get('/projects/{project}/storyboard', [VideoAiController::class, 'storyboard'])->name('projects.storyboard');
     Route::get('/projects/{project}/merger', [MergerController::class, 'show'])->name('projects.merger');
+
+    Route::middleware('admin')->prefix('admin')->group(function (): void {
+        Route::get('/', [AdminController::class, 'index'])->name('admin.index');
+        Route::post('/users/{user}/ban', [AdminController::class, 'toggleBan'])->name('admin.users.ban');
+        Route::post('/users/{user}/credits', [AdminController::class, 'adjustCredits'])->name('admin.users.credits');
+        Route::post('/models/{aiModel}/toggle', [AdminController::class, 'toggleModel'])->name('admin.models.toggle');
+        Route::post('/announcements', [AdminController::class, 'createAnnouncement'])->name('admin.announcements.store');
+        Route::post('/settings', [AdminController::class, 'updateSetting'])->name('admin.settings.update');
+        Route::post('/feature-flag', [AdminController::class, 'toggleFeatureFlag'])->name('admin.feature_flag');
+    });
 
     Route::middleware('throttle:api')->prefix('api')->group(function (): void {
         Route::get('/catalog', [CatalogController::class, 'index'])->name('api.catalog');
@@ -68,9 +80,12 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
 
         Route::get('/projects', [ProjectController::class, 'index'])->name('api.projects.index');
         Route::post('/projects', [ProjectController::class, 'store'])->name('api.projects.store');
+        Route::post('/projects/import', [ProjectController::class, 'import'])->name('api.projects.import');
         Route::get('/projects/{project}', [ProjectController::class, 'show'])->name('api.projects.show');
         Route::patch('/projects/{project}', [ProjectController::class, 'update'])->name('api.projects.update');
         Route::delete('/projects/{project}', [ProjectController::class, 'destroy'])->name('api.projects.destroy');
+        Route::post('/projects/{project}/duplicate', [ProjectController::class, 'duplicate'])->name('api.projects.duplicate');
+        Route::get('/projects/{project}/export', [ProjectController::class, 'export'])->name('api.projects.export');
 
         Route::middleware('throttle:generate')->group(function (): void {
             Route::post('/projects/{project}/angles', [VideoAiController::class, 'generateAngles'])
@@ -81,6 +96,8 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
                 ->name('api.scenes.voice');
             Route::post('/shots/{shot}/image', [ShotController::class, 'generateImage'])
                 ->name('api.shots.image');
+            Route::post('/shots/{shot}/video', [ShotController::class, 'generateVideo'])
+                ->name('api.shots.video');
             Route::post('/projects/{project}/batches', [BatchController::class, 'store'])
                 ->name('api.batches.store');
 

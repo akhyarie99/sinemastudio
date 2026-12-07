@@ -272,5 +272,33 @@
     "buy_guarantee": "Activate Render Guarantee (14 Credits)",
     "guarantee_active": "Render Guarantee Active (Free Re-renders)",
     "render_download": "Render & Download MP4"
+  },
+  "projects": {
+    "title": "My Projects",
+    "storage_label": "Storage Used",
+    "import_json": "Import JSON",
+    "export_json": "Export JSON",
+    "open": "Open",
+    "duplicate": "Duplicate",
+    "rename": "Rename",
+    "delete": "Delete",
+    "empty": "No saved projects yet. Create an AI Video or Motion project from the Dashboard."
+  },
+  "video_modal": {
+    "title": "Image-to-Video Generation",
+    "prompt_label": "Video Prompt (camera • character • kinetic action)",
+    "copy_prompt": "Copy Video Prompt",
+    "model_label": "Select Video AI Model (5 seconds)",
+    "submit": "Render Image to Video ({cost} Credits)",
+    "external_title": "Other Free Generators (Auto-Copy Prompt)"
+  },
+  "admin": {
+    "title": "Sinema Studio Admin Panel",
+    "nav_btn": "Admin",
+    "pro_flag": "Pro Feature (Kie.ai)",
+    "users_tab": "Users",
+    "orders_tab": "Transactions",
+    "errors_tab": "Provider Logs",
+    "catalog_tab": "Models & Announcements"
   }
 }

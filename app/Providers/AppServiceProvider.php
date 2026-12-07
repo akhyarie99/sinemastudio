@@ -4,15 +4,19 @@ declare(strict_types=1);
 
 namespace App\Providers;
 
+use App\Models\SiteSetting;
 use App\Providers\Ai\CloudflareImageProvider;
 use App\Providers\Ai\Contracts\ImageProvider;
 use App\Providers\Ai\Contracts\TextProvider;
 use App\Providers\Ai\Contracts\TtsProvider;
+use App\Providers\Ai\Contracts\VideoProvider;
 use App\Providers\Ai\GeminiProvider;
+use App\Providers\Ai\KieVideoProvider;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
+use Laravel\Pennant\Feature;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -21,10 +25,16 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(TextProvider::class, GeminiProvider::class);
         $this->app->bind(TtsProvider::class, GeminiProvider::class);
         $this->app->bind(ImageProvider::class, CloudflareImageProvider::class);
+        $this->app->bind(VideoProvider::class, KieVideoProvider::class);
     }
 
     public function boot(): void
     {
+        Feature::define('pro-generation', function (): bool {
+            $setting = SiteSetting::getValue('pro_generation_enabled', ['enabled' => true]);
+
+            return is_array($setting) ? (bool) ($setting['enabled'] ?? true) : true;
+        });
         RateLimiter::for('login', function (Request $request): Limit {
             return Limit::perMinute(10)->by($request->ip() ?: 'unknown');
         });

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { router, usePage } from '@inertiajs/vue3';
+import { Link, router, usePage } from '@inertiajs/vue3';
 import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import AnnouncementModal from '@/Components/AnnouncementModal.vue';
@@ -21,7 +21,6 @@ const keyProvider = ref<ApiKeyProviderName>('gemini');
 const showAnnouncementModal = ref(false);
 const showTopupModal = ref(false);
 const showHelpModal = ref(false);
-const showProjectsModal = ref(false);
 
 const sharedAuthUser = computed(() => (page.props.auth as { user: AuthUser | null } | undefined)?.user ?? null);
 const latestAnnouncement = computed(() => (page.props.latest_announcement as AnnouncementItem | null) ?? null);
@@ -122,16 +121,23 @@ defineExpose({ openKeyModal, openTopup: () => (showTopupModal.value = true) });
                         </span>
                     </button>
 
-                    <button
-                        type="button"
+                    <Link
+                        href="/projects"
                         class="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-medium text-slate-200 hover:border-slate-700 hover:bg-slate-800"
-                        @click="showProjectsModal = true"
                     >
                         <span>{{ t('header.my_projects') }}</span>
                         <span class="rounded-full bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
                             {{ authStore.user?.project_count ?? 0 }}
                         </span>
-                    </button>
+                    </Link>
+
+                    <Link
+                        v-if="authStore.user?.role === 'admin'"
+                        href="/admin"
+                        class="rounded-lg border border-amber-400/40 bg-amber-400/10 px-3 py-1.5 font-semibold text-amber-300 hover:bg-amber-400/20"
+                    >
+                        {{ t('admin.nav_btn') }}
+                    </Link>
 
                     <button
                         type="button"
@@ -237,29 +243,5 @@ defineExpose({ openKeyModal, openTopup: () => (showTopupModal.value = true) });
         />
 
         <InstallGuideModal :open="pwaStore.showInstallGuide" @close="pwaStore.showInstallGuide = false" />
-
-        <div
-            v-if="showProjectsModal"
-            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
-            role="dialog"
-            aria-modal="true"
-            @keydown.esc="showProjectsModal = false"
-        >
-            <div class="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-2xl">
-                <div class="flex items-center justify-between border-b border-slate-800 pb-3">
-                    <h2 class="text-base font-bold text-amber-400">{{ t('dashboard.projects_placeholder_title') }}</h2>
-                    <button
-                        type="button"
-                        class="rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-300 hover:bg-slate-800"
-                        @click="showProjectsModal = false"
-                    >
-                        {{ t('app.close') }}
-                    </button>
-                </div>
-                <p class="mt-4 text-xs leading-relaxed text-slate-300">
-                    {{ t('dashboard.projects_placeholder_desc') }}
-                </p>
-            </div>
-        </div>
     </div>
 </template>

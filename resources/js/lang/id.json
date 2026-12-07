@@ -272,5 +272,33 @@
     "buy_guarantee": "Aktifkan Garansi Render (14 Kredit)",
     "guarantee_active": "Garansi Render Aktif (Render Ulang Gratis)",
     "render_download": "Render & Download MP4"
+  },
+  "projects": {
+    "title": "Proyek Saya",
+    "storage_label": "Penyimpanan Terpakai",
+    "import_json": "Impor JSON",
+    "export_json": "Ekspor JSON",
+    "open": "Buka",
+    "duplicate": "Duplikat",
+    "rename": "Ganti Nama",
+    "delete": "Hapus",
+    "empty": "Belum ada proyek tersimpan. Buat proyek Video AI atau Motion dari Dashboard."
+  },
+  "video_modal": {
+    "title": "Generate Gambar ke Video (Image-to-Video)",
+    "prompt_label": "Prompt Video (kamera • karakter • aksi kinetik)",
+    "copy_prompt": "Salin Prompt Video",
+    "model_label": "Pilih Model Video AI (5 detik)",
+    "submit": "Render Gambar Jadi Video ({cost} Kredit)",
+    "external_title": "Tools Lain Gratis (Auto-Salin Prompt)"
+  },
+  "admin": {
+    "title": "Panel Admin Sinema Studio",
+    "nav_btn": "Admin",
+    "pro_flag": "Fitur Pro (Kie.ai)",
+    "users_tab": "Pengguna",
+    "orders_tab": "Transaksi",
+    "errors_tab": "Log Provider",
+    "catalog_tab": "Model & Pengumuman"
   }
 }
