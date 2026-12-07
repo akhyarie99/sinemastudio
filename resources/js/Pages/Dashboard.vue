@@ -2,6 +2,7 @@
 import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+import MotionStyleThumbnail from '@/Components/Motion/MotionStyleThumbnail.vue';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import { api, extractApiError } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth';
@@ -523,15 +524,18 @@ onMounted(() => {
                     :key="style.id"
                     class="flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-900/70 p-4 transition hover:border-amber-400/40"
                 >
-                    <div>
-                        <div class="flex items-start justify-between gap-2">
-                            <h3 class="text-sm font-semibold text-slate-100">{{ style.name }}</h3>
-                            <span class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                                {{ t('dashboard.motion_ready_badge') }}
-                            </span>
+                    <div class="space-y-3">
+                        <MotionStyleThumbnail :renderer="style.renderer" />
+                        <div>
+                            <div class="flex items-start justify-between gap-2">
+                                <h3 class="text-sm font-semibold text-slate-100">{{ style.name }}</h3>
+                                <span class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                                    {{ t('dashboard.motion_ready_badge') }}
+                                </span>
+                            </div>
+                            <p class="mt-1 text-xs font-medium text-amber-300">{{ style.tagline }}</p>
+                            <p class="mt-2 text-xs leading-relaxed text-slate-400">{{ style.description }}</p>
                         </div>
-                        <p class="mt-1 text-xs font-medium text-amber-300">{{ style.tagline }}</p>
-                        <p class="mt-2 text-xs leading-relaxed text-slate-400">{{ style.description }}</p>
                     </div>
                     <button
                         type="button"

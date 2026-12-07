@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Head, Link } from '@inertiajs/vue3';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import MotionStyleThumbnail from '@/Components/Motion/MotionStyleThumbnail.vue';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import { api, extractApiError } from '@/lib/api';
 import { downloadFileFromUrl, safeFilename } from '@/lib/download';
@@ -114,6 +115,7 @@ const copiedItemUuid = ref<string | null>(null);
 const niches = computed(() => catalogStore.catalog?.niches ?? []);
 const visualStyles = computed(() => catalogStore.catalog?.visual_styles ?? []);
 const motionStyles = computed(() => catalogStore.catalog?.motion_styles ?? []);
+const selectedMotionStyle = computed(() => motionStyles.value.find((m) => m.id === motionStyleId.value) ?? null);
 const voices = computed(() => catalogStore.catalog?.voices ?? []);
 const languages = computed(() => catalogStore.catalog?.languages ?? []);
 
@@ -524,12 +526,19 @@ onBeforeUnmount(() => {
                                 <option v-for="s in visualStyles" :key="s.id" :value="s.id">{{ s.name }}</option>
                             </select>
                         </label>
-                        <label v-if="projectType === 'motion'" class="col-span-2">
-                            <span class="mb-1 block text-slate-400">Gaya Motion</span>
-                            <select v-model="motionStyleId" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100">
-                                <option v-for="ms in motionStyles" :key="ms.id" :value="ms.id">{{ ms.name }}</option>
-                            </select>
-                        </label>
+                        <div v-if="projectType === 'motion'" class="col-span-2 space-y-2">
+                            <label class="block">
+                                <span class="mb-1 block text-slate-400">Gaya Motion</span>
+                                <select v-model="motionStyleId" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100">
+                                    <option v-for="ms in motionStyles" :key="ms.id" :value="ms.id">{{ ms.name }}</option>
+                                </select>
+                            </label>
+                            <div v-if="selectedMotionStyle" class="space-y-1.5 rounded-xl border border-slate-800 bg-slate-950/70 p-2.5">
+                                <MotionStyleThumbnail :renderer="selectedMotionStyle.renderer" />
+                                <p class="text-[11px] font-semibold text-amber-300">{{ selectedMotionStyle.tagline }}</p>
+                                <p class="text-[11px] text-slate-400">{{ selectedMotionStyle.description }}</p>
+                            </div>
+                        </div>
                     </div>
 
                     <!-- Auto Generate Topics with AI -->
