@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Http\Controllers\Auth\GoogleAuthController;
 use App\Http\Controllers\Credit\CreditController;
+use App\Http\Controllers\Key\ApiKeyController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
@@ -32,5 +33,10 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
 
     Route::middleware('throttle:api')->prefix('api')->group(function (): void {
         Route::get('/credits', [CreditController::class, 'index'])->name('api.credits.index');
+
+        Route::get('/keys/{provider}', [ApiKeyController::class, 'index'])->name('api.keys.index');
+        Route::post('/keys/{provider}', [ApiKeyController::class, 'store'])->name('api.keys.store');
+        Route::post('/keys/{provider}/test', [ApiKeyController::class, 'test'])->name('api.keys.test');
+        Route::delete('/keys/{provider}/{apiKey}', [ApiKeyController::class, 'destroy'])->name('api.keys.destroy');
     });
 });

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Middleware;
 
 use App\Models\User;
+use App\Services\Keys\ApiKeyService;
 use Illuminate\Http\Request;
 use Inertia\Middleware;
 
@@ -23,6 +24,9 @@ class HandleInertiaRequests extends Middleware
     public function share(Request $request): array
     {
         $user = $request->user();
+        $keyCounts = $user instanceof User
+            ? app(ApiKeyService::class)->countsForUser($user)
+            : ['gemini' => 0, 'cloudflare' => 0, 'max' => (int) config('studio.keys.max_per_provider', 10)];
 
         return [
             ...parent::share($request),
@@ -35,6 +39,7 @@ class HandleInertiaRequests extends Middleware
                     'role' => $user->role->value,
                     'credit_balance' => $user->credit_balance,
                     'locale' => $user->locale,
+                    'key_counts' => $keyCounts,
                 ] : null,
             ],
             'flash' => [
