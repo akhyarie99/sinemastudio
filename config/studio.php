@@ -35,7 +35,7 @@ return [
 
     'storage' => [
         'max_bytes_per_user' => 2 * 1024 * 1024 * 1024, // 2 GB
-        'signed_url_ttl_minutes' => 5,
+        'signed_url_ttl_minutes' => 120,
         'trash_retention_days' => 30,
         'max_upload_bytes' => [
             'image' => 10 * 1024 * 1024,
