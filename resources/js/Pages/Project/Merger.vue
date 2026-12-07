@@ -1,0 +1,588 @@
+<script setup lang="ts">
+import { Head, Link, router } from '@inertiajs/vue3';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
+import AppLayout from '@/Layouts/AppLayout.vue';
+import { api, extractApiError } from '@/lib/api';
+import { DEFAULT_SUBTITLE_STYLE, splitIntoSubtitleChunks } from '@/render/subtitles';
+import { buildTimeline, type MergerSceneInput } from '@/render/timeline';
+import {
+    drawTimelineFrame,
+    type LoadedMediaMap,
+    type MergerRenderSettings,
+} from '@/render/timelineCompositor';
+import { useAuthStore } from '@/stores/auth';
+import { useCatalogStore } from '@/stores/catalog';
+
+interface MergerProjectProp {
+    uuid: string;
+    title: string;
+    aspect_ratio: string;
+    niche: { slug: string; name: string } | null;
+}
+
+const props = defineProps<{
+    project: MergerProjectProp;
+    scenes: MergerSceneInput[];
+    free_renders_left: number;
+    has_guarantee: boolean;
+    custom_bgm_url: string | null;
+    watermark_logo_url: string | null;
+}>();
+
+const { t } = useI18n();
+const authStore = useAuthStore();
+const catalogStore = useCatalogStore();
+
+const scenes = ref<MergerSceneInput[]>(props.scenes);
+const freeLeft = ref(props.free_renders_left);
+const hasGuarantee = ref(props.has_guarantee);
+const bgmUrl = ref<string | null>(props.custom_bgm_url);
+const bgmVolume = ref<number>(0.35);
+const logoUrl = ref<string | null>(props.watermark_logo_url);
+
+const selectedSubtitleSlug = ref('klasik-emas');
+const globalCameraEffect = ref('zoom_in');
+const hidePlayer = ref(false);
+const muted = ref(false);
+const rendering = ref(false);
+const renderPercent = ref(0);
+const errorMessage = ref<string | null>(null);
+
+const settings = reactive<MergerRenderSettings>({
+    aspect: props.project.aspect_ratio || '16:9',
+    fitMode: 'cover',
+    colorFilter: 'natural',
+    vignette: false,
+    subtitleEnabled: true,
+    subtitleStyle: DEFAULT_SUBTITLE_STYLE,
+    subtitleSize: 'medium',
+    subtitlePosition: 'bottom',
+    watermarkType: 'none',
+    watermarkText: 'Sinema Studio',
+    watermarkPosition: 'top_right',
+    watermarkOpacity: 0.75,
+});
+
+const subtitleStyles = computed(() => catalogStore.catalog?.subtitle_styles ?? []);
+const cameraEffects = computed(() => catalogStore.catalog?.camera_effects ?? []);
+const overlayEffects = computed(() => catalogStore.catalog?.overlay_effects ?? []);
+const colorFilters = computed(() => catalogStore.catalog?.color_filters ?? []);
+const bgmTracks = computed(() => catalogStore.catalog?.bgm_tracks ?? []);
+
+watch(selectedSubtitleSlug, (slug) => {
+    const found = subtitleStyles.value.find((s) => s.slug === slug);
+    if (found) {
+        settings.subtitleStyle = found.canvas;
+    }
+});
+
+const timeline = computed(() => buildTimeline(scenes.value));
+const subChunks = computed(() =>
+    settings.subtitleEnabled
+        ? scenes.value.flatMap((sc) => {
+              const firstClip = timeline.value.clips.find((c) => c.sceneId === sc.id);
+              const sceneClips = timeline.value.clips.filter((c) => c.sceneId === sc.id);
+              const dur = sceneClips.reduce((acc, c) => acc + c.durationMs, 0);
+              return firstClip ? splitIntoSubtitleChunks(sc.narration, dur, firstClip.startMs) : [];
+          })
+        : [],
+);
+
+const canvasRef = ref<HTMLCanvasElement | null>(null);
+const playheadMs = ref(0);
+const isPlaying = ref(false);
+let rafId = 0;
+let lastTs = 0;
+
+const previewMedia: LoadedMediaMap = {
+    images: new Map(),
+    videos: new Map(),
+    logo: null,
+};
+
+const activeClipIndex = computed(() => {
+    const idx = timeline.value.clips.findIndex((c) => playheadMs.value >= c.startMs && playheadMs.value < c.endMs);
+    return idx >= 0 ? idx : 0;
+});
+
+const activeClip = computed(() => timeline.value.clips[activeClipIndex.value] ?? null);
+
+function formatMs(ms: number): string {
+    const sec = Math.floor(ms / 1000);
+    return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+}
+
+function preloadPreviewImages(): void {
+    for (const clip of timeline.value.clips) {
+        if (clip.imageUrl && !previewMedia.images.has(clip.shotId)) {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.onload = () => drawFrame();
+            img.src = clip.imageUrl;
+            previewMedia.images.set(clip.shotId, img);
+        }
+    }
+    if (logoUrl.value) {
+        const logoImg = new Image();
+        logoImg.crossOrigin = 'anonymous';
+        logoImg.onload = () => {
+            previewMedia.logo = logoImg;
+            drawFrame();
+        };
+        logoImg.src = logoUrl.value;
+    }
+}
+
+function drawFrame(): void {
+    if (hidePlayer.value || !canvasRef.value) {
+        return;
+    }
+    const ctx = canvasRef.value.getContext('2d');
+    if (!ctx) {
+        return;
+    }
+
+    const w = settings.aspect === '9:16' ? 360 : 640;
+    const h = settings.aspect === '9:16' ? 640 : settings.aspect === '1:1' ? 640 : 360;
+    if (canvasRef.value.width !== w || canvasRef.value.height !== h) {
+        canvasRef.value.width = w;
+        canvasRef.value.height = h;
+    }
+
+    drawTimelineFrame(ctx, playheadMs.value, timeline.value.clips, subChunks.value, previewMedia, settings, w, h);
+}
+
+function tick(ts: number): void {
+    if (!isPlaying.value) {
+        return;
+    }
+    if (lastTs === 0) {
+        lastTs = ts;
+    }
+    playheadMs.value += ts - lastTs;
+    lastTs = ts;
+    if (playheadMs.value >= timeline.value.totalDurationMs) {
+        playheadMs.value = 0;
+        isPlaying.value = false;
+    }
+    drawFrame();
+    if (isPlaying.value) {
+        rafId = requestAnimationFrame(tick);
+    }
+}
+
+function togglePlay(): void {
+    if (isPlaying.value) {
+        isPlaying.value = false;
+        cancelAnimationFrame(rafId);
+        return;
+    }
+    isPlaying.value = true;
+    lastTs = 0;
+    rafId = requestAnimationFrame(tick);
+}
+
+function jumpClip(delta: number): void {
+    const nextIdx = Math.max(0, Math.min(timeline.value.clips.length - 1, activeClipIndex.value + delta));
+    const target = timeline.value.clips[nextIdx];
+    if (target) {
+        playheadMs.value = target.startMs;
+        drawFrame();
+    }
+}
+
+async function updateClipEffects(shotId: number, cameraEffect: string, overlayEffect: string): Promise<void> {
+    await api.updateShot(shotId, { camera_effect: cameraEffect, overlay_effect: overlayEffect });
+    drawFrame();
+}
+
+async function handleApplyCameraAll(): Promise<void> {
+    await api.applyCameraAll(props.project.uuid, globalCameraEffect.value);
+    for (const sc of scenes.value) {
+        for (const sh of sc.shots) {
+            sh.camera_effect = globalCameraEffect.value;
+        }
+    }
+    drawFrame();
+}
+
+async function handleBgmUpload(event: Event): Promise<void> {
+    const file = (event.target as HTMLInputElement).files?.[0];
+    if (!file) {
+        return;
+    }
+    const res = await api.uploadProjectBgm(props.project.uuid, file);
+    bgmUrl.value = res.url;
+}
+
+async function handleLogoUpload(event: Event): Promise<void> {
+    const file = (event.target as HTMLInputElement).files?.[0];
+    if (!file) {
+        return;
+    }
+    const res = await api.uploadWatermarkLogo(props.project.uuid, file);
+    logoUrl.value = res.url;
+    settings.watermarkType = 'logo';
+    preloadPreviewImages();
+}
+
+function autoMatchBgm(): void {
+    const nicheSlug = props.project.niche?.slug;
+    const match = bgmTracks.value.find((tr) => nicheSlug && tr.niche_slugs.includes(nicheSlug)) ?? bgmTracks.value[0];
+    if (match) {
+        bgmUrl.value = `/${match.file_path}`;
+    }
+}
+
+async function handleShotVisualUpload(shotId: number, event: Event): Promise<void> {
+    const file = (event.target as HTMLInputElement).files?.[0];
+    if (!file) {
+        return;
+    }
+    await api.uploadShotMedia(shotId, file);
+    router.reload({ only: ['scenes'] });
+}
+
+async function handleSceneVoiceUpload(sceneId: number, event: Event): Promise<void> {
+    const file = (event.target as HTMLInputElement).files?.[0];
+    if (!file) {
+        return;
+    }
+    const url = URL.createObjectURL(file);
+    const audio = new Audio(url);
+    const dur = await new Promise<number>((resolve) => {
+        audio.addEventListener('loadedmetadata', () => resolve(Math.round((audio.duration || 4) * 1000)));
+        audio.addEventListener('error', () => resolve(4000));
+    });
+    URL.revokeObjectURL(url);
+
+    await api.uploadSceneVoice(sceneId, file, dur);
+    router.reload({ only: ['scenes'] });
+}
+
+async function handleBuyGuarantee(): Promise<void> {
+    errorMessage.value = null;
+    try {
+        const res = await api.purchaseRenderGuarantee(props.project.uuid);
+        hasGuarantee.value = res.has_guarantee;
+        authStore.updateBalance(res.credit_balance);
+    } catch (err) {
+        errorMessage.value = extractApiError(err).message;
+    }
+}
+
+async function handleRender(): Promise<void> {
+    rendering.value = true;
+    renderPercent.value = 0;
+    errorMessage.value = null;
+    try {
+        const authRes = await api.authorizeRender(props.project.uuid);
+        if (!authRes.allowed || !authRes.authorize_token) {
+            throw new Error('Saldo kredit tidak mencukupi untuk render tambahan.');
+        }
+
+        const { renderTimelineToMp4 } = await import('@/render/engine');
+        const blob = await renderTimelineToMp4({
+            scenes: scenes.value,
+            settings: { ...settings },
+            bgmUrl: muted.value ? null : bgmUrl.value,
+            bgmVolume: bgmVolume.value,
+            logoUrl: logoUrl.value,
+            onProgress: (p) => {
+                renderPercent.value = p.percent;
+            },
+        });
+
+        const comp = await api.completeRender({
+            authorize_token: authRes.authorize_token,
+            output_aspect: settings.aspect,
+            duration_ms: timeline.value.totalDurationMs,
+        });
+        freeLeft.value = comp.free_left;
+        authStore.updateBalance(comp.credit_balance);
+
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${props.project.title.replace(/[^a-z0-9-_]/gi, '_')}.mp4`;
+        a.click();
+        URL.revokeObjectURL(url);
+    } catch (err) {
+        errorMessage.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
+    } finally {
+        rendering.value = false;
+    }
+}
+
+watch(
+    () => [settings.aspect, settings.fitMode, settings.colorFilter, settings.vignette, settings.subtitleEnabled, settings.watermarkType],
+    () => drawFrame(),
+);
+
+onMounted(async () => {
+    await catalogStore.ensureLoaded();
+    preloadPreviewImages();
+    drawFrame();
+});
+
+onBeforeUnmount(() => {
+    cancelAnimationFrame(rafId);
+});
+</script>
+
+<template>
+    <Head :title="t('merger.title')" />
+    <AppLayout>
+        <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+                <Link :href="`/projects/${project.uuid}/storyboard`" class="text-xs text-amber-300 hover:underline">
+                    {{ t('merger.back_storyboard') }}
+                </Link>
+                <h1 class="mt-1 text-xl font-bold text-slate-100">{{ t('merger.title') }}</h1>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+                <span class="rounded-full bg-slate-900 px-3 py-1 text-slate-300">
+                    {{ t('motion.free_quota_left', { count: freeLeft }) }}
+                </span>
+                <button
+                    v-if="!hasGuarantee"
+                    type="button"
+                    class="rounded-xl border border-amber-400/40 bg-amber-400/15 px-3 py-1.5 font-semibold text-amber-300"
+                    @click="handleBuyGuarantee"
+                >
+                    {{ t('merger.buy_guarantee') }}
+                </button>
+                <span v-else class="rounded-full bg-emerald-500/20 px-3 py-1 font-semibold text-emerald-300">
+                    {{ t('merger.guarantee_active') }}
+                </span>
+            </div>
+        </div>
+
+        <div v-if="errorMessage" class="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+            {{ errorMessage }}
+        </div>
+
+        <div class="grid gap-6 lg:grid-cols-12">
+            <!-- Pengaturan Merger -->
+            <section class="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-5 text-xs lg:col-span-5">
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="mb-1 block text-slate-400">{{ t('merger.output_aspect') }}</label>
+                        <select v-model="settings.aspect" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-slate-100">
+                            <option value="16:9">16:9 (1280×720)</option>
+                            <option value="9:16">9:16 (720×1280)</option>
+                            <option value="1:1">1:1 (1080×1080)</option>
+                            <option value="4:5">4:5 (864×1080)</option>
+                            <option value="4:3">4:3 (960×720)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="mb-1 block text-slate-400">{{ t('merger.fit_mode') }}</label>
+                        <select v-model="settings.fitMode" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-slate-100">
+                            <option value="cover">{{ t('merger.fit_cover') }}</option>
+                            <option value="fit_blur">{{ t('merger.fit_blur') }}</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="space-y-2 rounded-xl border border-slate-800 bg-slate-950/50 p-3">
+                    <label class="flex items-center gap-2 font-semibold text-slate-200">
+                        <input v-model="settings.subtitleEnabled" type="checkbox" class="accent-amber-400" />
+                        <span>{{ t('merger.subtitle_on') }}</span>
+                    </label>
+                    <div class="grid grid-cols-3 gap-2">
+                        <select v-model="selectedSubtitleSlug" class="col-span-3 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100">
+                            <option v-for="st in subtitleStyles" :key="st.slug" :value="st.slug">{{ st.name }}</option>
+                        </select>
+                        <select v-model="settings.subtitleSize" class="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-slate-100">
+                            <option value="small">Kecil</option>
+                            <option value="medium">Sedang</option>
+                            <option value="large">Besar</option>
+                        </select>
+                        <select v-model="settings.subtitlePosition" class="col-span-2 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-slate-100">
+                            <option value="bottom">Bawah</option>
+                            <option value="center">Tengah</option>
+                            <option value="top">Atas</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-3">
+                    <div>
+                        <label class="mb-1 block text-slate-400">{{ t('merger.color_filter') }}</label>
+                        <select v-model="settings.colorFilter" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-slate-100">
+                            <option v-for="f in colorFilters" :key="f.slug" :value="f.slug">{{ f.name }}</option>
+                        </select>
+                    </div>
+                    <label class="flex items-center gap-2 self-end rounded-lg border border-slate-800 px-3 py-2 text-slate-200">
+                        <input v-model="settings.vignette" type="checkbox" class="accent-amber-400" />
+                        <span>{{ t('merger.vignette') }}</span>
+                    </label>
+                </div>
+
+                <div class="space-y-2 rounded-xl border border-slate-800 bg-slate-950/50 p-3">
+                    <div class="flex items-center justify-between">
+                        <span class="font-semibold text-slate-200">{{ t('merger.bgm_title') }}</span>
+                        <button type="button" class="text-amber-300 hover:underline" @click="autoMatchBgm">
+                            {{ t('merger.bgm_auto') }}
+                        </button>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <label class="cursor-pointer rounded-lg border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800">
+                            {{ t('merger.bgm_upload') }}
+                            <input type="file" accept="audio/mpeg,audio/wav" class="hidden" @change="handleBgmUpload" />
+                        </label>
+                        <input v-model.number="bgmVolume" type="range" min="0" max="1" step="0.05" class="flex-1 accent-amber-400" />
+                        <span class="w-10 text-right font-mono">{{ Math.round(bgmVolume * 100) }}%</span>
+                    </div>
+                </div>
+
+                <div class="space-y-2 rounded-xl border border-slate-800 bg-slate-950/50 p-3">
+                    <span class="block font-semibold text-slate-200">{{ t('merger.watermark_title') }}</span>
+                    <div class="flex gap-2">
+                        <select v-model="settings.watermarkType" class="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100">
+                            <option value="none">{{ t('merger.watermark_none') }}</option>
+                            <option value="text">{{ t('merger.watermark_text') }}</option>
+                            <option value="logo">{{ t('merger.watermark_logo') }}</option>
+                        </select>
+                        <input
+                            v-if="settings.watermarkType === 'text'"
+                            v-model="settings.watermarkText"
+                            type="text"
+                            class="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100"
+                        />
+                        <label
+                            v-if="settings.watermarkType === 'logo'"
+                            class="cursor-pointer rounded-lg border border-slate-700 px-3 py-1.5 text-slate-300"
+                        >
+                            Upload PNG
+                            <input type="file" accept="image/png,image/webp" class="hidden" @change="handleLogoUpload" />
+                        </label>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Pratinjau & Render -->
+            <section class="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-5 lg:col-span-7">
+                <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span v-if="activeClip" class="font-semibold text-amber-300">
+                        {{ t('merger.clip_label', { scene: activeClip.scenePosition, clip: activeClipIndex + 1, total: timeline.clips.length }) }}
+                    </span>
+                    <div class="flex items-center gap-3">
+                        <span class="font-mono text-slate-400">
+                            {{ formatMs(playheadMs) }} / {{ formatMs(timeline.totalDurationMs) }}
+                        </span>
+                        <button
+                            type="button"
+                            class="rounded-lg border border-slate-700 px-2.5 py-1 text-slate-300"
+                            @click="hidePlayer = !hidePlayer"
+                        >
+                            {{ hidePlayer ? t('merger.show_player') : t('merger.hide_player') }}
+                        </button>
+                    </div>
+                </div>
+
+                <div v-if="!hidePlayer" class="flex justify-center rounded-xl border border-slate-800 bg-slate-950 p-3">
+                    <canvas ref="canvasRef" class="max-h-[360px] max-w-full rounded-lg border border-slate-800" />
+                </div>
+
+                <input
+                    type="range"
+                    min="0"
+                    :max="Math.max(1000, timeline.totalDurationMs)"
+                    :value="playheadMs"
+                    class="w-full accent-amber-400"
+                    @input="
+                        playheadMs = Number(($event.target as HTMLInputElement).value);
+                        drawFrame();
+                    "
+                />
+
+                <div class="flex flex-wrap items-center gap-2 text-xs">
+                    <button type="button" class="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-200" @click="togglePlay">
+                        {{ isPlaying ? t('motion.pause') : t('motion.play') }}
+                    </button>
+                    <button type="button" class="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-200" @click="jumpClip(-1)">
+                        {{ t('merger.prev') }}
+                    </button>
+                    <button type="button" class="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-200" @click="jumpClip(1)">
+                        {{ t('merger.next') }}
+                    </button>
+                    <button type="button" class="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-200" @click="muted = !muted">
+                        {{ muted ? t('merger.unmute') : t('merger.mute') }}
+                    </button>
+                    <button
+                        type="button"
+                        :disabled="rendering"
+                        class="ml-auto rounded-xl bg-emerald-500 px-5 py-2 font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                        @click="handleRender"
+                    >
+                        {{ rendering ? t('motion.rendering', { percent: renderPercent }) : t('merger.render_download') }}
+                    </button>
+                </div>
+            </section>
+        </div>
+
+        <!-- Urutan Klip -->
+        <section class="mt-6 rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
+            <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <h2 class="text-sm font-bold text-slate-100">
+                    {{ t('merger.clips_title', { count: timeline.clips.length }) }}
+                </h2>
+                <div class="flex items-center gap-2 text-xs">
+                    <select v-model="globalCameraEffect" class="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100">
+                        <option v-for="eff in cameraEffects" :key="eff.slug" :value="eff.slug">{{ eff.name }}</option>
+                    </select>
+                    <button
+                        type="button"
+                        class="rounded-lg bg-amber-400 px-3 py-1.5 font-semibold text-slate-950"
+                        @click="handleApplyCameraAll"
+                    >
+                        {{ t('merger.apply_camera_all') }}
+                    </button>
+                </div>
+            </div>
+
+            <div class="space-y-3">
+                <div v-for="sc in scenes" :key="sc.id" class="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs">
+                    <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+                        <span class="font-semibold text-amber-300">Adegan #{{ sc.position }} — {{ sc.title }}</span>
+                        <label class="cursor-pointer rounded-md border border-slate-700 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-slate-800">
+                            {{ t('merger.upload_voice') }}
+                            <input type="file" accept="audio/*" class="hidden" @change="handleSceneVoiceUpload(sc.id, $event)" />
+                        </label>
+                    </div>
+                    <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                        <div v-for="sh in sc.shots" :key="sh.id" class="space-y-1.5 rounded-lg border border-slate-800 bg-slate-900 p-2.5">
+                            <div class="flex items-center justify-between">
+                                <span class="font-semibold text-slate-200">Shot {{ sh.position }}</span>
+                                <span class="text-[10px] text-slate-400">
+                                    {{ sh.video_url ? 'Video' : sh.image_url ? 'Gambar' : 'Kosong' }}
+                                </span>
+                            </div>
+                            <select
+                                v-model="sh.camera_effect"
+                                class="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-100"
+                                @change="updateClipEffects(sh.id, sh.camera_effect, sh.overlay_effect)"
+                            >
+                                <option v-for="eff in cameraEffects" :key="eff.slug" :value="eff.slug">{{ eff.name }}</option>
+                            </select>
+                            <select
+                                v-model="sh.overlay_effect"
+                                class="w-full rounded border border-slate-700 bg-slate-950 px-2 py-1 text-[11px] text-slate-100"
+                                @change="updateClipEffects(sh.id, sh.camera_effect, sh.overlay_effect)"
+                            >
+                                <option v-for="ov in overlayEffects" :key="ov.slug" :value="ov.slug">{{ ov.name }}</option>
+                            </select>
+                            <label class="block cursor-pointer rounded border border-slate-700 py-1 text-center text-[11px] text-slate-300">
+                                {{ t('merger.upload_visual') }}
+                                <input type="file" accept="image/*,video/*" class="hidden" @change="handleShotVisualUpload(sh.id, $event)" />
+                            </label>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+    </AppLayout>
+</template>

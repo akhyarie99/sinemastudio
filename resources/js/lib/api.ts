@@ -256,4 +256,45 @@ export const api = {
         const { data } = await http.post(`/api/batches/${batchUuid}/retry-failed`);
         return data;
     },
+
+    async getTopups(): Promise<{ orders: Array<Record<string, unknown>> }> {
+        const { data } = await http.get('/api/topups');
+        return data;
+    },
+
+    async createTopup(packageSlug: string): Promise<{ order: Record<string, unknown>; payment_url: string }> {
+        const { data } = await http.post('/api/topups', { package_slug: packageSlug });
+        return data;
+    },
+
+    async purchaseRenderGuarantee(projectUuid: string): Promise<{ credit_balance: number; has_guarantee: boolean }> {
+        const { data } = await http.post(`/api/projects/${projectUuid}/render-guarantee`);
+        return data;
+    },
+
+    async uploadProjectBgm(projectUuid: string, file: File): Promise<{ asset_uuid: string; url: string }> {
+        const form = new FormData();
+        form.append('audio', file);
+        const { data } = await http.post(`/api/projects/${projectUuid}/bgm`, form);
+        return data;
+    },
+
+    async uploadWatermarkLogo(projectUuid: string, file: File): Promise<{ asset_uuid: string; url: string }> {
+        const form = new FormData();
+        form.append('logo', file);
+        const { data } = await http.post(`/api/projects/${projectUuid}/watermark-logo`, form);
+        return data;
+    },
+
+    async uploadSceneVoice(sceneId: number, file: File, durationMs: number): Promise<{ url: string; duration_ms: number }> {
+        const form = new FormData();
+        form.append('audio', file);
+        form.append('duration_ms', String(Math.round(durationMs)));
+        const { data } = await http.post(`/api/scenes/${sceneId}/upload-voice`, form);
+        return data;
+    },
+
+    async applyCameraAll(projectUuid: string, cameraEffect: string): Promise<void> {
+        await http.post(`/api/projects/${projectUuid}/apply-camera-all`, { camera_effect: cameraEffect });
+    },
 };

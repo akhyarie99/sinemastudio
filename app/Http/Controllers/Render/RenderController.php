@@ -65,4 +65,21 @@ final class RenderController extends Controller
             'free_left' => $this->renderQuotaService->remainingFreeToday($user),
         ]);
     }
+
+    public function purchaseGuarantee(Request $request, Project $project): JsonResponse
+    {
+        Gate::authorize('update', $project);
+
+        /** @var User $user */
+        $user = $request->user();
+        $this->renderQuotaService->purchaseGuarantee($user, $project);
+
+        $freshUser = $user->fresh();
+
+        return response()->json([
+            'message' => 'Garansi Render berhasil diaktifkan untuk proyek ini.',
+            'credit_balance' => $freshUser !== null ? $freshUser->credit_balance : $user->credit_balance,
+            'has_guarantee' => true,
+        ]);
+    }
 }

@@ -19,3 +19,6 @@ All notable changes to Sinema Studio will be documented in this file.
 
 ## [Unreleased] - Fase 3 (Video AI Inti)
 - `feat(video-ai): angles, staged script, dna, batch sse` — Migrasi `scenes`, `shots`, `generation_batches`; `CloudflareImageProvider` (crop rasio via GD); `ModerationService`, `CharacterDnaService` (idempoten), `PromptTranslatorService`, `StudioScriptService` (16 adegan × 4 shot + SEO), `BatchService` + SSE stream; serta UI Dashboard Video AI & `Project/Storyboard.vue`.
+
+## [Unreleased] - Fase 4 (Penggabungan & Monetisasi)
+- `feat(merger-monetization): merger studio + midtrans` — Migrasi `topup_orders`, `project_render_guarantee`; `TopupService` + webhook Midtrans SHA512 idempoten; `RenderQuotaService` (2× gratis/hari reset 00:00 WIB, 14 kredit, Garansi Render, token 30 mnt); timeline compositor + efek kamera/partikel/filter/subtitle 15 gaya + BGM ducking; `Project/Merger.vue` & `TopupModal.vue`.

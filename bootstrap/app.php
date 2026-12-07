@@ -25,6 +25,10 @@ return Application::configure(basePath: dirname(__DIR__))
             'device.session' => EnforceDeviceSessionLimit::class,
         ]);
 
+        $middleware->validateCsrfTokens(except: [
+            'webhooks/midtrans',
+        ]);
+
         $middleware->redirectGuestsTo(fn () => route('home'));
     })
     ->withExceptions(function (Exceptions $exceptions): void {

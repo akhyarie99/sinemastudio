@@ -11,11 +11,14 @@ use App\Http\Controllers\JobStatusController;
 use App\Http\Controllers\Key\ApiKeyController;
 use App\Http\Controllers\Motion\MotionController;
 use App\Http\Controllers\PreferenceController;
+use App\Http\Controllers\Project\MergerController;
 use App\Http\Controllers\Project\ProjectController;
 use App\Http\Controllers\Project\VideoAiController;
 use App\Http\Controllers\Render\RenderController;
 use App\Http\Controllers\Scene\SceneController;
 use App\Http\Controllers\Shot\ShotController;
+use App\Http\Controllers\Topup\MidtransWebhookController;
+use App\Http\Controllers\Topup\TopupController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
@@ -37,6 +40,9 @@ Route::post('/logout', [GoogleAuthController::class, 'logout'])
     ->middleware('auth')
     ->name('logout');
 
+Route::post('/webhooks/midtrans', [MidtransWebhookController::class, 'handle'])
+    ->name('webhooks.midtrans');
+
 Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void {
     Route::get('/dashboard', function () {
         return Inertia::render('Dashboard');
@@ -44,6 +50,7 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
 
     Route::get('/motion/{project}', [MotionController::class, 'show'])->name('motion.show');
     Route::get('/projects/{project}/storyboard', [VideoAiController::class, 'storyboard'])->name('projects.storyboard');
+    Route::get('/projects/{project}/merger', [MergerController::class, 'show'])->name('projects.merger');
 
     Route::middleware('throttle:api')->prefix('api')->group(function (): void {
         Route::get('/catalog', [CatalogController::class, 'index'])->name('api.catalog');
@@ -104,6 +111,21 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
 
         Route::post('/render/authorize', [RenderController::class, 'authorizeRender'])->name('api.render.authorize');
         Route::post('/render/complete', [RenderController::class, 'completeRender'])->name('api.render.complete');
+        Route::post('/projects/{project}/render-guarantee', [RenderController::class, 'purchaseGuarantee'])
+            ->name('api.render.guarantee');
+
+        Route::post('/projects/{project}/bgm', [MergerController::class, 'uploadBgm'])->name('api.projects.bgm');
+        Route::post('/projects/{project}/watermark-logo', [MergerController::class, 'uploadWatermarkLogo'])
+            ->name('api.projects.watermark_logo');
+        Route::post('/scenes/{scene}/upload-voice', [MergerController::class, 'uploadSceneVoice'])
+            ->name('api.scenes.upload_voice');
+        Route::post('/projects/{project}/apply-camera-all', [MergerController::class, 'applyCameraAll'])
+            ->name('api.projects.apply_camera_all');
+
+        Route::get('/topups', [TopupController::class, 'index'])->name('api.topups.index');
+        Route::post('/topups', [TopupController::class, 'store'])
+            ->middleware('throttle:topup')
+            ->name('api.topups.store');
 
         Route::get('/assets/{asset}/url', [AssetController::class, 'url'])->name('api.assets.url');
         Route::get('/assets/{asset}/download', [AssetController::class, 'download'])->name('api.assets.download');

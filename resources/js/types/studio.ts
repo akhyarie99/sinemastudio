@@ -180,11 +180,60 @@ export interface BatchItem {
     failed: number;
 }
 
+export interface SubtitleStyleItem {
+    id: number;
+    slug: string;
+    name: string;
+    badge: string | null;
+    description: string;
+    canvas: {
+        font: string;
+        weight: string;
+        fill: string;
+        stroke?: string | null;
+        box?: { color: string; border?: string; accentLeft?: string; radius: number; padding: number } | null;
+        shadow?: string | null;
+        uppercase?: boolean;
+        highlightWord?: string | null;
+    };
+}
+
+export interface CatalogOptionItem {
+    id: number;
+    slug: string;
+    name: string;
+}
+
+export interface BgmTrackItem {
+    id: number;
+    slug: string;
+    name: string;
+    mood: string;
+    niche_slugs: string[];
+    file_path: string;
+    duration_sec: number;
+}
+
+export interface TopupOrderItem {
+    uuid: string;
+    credits: number;
+    amount_idr: number;
+    status: string;
+    payment_url: string | null;
+    created_at: string;
+    package?: { name: string };
+}
+
 export interface CatalogResponse {
     niches: NicheItem[];
     motion_styles: MotionStyleItem[];
     visual_styles: VisualStyleItem[];
     voices: VoiceItem[];
+    subtitle_styles: SubtitleStyleItem[];
+    camera_effects: CatalogOptionItem[];
+    overlay_effects: CatalogOptionItem[];
+    color_filters: CatalogOptionItem[];
+    bgm_tracks: BgmTrackItem[];
     languages: LanguageItem[];
     ai_models: AiModelItem[];
     credit_packages: CreditPackageItem[];

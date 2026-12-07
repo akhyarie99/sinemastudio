@@ -8,6 +8,16 @@ import {
     splitIntoSubtitleChunks,
     type SubtitleCanvasStyle,
 } from '@/render/subtitles';
+import {
+    buildTimeline,
+    resolveAspectDimensions,
+    type MergerSceneInput,
+} from '@/render/timeline';
+import {
+    drawTimelineFrame,
+    type LoadedMediaMap,
+    type MergerRenderSettings,
+} from '@/render/timelineCompositor';
 
 export interface RenderProgress {
     phase: 'audio' | 'video' | 'muxing' | 'done';
@@ -213,5 +223,180 @@ export async function encodeAudioBuffer(encoder: AudioEncoder, buffer: AudioBuff
         });
         encoder.encode(audioData);
         audioData.close();
+    }
+}
+
+export interface TimelineRenderOptions {
+    scenes: MergerSceneInput[];
+    settings: MergerRenderSettings;
+    bgmUrl?: string | null;
+    bgmVolume?: number;
+    logoUrl?: string | null;
+    onProgress?: (p: RenderProgress) => void;
+    signal?: AbortSignal;
+}
+
+export async function renderTimelineToMp4(options: TimelineRenderOptions): Promise<Blob> {
+    const { width, height, bitrate } = resolveAspectDimensions(options.settings.aspect);
+    const fps = 30;
+
+    const supported = await isWebCodecsSupported(width, height);
+    if (!supported) {
+        throw new Error(
+            'Browser Anda belum mendukung WebCodecs H.264/AAC untuk render MP4. Gunakan Chrome/Edge terbaru.',
+        );
+    }
+
+    let wakeLock: WakeLockSentinel | null = null;
+    try {
+        if ('wakeLock' in navigator) {
+            wakeLock = await navigator.wakeLock.request('screen');
+        }
+    } catch {
+        // WakeLock best-effort.
+    }
+
+    const media: LoadedMediaMap = {
+        images: new Map(),
+        videos: new Map(),
+        logo: null,
+    };
+
+    try {
+        const built = buildTimeline(options.scenes);
+        const totalMs = Math.max(2000, built.totalDurationMs);
+        const totalFrames = Math.max(1, Math.ceil((totalMs / 1000) * fps));
+
+        options.onProgress?.({ phase: 'audio', percent: 5 });
+
+        if (options.logoUrl && options.settings.watermarkType === 'logo') {
+            const resp = await fetch(options.logoUrl, { credentials: 'include' });
+            if (resp.ok) {
+                media.logo = await createImageBitmap(await resp.blob());
+            }
+        }
+
+        const audioBuffer = await mixProjectAudio({
+            voiceTracks: built.voiceWindows.map((w) => ({
+                url: w.url,
+                startMs: w.startMs,
+                durationMs: w.durationMs,
+            })),
+            bgmUrl: options.bgmUrl,
+            bgmVolume: options.bgmVolume ?? 0.35,
+            totalDurationMs: totalMs,
+            sampleRate: 44100,
+        });
+
+        const target = new ArrayBufferTarget();
+        const muxer = new Muxer({
+            target,
+            video: { codec: 'avc', width, height },
+            audio: { codec: 'aac', numberOfChannels: 2, sampleRate: 44100 },
+            fastStart: 'in-memory',
+        });
+
+        const videoEncoder = new VideoEncoder({
+            output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
+            error: (err) => {
+                throw err;
+            },
+        });
+        videoEncoder.configure({ codec: 'avc1.42001f', width, height, bitrate, framerate: fps });
+
+        const audioEncoder = new AudioEncoder({
+            output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
+            error: (err) => {
+                throw err;
+            },
+        });
+        audioEncoder.configure({ codec: 'mp4a.40.2', numberOfChannels: 2, sampleRate: 44100, bitrate: 128_000 });
+        await encodeAudioBuffer(audioEncoder, audioBuffer);
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+            throw new Error('Tidak dapat menginisialisasi Canvas 2D.');
+        }
+
+        const subChunks = options.settings.subtitleEnabled
+            ? options.scenes.flatMap((sc) => {
+                  const firstClip = built.clips.find((c) => c.sceneId === sc.id);
+                  const sceneClips = built.clips.filter((c) => c.sceneId === sc.id);
+                  const dur = sceneClips.reduce((acc, c) => acc + c.durationMs, 0);
+                  return firstClip ? splitIntoSubtitleChunks(sc.narration, dur, firstClip.startMs) : [];
+              })
+            : [];
+
+        // Preload assets sequentially (look-ahead 2 clips) and dispose finished ImageBitmaps to save RAM.
+        const loadedIds = new Set<number>();
+        const ensureLoaded = async (idx: number): Promise<void> => {
+            const clip = built.clips[idx];
+            if (!clip || loadedIds.has(clip.shotId)) {
+                return;
+            }
+            loadedIds.add(clip.shotId);
+            if (clip.imageUrl) {
+                const res = await fetch(clip.imageUrl, { credentials: 'include' });
+                if (res.ok) {
+                    media.images.set(clip.shotId, await createImageBitmap(await res.blob()));
+                }
+            }
+        };
+
+        for (let frameIdx = 0; frameIdx < totalFrames; frameIdx++) {
+            if (options.signal?.aborted) {
+                throw new Error('Render dibatalkan.');
+            }
+
+            const timeMs = (frameIdx / fps) * 1000;
+            const clipIndex = Math.max(
+                0,
+                built.clips.findIndex((c) => timeMs >= c.startMs && timeMs < c.endMs),
+            );
+
+            await ensureLoaded(clipIndex);
+            await ensureLoaded(clipIndex + 1);
+
+            if (clipIndex >= 2) {
+                const oldClip = built.clips[clipIndex - 2];
+                const oldBmp = media.images.get(oldClip.shotId);
+                if (oldBmp && 'close' in oldBmp) {
+                    oldBmp.close();
+                    media.images.delete(oldClip.shotId);
+                }
+            }
+
+            drawTimelineFrame(ctx, timeMs, built.clips, subChunks, media, options.settings, width, height);
+
+            const frame = new VideoFrame(canvas, { timestamp: Math.round((frameIdx / fps) * 1_000_000) });
+            videoEncoder.encode(frame, { keyFrame: frameIdx % (fps * 2) === 0 });
+            frame.close();
+
+            if (frameIdx % 15 === 0) {
+                options.onProgress?.({ phase: 'video', percent: 10 + Math.round((frameIdx / totalFrames) * 85) });
+                await new Promise((r) => setTimeout(r, 0));
+            }
+        }
+
+        options.onProgress?.({ phase: 'muxing', percent: 96 });
+        await videoEncoder.flush();
+        await audioEncoder.flush();
+        muxer.finalize();
+
+        options.onProgress?.({ phase: 'done', percent: 100 });
+        return new Blob([target.buffer], { type: 'video/mp4' });
+    } finally {
+        for (const bmp of media.images.values()) {
+            if ('close' in bmp) {
+                bmp.close();
+            }
+        }
+        if (media.logo && 'close' in media.logo) {
+            media.logo.close();
+        }
+        await wakeLock?.release().catch(() => {});
     }
 }
