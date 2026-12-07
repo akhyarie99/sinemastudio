@@ -734,8 +734,8 @@ export const drawKineticTypographyScene: MotionDrawFn = (ctx, t, scene, plan, w,
         ctx.stroke();
     }
 
-    if (t < 0.2) {
-        ctx.fillStyle = `rgba(0, 0, 0, ${(1 - t / 0.2).toFixed(3)})`;
+    if (t > 0.001 && t < 0.14) {
+        ctx.fillStyle = `rgba(0, 0, 0, ${((1 - t / 0.14) * 0.45).toFixed(3)})`;
         ctx.fillRect(0, 0, w, h);
     }
 };

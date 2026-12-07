@@ -26,12 +26,21 @@ createInertiaApp({
 
         usePwaStore(pinia).initListeners();
 
-        if ('serviceWorker' in navigator && import.meta.env.PROD) {
-            window.addEventListener('load', () => {
-                navigator.serviceWorker.register('/sw.js').catch(() => {
-                    // Service worker registration is progressive enhancement.
+        if ('serviceWorker' in navigator) {
+            const isLocalHost = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+            if (isLocalHost) {
+                navigator.serviceWorker.getRegistrations().then((regs) => {
+                    for (const reg of regs) {
+                        void reg.unregister();
+                    }
                 });
-            });
+            } else if (import.meta.env.PROD) {
+                window.addEventListener('load', () => {
+                    navigator.serviceWorker.register('/sw.js').catch(() => {
+                        // Service worker registration is progressive enhancement.
+                    });
+                });
+            }
         }
 
         app.mount(el);

@@ -135,7 +135,7 @@ async function encodeSinglePassToMp4(
                   }
                 : undefined;
 
-            if (safeMeta?.decoderConfig) {
+            if (safeMeta?.decoderConfig?.description) {
                 hasVideoDecoderConfig = true;
             }
             videoChunksCount++;
