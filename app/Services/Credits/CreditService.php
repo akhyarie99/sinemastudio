@@ -8,6 +8,7 @@ use App\Enums\CreditReason;
 use App\Exceptions\InsufficientCreditsException;
 use App\Models\CreditLedger;
 use App\Models\User;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -148,8 +149,55 @@ final class CreditService
         ?string $note = null,
         ?User $actor = null,
     ): CreditLedger {
-        try {
-            return DB::transaction(function () use ($user, $delta, $reason, $idempotencyKey, $refType, $refId, $note, $actor): CreditLedger {
+        $maxAttempts = 8;
+
+        for ($attempt = 1; $attempt <= $maxAttempts; $attempt++) {
+            try {
+                return DB::transaction(function () use ($user, $delta, $reason, $idempotencyKey, $refType, $refId, $note, $actor): CreditLedger {
+                    if ($idempotencyKey !== null) {
+                        $existing = CreditLedger::query()
+                            ->where('idempotency_key', $idempotencyKey)
+                            ->first();
+
+                        if ($existing !== null) {
+                            return $existing;
+                        }
+                    }
+
+                    /** @var User $lockedUser */
+                    $lockedUser = User::query()
+                        ->whereKey($user->id)
+                        ->lockForUpdate()
+                        ->firstOrFail();
+
+                    $newBalance = $lockedUser->credit_balance + $delta;
+
+                    if ($newBalance < 0) {
+                        throw new InsufficientCreditsException(
+                            required: abs($delta),
+                            available: $lockedUser->credit_balance,
+                        );
+                    }
+
+                    $entry = CreditLedger::query()->create([
+                        'user_id' => $lockedUser->id,
+                        'delta' => $delta,
+                        'balance_after' => $newBalance,
+                        'reason' => $reason,
+                        'ref_type' => $refType,
+                        'ref_id' => $refId,
+                        'idempotency_key' => $idempotencyKey,
+                        'note' => $note,
+                        'created_by' => $actor?->id,
+                    ]);
+
+                    $lockedUser->credit_balance = $newBalance;
+                    $lockedUser->save();
+                    $user->credit_balance = $newBalance;
+
+                    return $entry;
+                }, 5);
+            } catch (UniqueConstraintViolationException $e) {
                 if ($idempotencyKey !== null) {
                     $existing = CreditLedger::query()
                         ->where('idempotency_key', $idempotencyKey)
@@ -160,51 +208,19 @@ final class CreditService
                     }
                 }
 
-                /** @var User $lockedUser */
-                $lockedUser = User::query()
-                    ->whereKey($user->id)
-                    ->lockForUpdate()
-                    ->firstOrFail();
+                throw $e;
+            } catch (QueryException $e) {
+                $isLockError = str_contains(strtolower($e->getMessage()), 'database is locked')
+                    || str_contains(strtolower($e->getMessage()), 'deadlock');
 
-                $newBalance = $lockedUser->credit_balance + $delta;
-
-                if ($newBalance < 0) {
-                    throw new InsufficientCreditsException(
-                        required: abs($delta),
-                        available: $lockedUser->credit_balance,
-                    );
+                if (! $isLockError || $attempt === $maxAttempts) {
+                    throw $e;
                 }
 
-                $entry = CreditLedger::query()->create([
-                    'user_id' => $lockedUser->id,
-                    'delta' => $delta,
-                    'balance_after' => $newBalance,
-                    'reason' => $reason,
-                    'ref_type' => $refType,
-                    'ref_id' => $refId,
-                    'idempotency_key' => $idempotencyKey,
-                    'note' => $note,
-                    'created_by' => $actor?->id,
-                ]);
-
-                $lockedUser->credit_balance = $newBalance;
-                $lockedUser->save();
-                $user->credit_balance = $newBalance;
-
-                return $entry;
-            }, 5);
-        } catch (UniqueConstraintViolationException $e) {
-            if ($idempotencyKey !== null) {
-                $existing = CreditLedger::query()
-                    ->where('idempotency_key', $idempotencyKey)
-                    ->first();
-
-                if ($existing !== null) {
-                    return $existing;
-                }
+                usleep($attempt * 15_000);
             }
-
-            throw $e;
         }
+
+        throw new \RuntimeException('Gagal memproses mutasi kredit.');
     }
 }
