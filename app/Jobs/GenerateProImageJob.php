@@ -70,7 +70,7 @@ final class GenerateProImageJob implements ShouldQueue
             if ($project->character_ref_asset_id !== null) {
                 $refAsset = $project->assets()->where('id', $project->character_ref_asset_id)->first();
                 if ($refAsset !== null) {
-                    $refUrl = $assetService->signedUrl($refAsset);
+                    $refUrl = $assetService->signedUrl($refAsset, true);
                 }
             }
 

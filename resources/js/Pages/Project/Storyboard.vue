@@ -566,7 +566,7 @@ onBeforeUnmount(() => {
                             >
                                 {{ t('video_ai.scene_vo_gen') }}
                             </button>
-                            <audio v-if="scene.voice_url" :src="scene.voice_url" controls class="w-full" />
+                            <audio v-if="scene.voice_url" :src="scene.voice_url" preload="metadata" controls class="w-full" />
                             <p v-if="scene.last_error" class="text-[11px] text-rose-300">{{ scene.last_error }}</p>
                         </div>
                     </div>

@@ -10,7 +10,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
-use Symfony\Component\HttpFoundation\StreamedResponse;
+use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 final class AssetController extends Controller
 {
@@ -31,9 +31,9 @@ final class AssetController extends Controller
         ]);
     }
 
-    public function download(Request $request, Asset $asset): StreamedResponse
+    public function download(Request $request, Asset $asset): SymfonyResponse
     {
-        if (! $request->hasValidSignature()) {
+        if (! $request->hasValidSignature() && ! $request->hasValidSignature(false)) {
             abort(403);
         }
 
@@ -44,9 +44,15 @@ final class AssetController extends Controller
             abort(404);
         }
 
-        return $disk->response($asset->path, basename($asset->path), [
+        $headers = [
             'Content-Type' => $asset->mime,
             'Cache-Control' => 'private, max-age=300',
-        ]);
+        ];
+
+        if ($asset->disk === 'local') {
+            return response()->file($disk->path($asset->path), $headers);
+        }
+
+        return $disk->response($asset->path, basename($asset->path), $headers);
     }
 }

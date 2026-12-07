@@ -48,7 +48,7 @@ final class GenerateVideoJob implements ShouldQueue
 
         try {
             $imgAsset = $shot->userAsset ?? $shot->imageAsset;
-            $imageUrl = $imgAsset !== null ? $assetService->signedUrl($imgAsset) : '';
+            $imageUrl = $imgAsset !== null ? $assetService->signedUrl($imgAsset, true) : '';
             $promptEn = (string) ($job->payload['prompt'] ?? $shot->video_prompt ?? $shot->image_prompt_en ?? $shot->image_prompt);
             $model = (string) ($job->payload['provider_model'] ?? 'bytedance-v1-pro-fast');
             $seconds = (int) ($job->payload['duration'] ?? 5);

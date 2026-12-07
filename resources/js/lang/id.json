@@ -326,7 +326,8 @@
     "clip_label": "Adegan {scene} • Klip {clip} / {total}",
     "buy_guarantee": "Aktifkan Garansi Render (14 Kredit)",
     "guarantee_active": "Garansi Render Aktif (Render Ulang Gratis)",
-    "render_download": "Render & Download MP4"
+    "render_download": "Render & Download MP4",
+    "vo_ready_badge": "VO Siap: {ready}/{total} adegan"
   },
   "projects": {
     "title": "Proyek Saya",

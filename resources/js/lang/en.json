@@ -326,7 +326,8 @@
     "clip_label": "Scene {scene} • Clip {clip} / {total}",
     "buy_guarantee": "Activate Render Guarantee (14 Credits)",
     "guarantee_active": "Render Guarantee Active (Free Re-renders)",
-    "render_download": "Render & Download MP4"
+    "render_download": "Render & Download MP4",
+    "vo_ready_badge": "VO Ready: {ready}/{total} scenes"
   },
   "projects": {
     "title": "My Projects",

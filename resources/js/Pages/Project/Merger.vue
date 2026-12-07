@@ -107,6 +107,92 @@ const activeClipIndex = computed(() => {
 });
 
 const activeClip = computed(() => timeline.value.clips[activeClipIndex.value] ?? null);
+const voReadyCount = computed(() => scenes.value.filter((s) => Boolean(s.voice_url)).length);
+
+const voiceAudioEls = new Map<number, HTMLAudioElement>();
+let bgmAudioEl: HTMLAudioElement | null = null;
+
+function preloadPreviewAudio(): void {
+    const activeSceneIds = new Set<number>();
+    for (const win of timeline.value.voiceWindows) {
+        activeSceneIds.add(win.sceneId);
+        const existing = voiceAudioEls.get(win.sceneId);
+        if (!existing || existing.dataset.srcUrl !== win.url) {
+            existing?.pause();
+            const audio = new Audio(win.url);
+            audio.preload = 'auto';
+            audio.dataset.srcUrl = win.url;
+            voiceAudioEls.set(win.sceneId, audio);
+        }
+    }
+    for (const [sceneId, el] of voiceAudioEls.entries()) {
+        if (!activeSceneIds.has(sceneId)) {
+            el.pause();
+            voiceAudioEls.delete(sceneId);
+        }
+    }
+
+    if (bgmUrl.value) {
+        if (!bgmAudioEl || bgmAudioEl.dataset.srcUrl !== bgmUrl.value) {
+            bgmAudioEl?.pause();
+            bgmAudioEl = new Audio(bgmUrl.value);
+            bgmAudioEl.loop = true;
+            bgmAudioEl.preload = 'auto';
+            bgmAudioEl.dataset.srcUrl = bgmUrl.value;
+        }
+    } else if (bgmAudioEl) {
+        bgmAudioEl.pause();
+        bgmAudioEl = null;
+    }
+}
+
+function pauseAllPreviewAudio(): void {
+    for (const el of voiceAudioEls.values()) {
+        if (!el.paused) {
+            el.pause();
+        }
+    }
+    if (bgmAudioEl && !bgmAudioEl.paused) {
+        bgmAudioEl.pause();
+    }
+}
+
+function syncPreviewAudio(forceSeek = false): void {
+    if (!isPlaying.value || muted.value) {
+        pauseAllPreviewAudio();
+        return;
+    }
+
+    const activeWin =
+        timeline.value.voiceWindows.find(
+            (w) => playheadMs.value >= w.startMs && playheadMs.value < w.startMs + w.durationMs,
+        ) ?? null;
+
+    for (const [sceneId, el] of voiceAudioEls.entries()) {
+        if (!activeWin || activeWin.sceneId !== sceneId) {
+            if (!el.paused) {
+                el.pause();
+            }
+            continue;
+        }
+
+        const targetSec = Math.max(0, (playheadMs.value - activeWin.startMs) / 1000);
+        if (forceSeek || Math.abs(el.currentTime - targetSec) > 0.35) {
+            el.currentTime = targetSec;
+        }
+        el.volume = 1;
+        if (el.paused) {
+            void el.play().catch(() => {});
+        }
+    }
+
+    if (bgmAudioEl && bgmUrl.value) {
+        bgmAudioEl.volume = Math.max(0, Math.min(1, activeWin ? bgmVolume.value * 0.25 : bgmVolume.value));
+        if (bgmAudioEl.paused) {
+            void bgmAudioEl.play().catch(() => {});
+        }
+    }
+}
 
 function formatMs(ms: number): string {
     const sec = Math.floor(ms / 1000);
@@ -165,6 +251,9 @@ function tick(ts: number): void {
     if (playheadMs.value >= timeline.value.totalDurationMs) {
         playheadMs.value = 0;
         isPlaying.value = false;
+        pauseAllPreviewAudio();
+    } else {
+        syncPreviewAudio(false);
     }
     drawFrame();
     if (isPlaying.value) {
@@ -176,10 +265,13 @@ function togglePlay(): void {
     if (isPlaying.value) {
         isPlaying.value = false;
         cancelAnimationFrame(rafId);
+        pauseAllPreviewAudio();
         return;
     }
     isPlaying.value = true;
     lastTs = 0;
+    preloadPreviewAudio();
+    syncPreviewAudio(true);
     rafId = requestAnimationFrame(tick);
 }
 
@@ -188,6 +280,7 @@ function jumpClip(delta: number): void {
     const target = timeline.value.clips[nextIdx];
     if (target) {
         playheadMs.value = target.startMs;
+        syncPreviewAudio(true);
         drawFrame();
     }
 }
@@ -320,14 +413,31 @@ watch(
     () => drawFrame(),
 );
 
+watch([muted, bgmVolume, bgmUrl], () => {
+    preloadPreviewAudio();
+    syncPreviewAudio(false);
+});
+
+watch(
+    () => props.scenes,
+    (next) => {
+        scenes.value = next;
+        preloadPreviewImages();
+        preloadPreviewAudio();
+        drawFrame();
+    },
+);
+
 onMounted(async () => {
     await catalogStore.ensureLoaded();
     preloadPreviewImages();
+    preloadPreviewAudio();
     drawFrame();
 });
 
 onBeforeUnmount(() => {
     cancelAnimationFrame(rafId);
+    pauseAllPreviewAudio();
 });
 </script>
 
@@ -466,9 +576,21 @@ onBeforeUnmount(() => {
             <!-- Pratinjau & Render -->
             <section class="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-5 lg:col-span-7">
                 <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-                    <span v-if="activeClip" class="font-semibold text-amber-300">
-                        {{ t('merger.clip_label', { scene: activeClip.scenePosition, clip: activeClipIndex + 1, total: timeline.clips.length }) }}
-                    </span>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <span v-if="activeClip" class="font-semibold text-amber-300">
+                            {{ t('merger.clip_label', { scene: activeClip.scenePosition, clip: activeClipIndex + 1, total: timeline.clips.length }) }}
+                        </span>
+                        <span
+                            class="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                            :class="
+                                voReadyCount > 0
+                                    ? 'bg-emerald-500/15 text-emerald-300'
+                                    : 'bg-slate-800 text-slate-400'
+                            "
+                        >
+                            {{ t('merger.vo_ready_badge', { ready: voReadyCount, total: scenes.length }) }}
+                        </span>
+                    </div>
                     <div class="flex items-center gap-3">
                         <span class="font-mono text-slate-400">
                             {{ formatMs(playheadMs) }} / {{ formatMs(timeline.totalDurationMs) }}
@@ -495,6 +617,7 @@ onBeforeUnmount(() => {
                     class="w-full accent-amber-400"
                     @input="
                         playheadMs = Number(($event.target as HTMLInputElement).value);
+                        syncPreviewAudio(true);
                         drawFrame();
                     "
                 />

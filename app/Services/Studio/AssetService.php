@@ -148,7 +148,7 @@ final class AssetService
         });
     }
 
-    public function signedUrl(Asset $asset): string
+    public function signedUrl(Asset $asset, bool $absolute = false): string
     {
         $ttlMinutes = (int) config('studio.storage.signed_url_ttl_minutes', 5);
         $disk = Storage::disk($asset->disk);
@@ -161,6 +161,7 @@ final class AssetService
             'api.assets.download',
             now()->addMinutes($ttlMinutes),
             ['asset' => $asset->uuid],
+            absolute: $absolute,
         );
     }
 
