@@ -11,3 +11,4 @@ All notable changes to Sinema Studio will be documented in this file.
 - `feat(keys): api key manager` — CRUD & verifikasi koneksi Gemini/Cloudflare, enkripsi `Crypt`, masking `secret_hint`, batas 10 slot, policy per user, serta rotasi + cooldown otomatis (`KeyPool`).
 - `feat(ui): shell` — Layout Inertia, header lengkap (`Tutorial`, `Info Update`, `Install App`, `Saldo + Top Up`, `Proyek Saya`, `APIKey Google n/10`, `APIKey Cloudflare n/10`), `KeyModal`, `AnnouncementModal`, `TopupModal`, `HelpTutorialModal`, `InstallGuideModal`, tombol melayang Live Support, Pinia stores, dan i18n `id`/`en`.
 - `feat(pwa): manifest + service worker` — `manifest.webmanifest`, ikon aplikasi PNG/SVG, `sw.js` cache shell, halaman `offline.html`, dukungan `beforeinstallprompt` + panduan iOS Safari.
+- `test: acceptance T-01..T-04, T-18, T-19` — Tes penerimaan Fase 1 sesuai `PRD §18`.
