@@ -83,7 +83,7 @@ final class GeminiProvider implements TextProvider, TtsProvider
             throw new ProviderKeyException('API key Gemini kosong.', 'KEY_INVALID');
         }
 
-        $model = $this->resolveModel(AiModelKind::Tts, 'gemini-2.5-flash-preview-tts');
+        $model = $this->resolveModel(AiModelKind::Tts, 'gemini-3.8-flash-tts');
         // Keep ~40-55s per chunk (135 words / 950 chars) so 5-10 min scripts stay fast without exhausting free RPM/RPD.
         $chunks = $this->splitTextIntoChunks($text, 135, 950);
         $styleInstruction = trim("Bacakan dengan gaya {$voice->style_prompt}. ".($styleNote ?? ''));
@@ -194,9 +194,12 @@ final class GeminiProvider implements TextProvider, TtsProvider
     private function callTtsApi(string $model, string $apiKey, string $voiceName, string $prompt): string
     {
         $baseUrl = rtrim((string) config('studio.providers.gemini_base_url'), '/');
-        // Stay on Flash TTS (Pro TTS has much tighter free daily/RPM limits and triggers 429 prematurely).
+        // Prioritize fast 3.8 Flash TTS models before legacy 2.5 preview TTS (which stalls >45s).
         $candidates = array_values(array_unique([
             $model,
+            'gemini-3.8-flash-tts',
+            'gemini-3.8-flash-lite-tts',
+            'gemini-3.1-flash-tts-preview',
             'gemini-2.5-flash-preview-tts',
         ]));
 
@@ -204,9 +207,9 @@ final class GeminiProvider implements TextProvider, TtsProvider
         $retriedRpm = false;
 
         foreach ($candidates as $candidateModel) {
-            for ($attempt = 0; $attempt < 3; $attempt++) {
+            for ($attempt = 0; $attempt < 2; $attempt++) {
                 try {
-                    $response = Http::timeout(120)->post("{$baseUrl}/models/{$candidateModel}:generateContent?key={$apiKey}", [
+                    $response = Http::timeout(65)->post("{$baseUrl}/models/{$candidateModel}:generateContent?key={$apiKey}", [
                         'contents' => [
                             ['role' => 'user', 'parts' => [['text' => $prompt]]],
                         ],
