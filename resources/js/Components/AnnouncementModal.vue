@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { useAuthStore } from '@/stores/auth';
 import type { AnnouncementItem } from '@/types/studio';
@@ -17,6 +17,16 @@ const emit = defineEmits<{
 const { t } = useI18n();
 const authStore = useAuthStore();
 const saving = ref(false);
+
+const bodySegments = computed(() => {
+    const text = props.announcement?.body_md ?? '';
+    return text.split(/(\*\*[^*]+\*\*)/g).map((part) => {
+        if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+            return { bold: true, text: part.slice(2, -2) };
+        }
+        return { bold: false, text: part };
+    });
+});
 
 async function dismissForever(): Promise<void> {
     if (!props.announcement) {
@@ -63,7 +73,10 @@ function triggerCta(): void {
             <div v-if="announcement" class="mt-4 space-y-3">
                 <h3 class="text-lg font-semibold text-slate-100">{{ announcement.title }}</h3>
                 <div class="whitespace-pre-line text-sm leading-relaxed text-slate-300">
-                    {{ announcement.body_md }}
+                    <template v-for="(seg, idx) in bodySegments" :key="idx">
+                        <strong v-if="seg.bold" class="font-semibold text-amber-300">{{ seg.text }}</strong>
+                        <span v-else>{{ seg.text }}</span>
+                    </template>
                 </div>
                 <div class="flex flex-wrap items-center justify-between gap-3 pt-4">
                     <button

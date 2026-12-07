@@ -205,7 +205,7 @@ defineExpose({ openKeyModal, openTopup: () => (showTopupModal.value = true) });
             </div>
         </header>
 
-        <main class="mx-auto max-w-7xl px-4 py-6">
+        <main class="mx-auto max-w-7xl px-4 pt-6 pb-24">
             <slot :open-key-modal="openKeyModal" :open-topup="() => (showTopupModal = true)" />
         </main>
 
