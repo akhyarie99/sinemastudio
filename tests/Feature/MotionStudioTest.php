@@ -133,3 +133,27 @@ it('runs full Motion MVP flow: create project -> script -> voice -> scene plan -
         ->assertOk()
         ->assertJsonMissingPath('motion_plan.plan.foreign_key');
 });
+
+it('auto-populates missing stickman actors cleanly in MotionPlanSanitizer', function () {
+    $sanitizer = app(\App\Services\Motion\MotionPlanSanitizer::class);
+    $res = $sanitizer->sanitize(
+        raw: [
+            'version' => 1,
+            'style' => 'stickman_prehistoric',
+            'orientation' => '9:16',
+            'fps' => 30,
+            'scenes' => [[
+                'id' => 's1',
+                'duration_ms' => 5000,
+                'narration' => 'Aku berjalan menelusuri jejak di hutan purba.',
+                'background' => ['preset' => 'gua_purba', 'variant' => 1],
+                'actors' => [],
+            ]],
+        ],
+        styleRenderer: 'stickman_prehistoric',
+    );
+
+    expect($res['plan']['scenes'][0]['actors'])->toHaveCount(1)
+        ->and($res['plan']['scenes'][0]['actors'][0]['action'])->toBe('berjalan')
+        ->and($res['plan']['scenes'][0]['actors'][0]['variant'])->toBe('purba');
+});

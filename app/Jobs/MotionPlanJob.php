@@ -60,12 +60,23 @@ final class MotionPlanJob implements ShouldQueue
             $directorNote = (string) ($job->payload['director_note'] ?? '');
 
             $presets = implode(', ', MotionPlanSanitizer::PRESET_BACKGROUNDS);
+            $actions = implode(', ', MotionPlanSanitizer::PRESET_ACTIONS);
+            $expressions = implode(', ', MotionPlanSanitizer::PRESET_EXPRESSIONS);
+
+            $characterRule = in_array($renderer, ['stickman', 'stickman_prehistoric', 'flat', 'whiteboard', 'papercut'], true)
+                ? '(6) WAJIB isi 1–2 aktor di SETIAP adegan (jangan pernah kosongkan actors) serta 1–3 objects relevan; '
+                    ."variasikan action dari [{$actions}], expression dari [{$expressions}], serta variasi camera.move [zoom_in_pelan, zoom_out, pan_kiri, pan_kanan, follow_actor, handheld] dan transition_in [fade, slide, cut] agar antar-adegan terasa hidup dan berbeda sesuai narasi! "
+                    .($renderer === 'stickman_prehistoric'
+                        ? 'Khusus Stickman Purba gunakan variant "purba" atau "anak_purba", props seperti [tombak, obor, kulit_hewan], dan objects seperti [api_unggun, mamut, jejak, batu, pohon, gua].'
+                        : 'Gunakan props relevan seperti [topi_biru, kacamata, tas, laptop, kopi, buku, mikrofon, lampu_ide] dan objects seperti [meja, pohon, gedung, jam, uang, grafik, lampu_ide, awan].')
+                : '(6) Fokuskan pada dinamika visual & camera.move [zoom_in_pelan, zoom_out, pan_kiri, pan_kanan] sesuai narasi.';
 
             $system = "Sutradara animasi gaya \"{$styleName}\". {$directorPrompt} "
                 ."Ubah naskah menjadi scene JSON v1. Aturan WAJIB: "
                 ."(1) Pertahankan kata-kata naskah PERSIS sama kata-per-kata (verbatim) pada field narration — JANGAN mengubah, menambah, atau meringkas satu kata pun, cukup pecah per kalimat/frasa alami antar adegan; "
-                ."(2) Tiap adegan sekitar 3000–7000 ms; (3) maksimal 2 aktor/adegan; (4) judul besar maksimal 6 kata; "
-                ."(5) pakai HANYA preset latar: [{$presets}]. "
+                ."(2) Tiap adegan sekitar 3000–7000 ms; (3) maksimal 2 aktor/adegan; (4) judul besar maksimal 6 kata pada adegan pembuka/klimaks; "
+                ."(5) pakai HANYA preset latar: [{$presets}] dengan background.variant 1, 2, atau 3 yang berganti sesuai suasana; "
+                ."{$characterRule} "
                 ."Orientasi: {$orientation}. Catatan sutradara: {$directorNote}";
 
             $userPrompt = "Naskah narasi:\n{$scriptText}";

@@ -1,7 +1,7 @@
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
 import { mixProjectAudio } from '@/render/audioMix';
 import { getMotionRenderer } from '@/render/motion/renderers';
-import type { KineticStyleConfig, MotionPlanData } from '@/render/motion/renderers/types';
+import type { KineticStyleConfig, MotionPlanData, StickmanStyleConfig } from '@/render/motion/renderers/types';
 import {
     DEFAULT_SUBTITLE_STYLE,
     drawSubtitle,
@@ -312,6 +312,7 @@ export interface MotionRenderOptions {
     showSubtitle: boolean;
     subtitleStyle?: SubtitleCanvasStyle;
     kineticConfig?: KineticStyleConfig;
+    stickmanConfig?: StickmanStyleConfig;
     onProgress?: (p: RenderProgress) => void;
     signal?: AbortSignal;
 }
@@ -354,9 +355,11 @@ export async function renderMotionToMp4(options: MotionRenderOptions): Promise<B
             sampleRate: 44100,
         });
 
-        const renderPlan: MotionPlanData = options.kineticConfig
-            ? { ...plan, kinetic: options.kineticConfig }
-            : plan;
+        const renderPlan: MotionPlanData = {
+            ...plan,
+            ...(options.kineticConfig ? { kinetic: options.kineticConfig } : {}),
+            ...(options.stickmanConfig ? { stickman: options.stickmanConfig } : {}),
+        };
         const renderer = getMotionRenderer(renderPlan.style);
         const subChunks = options.showSubtitle
             ? renderPlan.scenes.flatMap((scene) =>

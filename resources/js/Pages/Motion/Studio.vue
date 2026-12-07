@@ -7,10 +7,14 @@ import { api, extractApiError } from '@/lib/api';
 import { getMotionRenderer } from '@/render/motion/renderers';
 import {
     DEFAULT_KINETIC_CONFIG,
+    DEFAULT_STICKMAN_CONFIG,
     KINETIC_THEME_PRESETS,
+    STICKMAN_THEME_PRESETS,
     type KineticStyleConfig,
     type KineticThemeId,
     type MotionPlanData,
+    type StickmanStyleConfig,
+    type StickmanThemeId,
 } from '@/render/motion/renderers/types';
 import { validateAndFixMotionPlan } from '@/render/motion/validator';
 import { DEFAULT_SUBTITLE_STYLE, drawSubtitle, splitIntoSubtitleChunks } from '@/render/subtitles';
@@ -29,6 +33,7 @@ interface ProjectProp {
         director_note?: string;
         sync_offset_ms?: number;
         kinetic_config?: Partial<KineticStyleConfig>;
+        stickman_config?: Partial<StickmanStyleConfig>;
     } | null;
     motion_style: { slug: string; name: string; renderer: string } | null;
     motion_plan: {
@@ -66,6 +71,7 @@ const showFixes = ref(false);
 const freeLeft = ref(props.free_renders_left);
 
 const rendererKey = computed(() => props.project.motion_style?.renderer ?? 'stickman');
+const isStickmanStyle = computed(() => rendererKey.value === 'stickman' || rendererKey.value === 'stickman_prehistoric');
 const savedKinetic = props.project.render_settings?.kinetic_config;
 const kineticConfig = ref<KineticStyleConfig>({
     ...DEFAULT_KINETIC_CONFIG,
@@ -76,6 +82,50 @@ const kineticConfig = ref<KineticStyleConfig>({
     },
 });
 const kineticPanelOpen = ref(true);
+
+const savedStickman = props.project.render_settings?.stickman_config;
+const stickmanConfig = ref<StickmanStyleConfig>({
+    ...DEFAULT_STICKMAN_CONFIG,
+    ...(savedStickman ?? {}),
+    effects: {
+        ...DEFAULT_STICKMAN_CONFIG.effects,
+        ...(savedStickman?.effects ?? {}),
+    },
+});
+const stickmanPanelOpen = ref(true);
+
+function applyStickmanTheme(themeId: Exclude<StickmanThemeId, 'custom'>): void {
+    stickmanConfig.value.theme = themeId;
+    if (themeId === 'auto') {
+        const defPreset =
+            rendererKey.value === 'stickman_prehistoric'
+                ? STICKMAN_THEME_PRESETS.prehistoric_cave
+                : STICKMAN_THEME_PRESETS.warm_comic;
+        stickmanConfig.value.bgColor = defPreset.bgColor;
+        stickmanConfig.value.inkColor = defPreset.inkColor;
+        stickmanConfig.value.accentColor = defPreset.accentColor;
+        return;
+    }
+    const preset = STICKMAN_THEME_PRESETS[themeId];
+    stickmanConfig.value.bgColor = preset.bgColor;
+    stickmanConfig.value.inkColor = preset.inkColor;
+    stickmanConfig.value.accentColor = preset.accentColor;
+}
+
+const stickmanEffectKeys = [
+    { key: 'reactions', labelKey: 'motion.stickman_fx_reactions' },
+    { key: 'particles', labelKey: 'motion.stickman_fx_particles' },
+    { key: 'shadows', labelKey: 'motion.stickman_fx_shadows' },
+    { key: 'autoPopulate', labelKey: 'motion.stickman_fx_autopopulate' },
+] as const;
+
+const stickmanThemeList: Array<{ id: Exclude<StickmanThemeId, 'custom'>; labelKey: string; swatch: string }> = [
+    { id: 'auto', labelKey: 'motion.stickman_theme_auto', swatch: 'bg-amber-200 border-amber-600' },
+    { id: 'warm_comic', labelKey: 'motion.stickman_theme_warm', swatch: 'bg-[#FFF1D6] border-amber-500' },
+    { id: 'prehistoric_cave', labelKey: 'motion.stickman_theme_cave', swatch: 'bg-[#E7D3B0] border-orange-700' },
+    { id: 'chalk_dark', labelKey: 'motion.stickman_theme_dark', swatch: 'bg-[#0F172A] border-sky-400' },
+    { id: 'notebook_blue', labelKey: 'motion.stickman_theme_notebook', swatch: 'bg-[#F8FAFC] border-blue-800' },
+];
 let saveKineticTimer: ReturnType<typeof setTimeout> | null = null;
 
 function applyKineticTheme(themeId: Exclude<KineticThemeId, 'custom'>): void {
@@ -208,10 +258,11 @@ function drawPreviewFrame(): void {
     }
 
     const localSec = Math.max(0, (effectiveMs - scene.start_ms) / 1000);
-    const drawPlan: MotionPlanData =
-        rendererKey.value === 'kinetic'
-            ? { ...plan.value, kinetic: kineticConfig.value }
-            : plan.value;
+    const drawPlan: MotionPlanData = {
+        ...plan.value,
+        ...(rendererKey.value === 'kinetic' ? { kinetic: kineticConfig.value } : {}),
+        ...(isStickmanStyle.value ? { stickman: stickmanConfig.value } : {}),
+    };
     const drawFn = getMotionRenderer(drawPlan.style || rendererKey.value);
     drawFn(ctx, localSec, scene, drawPlan, w, h);
 
@@ -430,6 +481,7 @@ async function handleRenderMp4(): Promise<void> {
             syncOffsetMs: syncOffsetMs.value,
             showSubtitle: showSubtitle.value,
             kineticConfig: rendererKey.value === 'kinetic' ? kineticConfig.value : undefined,
+            stickmanConfig: isStickmanStyle.value ? stickmanConfig.value : undefined,
             onProgress: (p) => {
                 renderPercent.value = p.percent;
             },
@@ -475,6 +527,7 @@ watch(syncOffsetMs, () => {
                     director_note: directorNote.value,
                     sync_offset_ms: syncOffsetMs.value,
                     kinetic_config: kineticConfig.value,
+                    stickman_config: stickmanConfig.value,
                 },
             })
             .catch(() => {});
@@ -499,7 +552,38 @@ watch(
                         motion_script: scriptText.value,
                         show_subtitle: showSubtitle.value,
                         director_note: directorNote.value,
+                        sync_offset_ms: syncOffsetMs.value,
                         kinetic_config: kineticConfig.value,
+                        stickman_config: stickmanConfig.value,
+                    },
+                })
+                .catch(() => {});
+        }, 600);
+    },
+    { deep: true },
+);
+
+watch(
+    stickmanConfig,
+    () => {
+        if (!isStickmanStyle.value) {
+            return;
+        }
+        drawPreviewFrame();
+        if (saveKineticTimer) {
+            clearTimeout(saveKineticTimer);
+        }
+        saveKineticTimer = setTimeout(() => {
+            void api
+                .updateProject(props.project.uuid, {
+                    render_settings: {
+                        ...(props.project.render_settings ?? {}),
+                        motion_script: scriptText.value,
+                        show_subtitle: showSubtitle.value,
+                        director_note: directorNote.value,
+                        sync_offset_ms: syncOffsetMs.value,
+                        kinetic_config: kineticConfig.value,
+                        stickman_config: stickmanConfig.value,
                     },
                 })
                 .catch(() => {});
@@ -929,6 +1013,160 @@ onBeforeUnmount(() => {
                     </div>
                 </div>
 
+                <div
+                    v-if="isStickmanStyle"
+                    class="rounded-xl border border-amber-400/25 bg-slate-950/70 p-4"
+                >
+                    <button
+                        type="button"
+                        class="flex w-full items-center justify-between text-xs font-bold text-amber-300"
+                        @click="stickmanPanelOpen = !stickmanPanelOpen"
+                    >
+                        <span>{{ t('motion.stickman_title') }}</span>
+                        <span>{{ stickmanPanelOpen ? '−' : '+' }}</span>
+                    </button>
+
+                    <div v-if="stickmanPanelOpen" class="mt-3 space-y-3">
+                        <div class="grid gap-2.5 sm:grid-cols-2">
+                            <label class="block text-[11px] text-slate-400">
+                                <span class="mb-1 block">{{ t('motion.stickman_energy') }}</span>
+                                <select
+                                    v-model="stickmanConfig.energy"
+                                    class="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+                                >
+                                    <option value="auto">{{ t('motion.stickman_energy_auto') }}</option>
+                                    <option value="energetic">{{ t('motion.stickman_energy_energetic') }}</option>
+                                    <option value="storyteller">{{ t('motion.stickman_energy_storyteller') }}</option>
+                                    <option value="comedy">{{ t('motion.stickman_energy_comedy') }}</option>
+                                    <option value="calm">{{ t('motion.stickman_energy_calm') }}</option>
+                                </select>
+                            </label>
+                            <label class="block text-[11px] text-slate-400">
+                                <span class="mb-1 block">{{ t('motion.stickman_direction') }}</span>
+                                <select
+                                    v-model="stickmanConfig.direction"
+                                    class="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+                                >
+                                    <option value="auto">{{ t('motion.stickman_dir_auto') }}</option>
+                                    <option value="left_to_right">{{ t('motion.stickman_dir_ltr') }}</option>
+                                    <option value="right_to_left">{{ t('motion.stickman_dir_rtl') }}</option>
+                                    <option value="center">{{ t('motion.stickman_dir_center') }}</option>
+                                </select>
+                            </label>
+                        </div>
+
+                        <div>
+                            <span class="mb-1.5 block text-[11px] text-slate-400">{{ t('motion.stickman_themes') }}</span>
+                            <div class="flex flex-wrap gap-1.5">
+                                <button
+                                    v-for="th in stickmanThemeList"
+                                    :key="th.id"
+                                    type="button"
+                                    class="flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition"
+                                    :class="
+                                        stickmanConfig.theme === th.id
+                                            ? 'border-amber-400 bg-amber-400/15 text-amber-200'
+                                            : 'border-slate-700 text-slate-300 hover:border-slate-500'
+                                    "
+                                    @click="applyStickmanTheme(th.id)"
+                                >
+                                    <span class="h-3 w-3 rounded-full border-2" :class="th.swatch" />
+                                    <span>{{ t(th.labelKey) }}</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-3 gap-2">
+                            <label class="flex flex-col gap-1 text-[11px] text-slate-400">
+                                <span>{{ t('motion.stickman_color_bg') }}</span>
+                                <input
+                                    v-model="stickmanConfig.bgColor"
+                                    type="color"
+                                    class="h-7 w-full cursor-pointer rounded border border-slate-700 bg-slate-900"
+                                    @input="stickmanConfig.theme = 'custom'"
+                                />
+                            </label>
+                            <label class="flex flex-col gap-1 text-[11px] text-slate-400">
+                                <span>{{ t('motion.stickman_color_ink') }}</span>
+                                <input
+                                    v-model="stickmanConfig.inkColor"
+                                    type="color"
+                                    class="h-7 w-full cursor-pointer rounded border border-slate-700 bg-slate-900"
+                                    @input="stickmanConfig.theme = 'custom'"
+                                />
+                            </label>
+                            <label class="flex flex-col gap-1 text-[11px] text-slate-400">
+                                <span>{{ t('motion.stickman_color_accent') }}</span>
+                                <input
+                                    v-model="stickmanConfig.accentColor"
+                                    type="color"
+                                    class="h-7 w-full cursor-pointer rounded border border-slate-700 bg-slate-900"
+                                    @input="stickmanConfig.theme = 'custom'"
+                                />
+                            </label>
+                        </div>
+
+                        <div class="grid gap-3 sm:grid-cols-3">
+                            <label class="block text-[11px] text-slate-400">
+                                <span class="mb-1 block">{{ t('motion.stickman_stroke', { val: stickmanConfig.strokeScale.toFixed(2) }) }}</span>
+                                <input
+                                    v-model.number="stickmanConfig.strokeScale"
+                                    type="range"
+                                    min="0.7"
+                                    max="1.6"
+                                    step="0.05"
+                                    class="w-full accent-amber-400"
+                                />
+                            </label>
+                            <label class="block text-[11px] text-slate-400">
+                                <span class="mb-1 block">{{ t('motion.stickman_scale', { val: stickmanConfig.actorScale.toFixed(2) }) }}</span>
+                                <input
+                                    v-model.number="stickmanConfig.actorScale"
+                                    type="range"
+                                    min="0.75"
+                                    max="1.45"
+                                    step="0.05"
+                                    class="w-full accent-amber-400"
+                                />
+                            </label>
+                            <label class="block text-[11px] text-slate-400">
+                                <span class="mb-1 block">{{ t('motion.stickman_cam', { val: stickmanConfig.cameraIntensity.toFixed(2) }) }}</span>
+                                <input
+                                    v-model.number="stickmanConfig.cameraIntensity"
+                                    type="range"
+                                    min="0"
+                                    max="1.5"
+                                    step="0.1"
+                                    class="w-full accent-amber-400"
+                                />
+                            </label>
+                        </div>
+
+                        <div>
+                            <span class="mb-1.5 block text-[11px] text-slate-400">{{ t('motion.stickman_effects') }}</span>
+                            <div class="flex flex-wrap gap-1.5">
+                                <label
+                                    v-for="fx in stickmanEffectKeys"
+                                    :key="fx.key"
+                                    class="flex cursor-pointer items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px]"
+                                    :class="
+                                        stickmanConfig.effects[fx.key]
+                                            ? 'border-amber-400/50 bg-amber-400/15 text-amber-200'
+                                            : 'border-slate-800 text-slate-400'
+                                    "
+                                >
+                                    <input
+                                        v-model="stickmanConfig.effects[fx.key]"
+                                        type="checkbox"
+                                        class="accent-amber-400"
+                                    />
+                                    <span>{{ t(fx.labelKey) }}</span>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
                 <div class="flex flex-wrap items-center gap-3">
                     <button
                         type="button"
@@ -1052,6 +1290,12 @@ onBeforeUnmount(() => {
                             <div class="flex items-center justify-between font-semibold text-slate-200">
                                 <span>#{{ idx + 1 }} {{ scene.title_big || scene.id }}</span>
                                 <span class="font-mono text-[11px] text-slate-400">{{ (scene.duration_ms / 1000).toFixed(1) }}s</span>
+                            </div>
+                            <div v-if="isStickmanStyle" class="mt-0.5 flex flex-wrap gap-1 text-[10px] text-amber-300/80">
+                                <span class="rounded bg-slate-900 px-1.5 py-0.5">{{ scene.background?.preset }}</span>
+                                <span class="rounded bg-slate-900 px-1.5 py-0.5">{{ scene.actors?.[0]?.action || 'auto' }}</span>
+                                <span class="rounded bg-slate-900 px-1.5 py-0.5">{{ scene.actors?.[0]?.expression || 'auto' }}</span>
+                                <span class="rounded bg-slate-900 px-1.5 py-0.5">{{ scene.camera?.move }}</span>
                             </div>
                             <p class="mt-0.5 truncate text-[11px] text-slate-400">{{ scene.narration }}</p>
                         </li>

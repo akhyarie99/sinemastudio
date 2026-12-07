@@ -254,6 +254,15 @@ final class MotionPlanSanitizer
             }
 
             $cameraRaw = is_array($scene['camera'] ?? null) ? $scene['camera'] : [];
+            $cameraMoves = ['zoom_in_pelan', 'zoom_out', 'pan_kiri', 'pan_kanan', 'follow_actor', 'handheld'];
+            $cameraMove = is_string($cameraRaw['move'] ?? null) && trim($cameraRaw['move']) !== ''
+                ? trim($cameraRaw['move'])
+                : $cameraMoves[$index % count($cameraMoves)];
+
+            if ($actors === [] && in_array($styleRenderer, ['stickman', 'stickman_prehistoric', 'flat', 'whiteboard'], true)) {
+                $actors[] = $this->inferFallbackActor($narration, $styleRenderer, $index);
+                $fixes[] = "Menambahkan aktor otomatis untuk adegan {$sceneId}";
+            }
 
             $scenes[] = [
                 'id' => $sceneId,
@@ -265,11 +274,11 @@ final class MotionPlanSanitizer
                 'subtitle' => $subtitle,
                 'background' => [
                     'preset' => $preset,
-                    'variant' => max(1, min(3, (int) ($bgRaw['variant'] ?? 1))),
+                    'variant' => max(1, min(3, (int) ($bgRaw['variant'] ?? (($index % 3) + 1)))),
                 ],
                 'actors' => $actors,
                 'objects' => $objects,
-                'camera' => ['move' => (string) ($cameraRaw['move'] ?? 'zoom_in_pelan')],
+                'camera' => ['move' => $cameraMove],
                 'transition_in' => in_array($scene['transition_in'] ?? '', ['fade', 'cut', 'slide'], true)
                     ? (string) $scene['transition_in']
                     : 'fade',
@@ -345,5 +354,63 @@ final class MotionPlanSanitizer
         }
 
         return $fallback;
+    }
+
+    /**
+     * Synthesize an expressive fallback actor when the AI omits `actors` on character-driven scenes.
+     *
+     * @return array<string, mixed>
+     */
+    private function inferFallbackActor(string $narration, string $styleRenderer, int $index): array
+    {
+        $lower = mb_strtolower($narration);
+
+        $actionCycle = ['berjalan', 'menunjuk', 'berpikir', 'melambai', 'berlari', 'duduk', 'berdiri'];
+        $action = $actionCycle[$index % count($actionCycle)];
+        if (preg_match('/lari|kejar|buru|kabur|cepat/u', $lower) === 1) {
+            $action = 'berlari';
+        } elseif (preg_match('/jalan|jejak|telusur|melangkah|pergi|mengembara/u', $lower) === 1) {
+            $action = 'berjalan';
+        } elseif (preg_match('/pikir|tanya|kenapa|bingung|ingat|rencana/u', $lower) === 1) {
+            $action = 'berpikir';
+        } elseif (preg_match('/tunjuk|lihat|fokus|itu|tujuan|arah/u', $lower) === 1) {
+            $action = 'menunjuk';
+        } elseif (preg_match('/duduk|istirahat|santai|diam|api unggun/u', $lower) === 1) {
+            $action = 'duduk';
+        } elseif (preg_match('/halo|hai|selamat|teman|panggil/u', $lower) === 1) {
+            $action = 'melambai';
+        }
+
+        $expression = 'serius';
+        if (preg_match('/senang|tawa|gembira|bahagia|hebat|sukses|berhasil/u', $lower) === 1) {
+            $expression = 'senang';
+        } elseif (preg_match('/sedih|gagal|takut|kecewa|menangis/u', $lower) === 1) {
+            $expression = preg_match('/tidak ada rasa takut|takut/u', $lower) === 1 && str_contains($lower, 'tidak')
+                ? 'serius'
+                : 'sedih';
+        } elseif (preg_match('/kaget|tiba-tiba|wow|ternyata|kejutan/u', $lower) === 1) {
+            $expression = 'kaget';
+        } elseif (preg_match('/marah|kesal|geram|benci/u', $lower) === 1) {
+            $expression = 'marah';
+        } elseif (preg_match('/bingung|kenapa|entah|aneh|\?/u', $lower) === 1) {
+            $expression = 'bingung';
+        }
+
+        $props = $styleRenderer === 'stickman_prehistoric'
+            ? (str_contains($lower, 'api') || str_contains($lower, 'malam') || str_contains($lower, 'gua') ? ['obor'] : ['tombak'])
+            : (str_contains($lower, 'kerja') || str_contains($lower, 'laptop') ? ['kacamata', 'laptop'] : []);
+
+        $xAnchors = [0.36, 0.62, 0.5, 0.4, 0.58];
+
+        return [
+            'id' => 'a_auto_'.($index + 1),
+            'type' => 'stickman',
+            'variant' => $styleRenderer === 'stickman_prehistoric' ? 'purba' : 'dewasa',
+            'pos' => [$xAnchors[$index % count($xAnchors)], 0.77],
+            'scale' => 1.08,
+            'expression' => $expression,
+            'action' => $action,
+            'props' => $props,
+        ];
     }
 }

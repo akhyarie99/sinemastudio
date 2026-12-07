@@ -127,6 +127,74 @@ export const DEFAULT_KINETIC_CONFIG: KineticStyleConfig = {
     },
 };
 
+export type StickmanEnergyPreset = 'auto' | 'energetic' | 'storyteller' | 'comedy' | 'calm';
+export type StickmanDirection = 'auto' | 'left_to_right' | 'right_to_left' | 'center';
+export type StickmanThemeId = 'auto' | 'warm_comic' | 'prehistoric_cave' | 'chalk_dark' | 'notebook_blue' | 'custom';
+
+export interface StickmanEffectsConfig {
+    reactions: boolean;
+    particles: boolean;
+    shadows: boolean;
+    autoPopulate: boolean;
+}
+
+export interface StickmanStyleConfig {
+    energy: StickmanEnergyPreset;
+    direction: StickmanDirection;
+    strokeScale: number;
+    actorScale: number;
+    cameraIntensity: number;
+    theme: StickmanThemeId;
+    bgColor: string;
+    inkColor: string;
+    accentColor: string;
+    effects: StickmanEffectsConfig;
+}
+
+export const STICKMAN_THEME_PRESETS: Record<
+    Exclude<StickmanThemeId, 'auto' | 'custom'>,
+    { bgColor: string; inkColor: string; accentColor: string }
+> = {
+    warm_comic: {
+        bgColor: '#FFF1D6',
+        inkColor: '#1B1B1B',
+        accentColor: '#F59E0B',
+    },
+    prehistoric_cave: {
+        bgColor: '#E7D3B0',
+        inkColor: '#291D12',
+        accentColor: '#C2410C',
+    },
+    chalk_dark: {
+        bgColor: '#0F172A',
+        inkColor: '#F8FAFC',
+        accentColor: '#38BDF8',
+    },
+    notebook_blue: {
+        bgColor: '#F8FAFC',
+        inkColor: '#1E3A8A',
+        accentColor: '#EF4444',
+    },
+};
+
+export const DEFAULT_STICKMAN_CONFIG: StickmanStyleConfig = {
+    energy: 'auto',
+    direction: 'auto',
+    strokeScale: 1,
+    actorScale: 1,
+    cameraIntensity: 1,
+    theme: 'auto',
+    bgColor: STICKMAN_THEME_PRESETS.warm_comic.bgColor,
+    inkColor: STICKMAN_THEME_PRESETS.warm_comic.inkColor,
+    accentColor: STICKMAN_THEME_PRESETS.warm_comic.accentColor,
+    effects: {
+        reactions: true,
+        particles: true,
+        shadows: true,
+        autoPopulate: true,
+    },
+};
+
 export interface MotionActor {
     id: string;
     type: string;
@@ -171,6 +239,7 @@ export interface MotionPlanData {
     palette: MotionPalette;
     scenes: MotionScene[];
     kinetic?: KineticStyleConfig;
+    stickman?: StickmanStyleConfig;
 }
 
 export type MotionDrawFn = (
