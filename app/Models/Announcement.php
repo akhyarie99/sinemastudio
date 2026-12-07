@@ -6,6 +6,15 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 
+/**
+ * @property int $id
+ * @property int $version
+ * @property string $title
+ * @property string $body_md
+ * @property array{label?: string, action?: string}|null $cta
+ * @property bool $is_active
+ * @property \Illuminate\Support\Carbon|null $published_at
+ */
 class Announcement extends Model
 {
     protected $fillable = [

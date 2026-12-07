@@ -1,18 +1,23 @@
 <script setup lang="ts">
 import { Head, usePage } from '@inertiajs/vue3';
 import { computed } from 'vue';
+import { useI18n } from 'vue-i18n';
 
 const page = usePage();
+const { t } = useI18n();
 const flashError = computed(() => (page.props.flash as { error?: string | null } | undefined)?.error ?? null);
+const studioConfig = computed(
+    () => (page.props.studio as { free_renders_per_day?: number } | undefined) ?? { free_renders_per_day: 2 },
+);
 </script>
 
 <template>
-    <Head title="Masuk" />
+    <Head :title="t('auth.login_title')" />
     <main class="flex min-h-screen items-center justify-center bg-slate-950 p-6 text-slate-100">
         <div class="w-full max-w-md rounded-2xl border border-slate-800 bg-slate-900/90 p-8 shadow-2xl">
-            <h1 class="text-center text-3xl font-bold tracking-tight text-amber-400">Sinema Studio</h1>
+            <h1 class="text-center text-3xl font-bold tracking-tight text-amber-400">{{ t('app.name') }}</h1>
             <p class="mt-2 text-center text-sm text-slate-400">
-                Studio produksi video YouTube sinematik & animasi Motion berbasis AI di browser.
+                {{ t('app.tagline') }}
             </p>
 
             <div v-if="flashError" class="mt-4 rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-300">
@@ -23,11 +28,11 @@ const flashError = computed(() => (page.props.flash as { error?: string | null }
                 href="/auth/google/redirect"
                 class="mt-6 flex w-full items-center justify-center gap-3 rounded-xl bg-amber-400 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-amber-300"
             >
-                Masuk dengan Google
+                {{ t('auth.login_google') }}
             </a>
 
             <p class="mt-4 text-center text-xs text-slate-500">
-                Pengguna baru otomatis mendapatkan 4 kredit gratis dan 2× render MP4 gratis setiap hari.
+                {{ t('auth.signup_perk', { credits: 4, renders: studioConfig.free_renders_per_day ?? 2 }) }}
             </p>
         </div>
     </main>

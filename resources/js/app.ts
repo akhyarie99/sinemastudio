@@ -2,6 +2,8 @@ import '../css/app.css';
 import { createApp, h, type DefineComponent } from 'vue';
 import { createInertiaApp } from '@inertiajs/vue3';
 import { createPinia } from 'pinia';
+import { i18n } from '@/lib/i18n';
+import { usePwaStore } from '@/stores/pwa';
 
 const appName = import.meta.env.VITE_APP_NAME || 'Sinema Studio';
 
@@ -12,9 +14,14 @@ createInertiaApp({
         return pages[`./Pages/${name}.vue`];
     },
     setup({ el, App, props, plugin }) {
+        const pinia = createPinia();
         const app = createApp({ render: () => h(App, props) });
         app.use(plugin);
-        app.use(createPinia());
+        app.use(pinia);
+        app.use(i18n);
+
+        usePwaStore(pinia).initListeners();
+
         app.mount(el);
     },
     progress: {
