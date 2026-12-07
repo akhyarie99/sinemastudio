@@ -120,26 +120,40 @@ async function encodeSinglePassToMp4(
     let fatalError: Error | null = null;
     let hasVideoDecoderConfig = false;
     let videoChunksCount = 0;
+    const frameDurationUs = Math.max(1, Math.round(1_000_000 / options.fps));
+    const audioChunkDurationUs = Math.round((1024 / 44100) * 1_000_000);
 
     const videoEncoder = new VideoEncoder({
         output: (chunk, meta) => {
-            const safeMeta = meta
-                ? {
-                      ...meta,
-                      decoderConfig: meta.decoderConfig
-                          ? {
-                                ...meta.decoderConfig,
-                                colorSpace: meta.decoderConfig.colorSpace ?? undefined,
-                            }
-                          : undefined,
-                  }
-                : undefined;
+            try {
+                const safeMeta = meta
+                    ? {
+                          ...meta,
+                          decoderConfig: meta.decoderConfig
+                              ? {
+                                    ...meta.decoderConfig,
+                                    colorSpace: meta.decoderConfig.colorSpace ?? undefined,
+                                }
+                              : undefined,
+                      }
+                    : undefined;
 
-            if (safeMeta?.decoderConfig?.description) {
-                hasVideoDecoderConfig = true;
+                const bytes = new Uint8Array(chunk.byteLength);
+                chunk.copyTo(bytes);
+                const chunkDurationUs =
+                    typeof chunk.duration === 'number' && Number.isFinite(chunk.duration) && chunk.duration >= 0
+                        ? chunk.duration
+                        : frameDurationUs;
+
+                muxer.addVideoChunkRaw(bytes, chunk.type, chunk.timestamp, chunkDurationUs, safeMeta);
+
+                if (safeMeta?.decoderConfig?.description) {
+                    hasVideoDecoderConfig = true;
+                }
+                videoChunksCount++;
+            } catch (err) {
+                fatalError = err instanceof Error ? err : new Error(String(err));
             }
-            videoChunksCount++;
-            muxer.addVideoChunk(chunk, safeMeta);
         },
         error: (err) => {
             fatalError = err instanceof Error ? err : new Error(String(err));
@@ -148,7 +162,17 @@ async function encodeSinglePassToMp4(
 
     const audioEncoder = new AudioEncoder({
         output: (chunk, meta) => {
-            muxer.addAudioChunk(chunk, meta);
+            try {
+                const bytes = new Uint8Array(chunk.byteLength);
+                chunk.copyTo(bytes);
+                const chunkDurationUs =
+                    typeof chunk.duration === 'number' && Number.isFinite(chunk.duration) && chunk.duration >= 0
+                        ? chunk.duration
+                        : audioChunkDurationUs;
+                muxer.addAudioChunkRaw(bytes, chunk.type, chunk.timestamp, chunkDurationUs, meta);
+            } catch (err) {
+                fatalError = err instanceof Error ? err : new Error(String(err));
+            }
         },
         error: (err) => {
             fatalError = err instanceof Error ? err : new Error(String(err));
@@ -193,7 +217,7 @@ async function encodeSinglePassToMp4(
             }
 
             const timestampUs = Math.round((frameIdx / options.fps) * 1_000_000);
-            const frame = new VideoFrame(canvas, { timestamp: timestampUs });
+            const frame = new VideoFrame(canvas, { timestamp: timestampUs, duration: frameDurationUs });
             try {
                 videoEncoder.encode(frame, { keyFrame: frameIdx % (options.fps * 2) === 0 });
             } finally {
