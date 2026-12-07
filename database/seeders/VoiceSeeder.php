@@ -45,6 +45,26 @@ class VoiceSeeder extends Seeder
             ['yoga', 'Yoga', 'Kalem & Podcast', 'Podcast & Obrolan', 'male', 'Achird', 'relaxed conversational podcast host'],
             ['bayu', 'Bayu', 'Komentator Seru', 'Olahraga & Fakta Seru', 'male', 'Zubenelgenubi', 'lively sports commentator'],
             ['ilham', 'Ilham', 'Puitis & Mendalam', 'Kisah Hidup & Drama', 'male', 'Sadaltager', 'poetic, deep, introspective'],
+            // Anak-Anak & Cerita Anak (6)
+            ['lulu', 'Lulu (Anak Perempuan)', 'Ceria & Polos (5-7 Thn)', 'Cerita Anak', 'female', 'Leda', 'bright, cheerful, high-pitched, playful young Indonesian little girl storytelling voice, innocent and joyful energy'],
+            ['kiko', 'Kiko (Anak Laki-laki)', 'Lincah & Penasaran (6-8 Thn)', 'Cerita Anak', 'male', 'Puck', 'playful, curious, bright, energetic young Indonesian little boy voice, lively animated cartoon tone'],
+            ['mimi', 'Mimi (Balita / Chibi)', 'Imut & Menggemaskan (4-6 Thn)', 'Cerita Anak', 'female', 'Zephyr', 'cute, sweet, very light high-pitched child-like fairy tale character voice, warm gentle cheerful cadence'],
+            ['zidan', 'Zidan (Anak Sholeh)', 'Sopan & Semangat (7-9 Thn)', 'Cerita Anak', 'male', 'Fenrir', 'polite, bright, enthusiastic young boy voice telling Islamic children stories and daily good manners'],
+            ['rara', 'Rara (Pendongeng Kecil)', 'Ekspresif & Imajinatif (8-10 Thn)', 'Cerita Anak', 'female', 'Callirrhoe', 'expressive, bright, animated young storyteller voice with gentle playful pauses for bedtime fables and kids tales'],
+            ['bobi', 'Bobi (Bocah Komedi)', 'Lucu & Heboh (8-10 Thn)', 'Cerita Anak', 'male', 'Sadachbia', 'quirky, bubbly, upbeat playful young cartoon kid voice with fun comedic exaggeration'],
+            // Karakter Tambahan Variatif (12)
+            ['ustadz-farhan', 'Ustadz Farhan', 'Dai Muda Sejuk & Tegas', 'Islami & Kajian', 'male', 'Orus', 'calm, heartfelt, serene young Islamic preacher voice, warm articulate Indonesian cadence'],
+            ['ustadzah-salma', 'Ustadzah Salma', 'Muslimah Teduh & Lembut', 'Islami & Parenting', 'female', 'Laomedeia', 'soft, graceful, reassuring Indonesian Muslimah speaker with comforting spiritual warmth'],
+            ['kakek-darma', 'Kakek Darma', 'Sesepuh Bijaksana & Hangat', 'Dongeng & Petuah', 'male', 'Charon', 'warm, slightly weathered, wise elderly grandfather storyteller voice, slow comforting folk-tale pace'],
+            ['nenek-ratna', 'Nenek Ratna', 'Nenek Penyayang & Teduh', 'Dongeng & Keluarga', 'female', 'Gacrux', 'loving, gentle, nostalgic elderly grandmother voice reading heartwarming family legends'],
+            ['bu-kartini', 'Bu Kartini', 'Guru TK / SD Penyabar', 'Edukasi Anak & PAUD', 'female', 'Achernar', 'warm, ultra-clear, patient kindergarten teacher voice with encouraging melodic intonation'],
+            ['bang-jojo', 'Bang Jojo', 'Komika & Reaksi Nyeleneh', 'Komedi & Hiburan', 'male', 'Zubenelgenubi', 'witty, sarcastic, comedic Indonesian stand-up narrator with snappy punchy timing'],
+            ['tito', 'Tito', 'Host Gaming & Roblox', 'Gaming & Blocky 3D', 'male', 'Enceladus', 'fast-paced, hyped, expressive Gen-Z gaming creator voice for Roblox and short clips'],
+            ['klara', 'Klara', 'Dubber Anime & Chibi', 'Anime & Fun Facts', 'female', 'Aoede', 'bright, spirited, expressive young anime-style female narrator with crisp joyful energy'],
+            ['damar', 'Damar', 'Psikologi Gelap & Stoik', 'Dark Psychology & Misteri', 'male', 'Umbriel', 'low, calm, slow, hypnotic dark-psychology narrator with dramatic pauses'],
+            ['dokter-vira', 'Dokter Vira', 'Edukator Kesehatan Jelas', 'Kesehatan & Sains', 'female', 'Sulafat', 'trustworthy, clear, empathetic Indonesian medical doctor explaining health tips simply'],
+            ['prof-ardi', 'Prof. Ardi', 'Dosen Sains & Sejarah', 'Edukasi & Dokumenter', 'male', 'Rasalgethi', 'intellectual, calm, structured university professor breaking down complex history and science'],
+            ['bella', 'Bella', 'Presenter Lifestyle Modern', 'Review & Kecantikan', 'female', 'Vindemiatrix', 'chic, polished, friendly modern presenter for beauty, lifestyle, and brand storytelling'],
         ];
 
         foreach ($voices as $index => [$slug, $displayName, $persona, $category, $gender, $providerVoice, $stylePrompt]) {

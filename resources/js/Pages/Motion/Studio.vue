@@ -204,12 +204,14 @@ const wordCount = computed(() => {
 const estimatedMinutes = computed(() => (wordCount.value / 127).toFixed(1));
 
 const motionVoicePresets = new Set(['Kore', 'Aoede', 'Leda', 'Zephyr', 'Charon', 'Orus', 'Puck', 'Fenrir']);
-const voices = computed(() => {
-    const all = catalogStore.catalog?.voices ?? [];
-    const recommended = all.filter((v) => motionVoicePresets.has(v.provider_voice));
-    const others = all.filter((v) => !motionVoicePresets.has(v.provider_voice));
-    return [...recommended, ...others];
-});
+const voices = computed(() => catalogStore.catalog?.voices ?? []);
+const kidsVoices = computed(() => voices.value.filter((v) => v.category === 'Cerita Anak'));
+const recommendedVoices = computed(() =>
+    voices.value.filter((v) => v.category !== 'Cerita Anak' && motionVoicePresets.has(v.provider_voice)),
+);
+const otherVoices = computed(() =>
+    voices.value.filter((v) => v.category !== 'Cerita Anak' && !motionVoicePresets.has(v.provider_voice)),
+);
 
 // Canvas Preview State
 const canvasRef = ref<HTMLCanvasElement | null>(null);
@@ -595,7 +597,9 @@ watch(
 onMounted(async () => {
     await catalogStore.ensureLoaded();
     if (!selectedVoiceId.value && voices.value.length > 0) {
-        const puck = voices.value.find((v) => v.provider_voice === 'Puck');
+        const puck =
+            voices.value.find((v) => v.slug === 'dimas') ??
+            voices.value.find((v) => v.provider_voice === 'Puck');
         selectedVoiceId.value = puck?.id ?? voices.value[0].id;
     }
     drawPreviewFrame();
@@ -709,9 +713,21 @@ onBeforeUnmount(() => {
                         v-model="selectedVoiceId"
                         class="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100"
                     >
-                        <option v-for="v in voices" :key="v.id" :value="v.id">
-                            {{ v.display_name }} • {{ v.persona }} ({{ v.category }}){{ v.provider_voice === 'Puck' ? ' ★' : '' }}
-                        </option>
+                        <optgroup :label="t('motion.voice_group_kids')">
+                            <option v-for="v in kidsVoices" :key="v.id" :value="v.id">
+                                {{ v.display_name }} • {{ v.persona }} ({{ v.category }})
+                            </option>
+                        </optgroup>
+                        <optgroup :label="t('motion.voice_group_recommended')">
+                            <option v-for="v in recommendedVoices" :key="v.id" :value="v.id">
+                                {{ v.display_name }} • {{ v.persona }} ({{ v.category }}){{ v.slug === 'dimas' ? ' ★' : '' }}
+                            </option>
+                        </optgroup>
+                        <optgroup :label="t('motion.voice_group_others')">
+                            <option v-for="v in otherVoices" :key="v.id" :value="v.id">
+                                {{ v.display_name }} • {{ v.persona }} ({{ v.category }})
+                            </option>
+                        </optgroup>
                     </select>
                     <input
                         v-model="styleNote"

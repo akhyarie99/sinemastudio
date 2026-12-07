@@ -37,6 +37,7 @@ it('serves cached catalog and saves user announcement dismissal and locale prefe
         ->assertJsonCount(16, 'niches')
         ->assertJsonCount(11, 'motion_styles')
         ->assertJsonCount(20, 'visual_styles')
+        ->assertJsonCount(48, 'voices')
         ->assertJsonCount(4, 'credit_packages')
         ->assertJsonCount(14, 'faqs');
 
