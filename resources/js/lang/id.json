@@ -16,7 +16,9 @@
     "banned_reason": "Alasan: {reason}",
     "back_home": "Kembali ke Beranda",
     "terms": "Ketentuan Penggunaan",
-    "privacy": "Kebijakan Privasi"
+    "privacy": "Kebijakan Privasi",
+    "demo_title": "Masuk Cepat Demo Lokal",
+    "demo_hint": "Khusus pengujian lokal tanpa Google OAuth:"
   },
   "header": {
     "tutorial": "Tutorial",

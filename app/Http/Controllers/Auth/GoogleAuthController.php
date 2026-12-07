@@ -119,4 +119,33 @@ final class GoogleAuthController extends Controller
 
         return redirect()->route('home');
     }
+
+    public function demoLogin(Request $request): RedirectResponse
+    {
+        abort_unless(app()->environment('local') && config('app.debug'), 404);
+
+        $validated = $request->validate([
+            'email' => ['required', 'email'],
+        ]);
+
+        $allowedEmails = [
+            'budi.santoso@contoh.test',
+            'rina.wulandari@contoh.test',
+            'admin@sinemastudio.test',
+        ];
+
+        $email = (string) $validated['email'];
+        abort_unless(in_array($email, $allowedEmails, true), 403);
+
+        $user = User::query()->where('email', $email)->first();
+        if (! $user instanceof User) {
+            return redirect()->route('home')->with('error', 'Akun demo belum tersedia. Jalankan php artisan db:seed --class=DemoSeeder.');
+        }
+
+        Auth::login($user, true);
+        $request->session()->regenerate();
+        $this->deviceSessionService->register($user, $request->session()->getId());
+
+        return redirect()->route('dashboard');
+    }
 }

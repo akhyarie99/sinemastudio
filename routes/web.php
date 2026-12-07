@@ -30,12 +30,38 @@ Route::get('/', function (Request $request) {
         return redirect()->route('dashboard');
     }
 
-    return Inertia::render('Home');
+    $demoAccounts = [];
+    if (app()->environment('local') && config('app.debug')) {
+        $demoAccounts = \App\Models\User::query()
+            ->whereIn('email', [
+                'budi.santoso@contoh.test',
+                'rina.wulandari@contoh.test',
+                'admin@sinemastudio.test',
+            ])
+            ->orderByDesc('credit_balance')
+            ->get(['name', 'email', 'role', 'credit_balance'])
+            ->map(fn (\App\Models\User $u): array => [
+                'name' => $u->name,
+                'email' => $u->email,
+                'role' => $u->role->value,
+                'credits' => $u->credit_balance,
+            ])
+            ->values()
+            ->all();
+    }
+
+    return Inertia::render('Home', [
+        'demoAccounts' => $demoAccounts,
+    ]);
 })->name('home');
 
 Route::middleware('throttle:login')->group(function (): void {
     Route::get('/auth/google/redirect', [GoogleAuthController::class, 'redirect'])->name('auth.google.redirect');
     Route::get('/auth/google/callback', [GoogleAuthController::class, 'callback'])->name('auth.google.callback');
+
+    if (app()->environment('local') && config('app.debug')) {
+        Route::post('/auth/demo-login', [GoogleAuthController::class, 'demoLogin'])->name('auth.demo.login');
+    }
 });
 
 Route::post('/logout', [GoogleAuthController::class, 'logout'])

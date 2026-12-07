@@ -1,14 +1,35 @@
 <script setup lang="ts">
-import { Head, Link, usePage } from '@inertiajs/vue3';
-import { computed } from 'vue';
+import { Head, Link, router, usePage } from '@inertiajs/vue3';
+import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
+
+interface DemoAccount {
+    name: string;
+    email: string;
+    role: string;
+    credits: number;
+}
+
+defineProps<{
+    demoAccounts?: DemoAccount[];
+}>();
 
 const page = usePage();
 const { t } = useI18n();
+const loadingEmail = ref<string | null>(null);
 const flashError = computed(() => (page.props.flash as { error?: string | null } | undefined)?.error ?? null);
 const studioConfig = computed(
     () => (page.props.studio as { free_renders_per_day?: number } | undefined) ?? { free_renders_per_day: 2 },
 );
+
+function loginAsDemo(email: string): void {
+    loadingEmail.value = email;
+    router.post('/auth/demo-login', { email }, {
+        onFinish: () => {
+            loadingEmail.value = null;
+        },
+    });
+}
 </script>
 
 <template>
@@ -34,6 +55,26 @@ const studioConfig = computed(
             <p class="mt-4 text-center text-xs text-slate-500">
                 {{ t('auth.signup_perk', { credits: 4, renders: studioConfig.free_renders_per_day ?? 2 }) }}
             </p>
+
+            <div v-if="demoAccounts && demoAccounts.length > 0" class="mt-5 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
+                <p class="text-[11px] font-semibold uppercase tracking-wider text-amber-300">{{ t('auth.demo_title') }}</p>
+                <p class="mt-0.5 text-[11px] text-slate-400">{{ t('auth.demo_hint') }}</p>
+                <div class="mt-2.5 flex flex-col gap-2">
+                    <button
+                        v-for="acc in demoAccounts"
+                        :key="acc.email"
+                        type="button"
+                        :disabled="loadingEmail !== null"
+                        class="flex w-full items-center justify-between rounded-lg border border-slate-800 bg-slate-900 px-3 py-2 text-left text-xs transition hover:border-amber-400/50 hover:bg-slate-800 disabled:opacity-60"
+                        @click="loginAsDemo(acc.email)"
+                    >
+                        <span class="font-semibold text-slate-100">{{ acc.name }} ({{ acc.role }})</span>
+                        <span class="rounded bg-amber-400/15 px-2 py-0.5 font-mono text-[11px] text-amber-300">
+                            {{ acc.credits }} {{ t('credits.unit') }}
+                        </span>
+                    </button>
+                </div>
+            </div>
 
             <div class="mt-5 flex items-center justify-center gap-4 border-t border-slate-800 pt-4 text-xs text-slate-400">
                 <Link href="/legal/terms" class="transition hover:text-amber-300">{{ t('auth.terms') }}</Link>

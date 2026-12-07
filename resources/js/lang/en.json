@@ -16,7 +16,9 @@
     "banned_reason": "Reason: {reason}",
     "back_home": "Back to Home",
     "terms": "Terms of Service",
-    "privacy": "Privacy Policy"
+    "privacy": "Privacy Policy",
+    "demo_title": "Quick Local Demo Sign-In",
+    "demo_hint": "Local testing only (no Google OAuth needed):"
   },
   "header": {
     "tutorial": "Tutorial",
