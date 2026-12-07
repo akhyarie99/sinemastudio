@@ -35,7 +35,7 @@ final class GeminiProvider implements TextProvider, TtsProvider
             throw new ProviderKeyException('API key Gemini kosong.', 'KEY_INVALID');
         }
 
-        $model = $this->resolveModel(AiModelKind::Text, 'gemini-2.5-flash');
+        $model = $this->resolveModel(AiModelKind::Text, 'gemini-3-flash-preview');
         $lastError = 'Respons AI tidak valid.';
 
         // Try up to 2 times (initial + 1 automatic retry if JSON/schema is malformed).
@@ -102,37 +102,62 @@ final class GeminiProvider implements TextProvider, TtsProvider
     private function callTextApi(string $model, string $apiKey, string $system, string $user, array $schema): string
     {
         $baseUrl = rtrim((string) config('studio.providers.gemini_base_url'), '/');
+        $candidates = array_values(array_unique([
+            $model,
+            'gemini-3-flash-preview',
+            'gemini-3.1-flash-lite',
+            'gemini-flash-latest',
+        ]));
 
-        try {
-            // TODO(verify): Konfirmasi dukungan responseSchema penuh pada versi endpoint Gemini produksi.
-            $response = Http::timeout(60)->post("{$baseUrl}/models/{$model}:generateContent?key={$apiKey}", [
-                'systemInstruction' => [
-                    'parts' => [['text' => $system]],
-                ],
-                'contents' => [
-                    ['role' => 'user', 'parts' => [['text' => $user]]],
-                ],
-                'generationConfig' => [
-                    'responseMimeType' => 'application/json',
-                    'responseSchema' => $this->stripUnsupportedSchemaKeywords($schema),
-                    'temperature' => 0.7,
-                ],
-            ]);
-        } catch (ConnectionException) {
-            throw new ProviderKeyException(
-                'Koneksi ke Google Gemini terputus. Silakan coba lagi.',
-                'PROVIDER_UNREACHABLE',
-                retryable: true,
-                statusCode: 503,
-            );
+        $lastStatus = 502;
+        $lastBody = null;
+
+        foreach ($candidates as $candidateModel) {
+            try {
+                // TODO(verify): Konfirmasi dukungan responseSchema penuh pada versi endpoint Gemini produksi.
+                $response = Http::timeout(60)->post("{$baseUrl}/models/{$candidateModel}:generateContent?key={$apiKey}", [
+                    'systemInstruction' => [
+                        'parts' => [['text' => $system]],
+                    ],
+                    'contents' => [
+                        ['role' => 'user', 'parts' => [['text' => $user]]],
+                    ],
+                    'generationConfig' => [
+                        'responseMimeType' => 'application/json',
+                        'responseSchema' => $this->stripUnsupportedSchemaKeywords($schema),
+                        'temperature' => 0.7,
+                    ],
+                ]);
+            } catch (ConnectionException) {
+                throw new ProviderKeyException(
+                    'Koneksi ke Google Gemini terputus. Silakan coba lagi.',
+                    'PROVIDER_UNREACHABLE',
+                    retryable: true,
+                    statusCode: 503,
+                );
+            }
+
+            if ($response->successful()) {
+                /** @var string $rawText */
+                $rawText = (string) ($response->json('candidates.0.content.parts.0.text') ?? '');
+
+                return $rawText;
+            }
+
+            $lastStatus = $response->status();
+            $lastBody = $response->json();
+
+            // Retry with fallback model only if the current model is missing (404) or overloaded (503).
+            if (in_array($lastStatus, [404, 503], true)) {
+                continue;
+            }
+
+            break;
         }
 
-        $this->throwIfError($response->status(), $response->json());
+        $this->throwIfError($lastStatus, $lastBody);
 
-        /** @var string $rawText */
-        $rawText = (string) ($response->json('candidates.0.content.parts.0.text') ?? '');
-
-        return $rawText;
+        return '';
     }
 
     private function callTtsApi(string $model, string $apiKey, string $voiceName, string $prompt): string

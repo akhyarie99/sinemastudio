@@ -32,6 +32,13 @@ export function extractApiError(error: unknown): ApiErrorPayload {
         }
     }
 
+    if (error instanceof Error && !(error instanceof AxiosError) && error.message.length > 0) {
+        return {
+            message: error.message,
+            retryable: true,
+        };
+    }
+
     return {
         message: 'Terjadi gangguan koneksi. Silakan coba lagi.',
         retryable: true,
