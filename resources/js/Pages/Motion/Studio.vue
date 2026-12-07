@@ -5,7 +5,13 @@ import { useI18n } from 'vue-i18n';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import { api, extractApiError } from '@/lib/api';
 import { getMotionRenderer } from '@/render/motion/renderers';
-import type { MotionPlanData } from '@/render/motion/renderers/types';
+import {
+    DEFAULT_KINETIC_CONFIG,
+    KINETIC_THEME_PRESETS,
+    type KineticStyleConfig,
+    type KineticThemeId,
+    type MotionPlanData,
+} from '@/render/motion/renderers/types';
 import { validateAndFixMotionPlan } from '@/render/motion/validator';
 import { DEFAULT_SUBTITLE_STYLE, drawSubtitle, splitIntoSubtitleChunks } from '@/render/subtitles';
 import { useAuthStore } from '@/stores/auth';
@@ -21,6 +27,7 @@ interface ProjectProp {
         motion_script?: string;
         show_subtitle?: boolean;
         director_note?: string;
+        kinetic_config?: Partial<KineticStyleConfig>;
     } | null;
     motion_style: { slug: string; name: string; renderer: string } | null;
     motion_plan: {
@@ -57,6 +64,44 @@ const showFixes = ref(false);
 const freeLeft = ref(props.free_renders_left);
 
 const rendererKey = computed(() => props.project.motion_style?.renderer ?? 'stickman');
+const savedKinetic = props.project.render_settings?.kinetic_config;
+const kineticConfig = ref<KineticStyleConfig>({
+    ...DEFAULT_KINETIC_CONFIG,
+    ...(savedKinetic ?? {}),
+    effects: {
+        ...DEFAULT_KINETIC_CONFIG.effects,
+        ...(savedKinetic?.effects ?? {}),
+    },
+});
+const kineticPanelOpen = ref(true);
+let saveKineticTimer: ReturnType<typeof setTimeout> | null = null;
+
+function applyKineticTheme(themeId: Exclude<KineticThemeId, 'custom'>): void {
+    const preset = KINETIC_THEME_PRESETS[themeId];
+    kineticConfig.value.theme = themeId;
+    kineticConfig.value.bgColor = preset.bgColor;
+    kineticConfig.value.textColor = preset.textColor;
+    kineticConfig.value.accentColor = preset.accentColor;
+    kineticConfig.value.highlightColor = preset.highlightColor;
+}
+
+const kineticEffectKeys = [
+    { key: 'spotlight', labelKey: 'motion.kinetic_fx_spotlight' },
+    { key: 'particles', labelKey: 'motion.kinetic_fx_particles' },
+    { key: 'grid', labelKey: 'motion.kinetic_fx_grid' },
+    { key: 'watermark', labelKey: 'motion.kinetic_fx_watermark' },
+    { key: 'letterbox', labelKey: 'motion.kinetic_fx_letterbox' },
+    { key: 'glow', labelKey: 'motion.kinetic_fx_glow' },
+    { key: 'shake', labelKey: 'motion.kinetic_fx_shake' },
+] as const;
+
+const kineticThemeList: Array<{ id: Exclude<KineticThemeId, 'custom'>; labelKey: string; swatch: string }> = [
+    { id: 'teal_lime', labelKey: 'motion.kinetic_theme_teal_lime', swatch: 'bg-[#05384B] border-[#D9F93B]' },
+    { id: 'cinema_amber', labelKey: 'motion.kinetic_theme_cinema_amber', swatch: 'bg-[#060A14] border-amber-400' },
+    { id: 'neon_cyber', labelKey: 'motion.kinetic_theme_neon_cyber', swatch: 'bg-[#090617] border-cyan-400' },
+    { id: 'ivory_editorial', labelKey: 'motion.kinetic_theme_ivory_editorial', swatch: 'bg-[#F5F0E6] border-red-600' },
+    { id: 'crimson_dark', labelKey: 'motion.kinetic_theme_crimson_dark', swatch: 'bg-[#120508] border-rose-400' },
+];
 const plan = ref<MotionPlanData>(
     props.project.motion_plan?.plan ?? {
         version: 1,
@@ -160,8 +205,12 @@ function drawPreviewFrame(): void {
     }
 
     const localSec = Math.max(0, (playheadMs.value - scene.start_ms) / 1000);
-    const drawFn = getMotionRenderer(plan.value.style || rendererKey.value);
-    drawFn(ctx, localSec, scene, plan.value, w, h);
+    const drawPlan: MotionPlanData =
+        rendererKey.value === 'kinetic'
+            ? { ...plan.value, kinetic: kineticConfig.value }
+            : plan.value;
+    const drawFn = getMotionRenderer(drawPlan.style || rendererKey.value);
+    drawFn(ctx, localSec, scene, drawPlan, w, h);
 
     if (showSubtitle.value) {
         const chunks = splitIntoSubtitleChunks(scene.subtitle || scene.narration, scene.duration_ms, scene.start_ms);
@@ -362,6 +411,7 @@ async function handleRenderMp4(): Promise<void> {
             audioUrl: audioUrl.value,
             audioDurationMs: audioDurationMs.value,
             showSubtitle: showSubtitle.value,
+            kineticConfig: rendererKey.value === 'kinetic' ? kineticConfig.value : undefined,
             onProgress: (p) => {
                 renderPercent.value = p.percent;
             },
@@ -392,6 +442,33 @@ watch([orientation, showSubtitle], () => {
     plan.value = { ...plan.value, orientation: orientation.value };
     drawPreviewFrame();
 });
+
+watch(
+    kineticConfig,
+    () => {
+        if (rendererKey.value !== 'kinetic') {
+            return;
+        }
+        drawPreviewFrame();
+        if (saveKineticTimer) {
+            clearTimeout(saveKineticTimer);
+        }
+        saveKineticTimer = setTimeout(() => {
+            void api
+                .updateProject(props.project.uuid, {
+                    render_settings: {
+                        ...(props.project.render_settings ?? {}),
+                        motion_script: scriptText.value,
+                        show_subtitle: showSubtitle.value,
+                        director_note: directorNote.value,
+                        kinetic_config: kineticConfig.value,
+                    },
+                })
+                .catch(() => {});
+        }, 600);
+    },
+    { deep: true },
+);
 
 onMounted(async () => {
     await catalogStore.ensureLoaded();
@@ -592,6 +669,212 @@ onBeforeUnmount(() => {
                         :placeholder="t('motion.director_note_placeholder')"
                         class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
                     />
+                </div>
+
+                <div
+                    v-if="rendererKey === 'kinetic'"
+                    class="rounded-xl border border-amber-400/25 bg-slate-950/70 p-4"
+                >
+                    <button
+                        type="button"
+                        class="flex w-full items-center justify-between text-xs font-bold text-amber-300"
+                        @click="kineticPanelOpen = !kineticPanelOpen"
+                    >
+                        <span>{{ t('motion.kinetic_title') }}</span>
+                        <span>{{ kineticPanelOpen ? '−' : '+' }}</span>
+                    </button>
+
+                    <div v-if="kineticPanelOpen" class="mt-3 space-y-3">
+                        <!-- Tema Warna Cepat -->
+                        <div>
+                            <span class="mb-1.5 block text-[11px] text-slate-400">{{ t('motion.kinetic_themes') }}</span>
+                            <div class="flex flex-wrap gap-1.5">
+                                <button
+                                    v-for="th in kineticThemeList"
+                                    :key="th.id"
+                                    type="button"
+                                    class="flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition"
+                                    :class="
+                                        kineticConfig.theme === th.id
+                                            ? 'border-amber-400 bg-amber-400/15 text-amber-200'
+                                            : 'border-slate-700 text-slate-300 hover:border-slate-500'
+                                    "
+                                    @click="applyKineticTheme(th.id)"
+                                >
+                                    <span class="h-3 w-3 rounded-full border-2" :class="th.swatch" />
+                                    <span>{{ t(th.labelKey) }}</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- 4 Color Pickers Custom -->
+                        <div class="grid grid-cols-4 gap-2">
+                            <label class="flex flex-col gap-1 text-[11px] text-slate-400">
+                                <span>{{ t('motion.kinetic_color_bg') }}</span>
+                                <input
+                                    v-model="kineticConfig.bgColor"
+                                    type="color"
+                                    class="h-7 w-full cursor-pointer rounded border border-slate-700 bg-slate-900"
+                                    @input="kineticConfig.theme = 'custom'"
+                                />
+                            </label>
+                            <label class="flex flex-col gap-1 text-[11px] text-slate-400">
+                                <span>{{ t('motion.kinetic_color_text') }}</span>
+                                <input
+                                    v-model="kineticConfig.textColor"
+                                    type="color"
+                                    class="h-7 w-full cursor-pointer rounded border border-slate-700 bg-slate-900"
+                                    @input="kineticConfig.theme = 'custom'"
+                                />
+                            </label>
+                            <label class="flex flex-col gap-1 text-[11px] text-slate-400">
+                                <span>{{ t('motion.kinetic_color_accent') }}</span>
+                                <input
+                                    v-model="kineticConfig.accentColor"
+                                    type="color"
+                                    class="h-7 w-full cursor-pointer rounded border border-slate-700 bg-slate-900"
+                                    @input="kineticConfig.theme = 'custom'"
+                                />
+                            </label>
+                            <label class="flex flex-col gap-1 text-[11px] text-slate-400">
+                                <span>{{ t('motion.kinetic_color_highlight') }}</span>
+                                <input
+                                    v-model="kineticConfig.highlightColor"
+                                    type="color"
+                                    class="h-7 w-full cursor-pointer rounded border border-slate-700 bg-slate-900"
+                                    @input="kineticConfig.theme = 'custom'"
+                                />
+                            </label>
+                        </div>
+
+                        <!-- Variasi Layout & Ketebalan -->
+                        <div class="grid gap-2.5 sm:grid-cols-2">
+                            <label class="block text-[11px] text-slate-400">
+                                <span class="mb-1 block">{{ t('motion.kinetic_preset') }}</span>
+                                <select
+                                    v-model="kineticConfig.preset"
+                                    class="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+                                >
+                                    <option value="auto">{{ t('motion.kinetic_preset_auto') }}</option>
+                                    <option value="corner_3d">{{ t('motion.kinetic_preset_corner_3d') }}</option>
+                                    <option value="slam_center">{{ t('motion.kinetic_preset_slam') }}</option>
+                                    <option value="editorial_split">{{ t('motion.kinetic_preset_editorial') }}</option>
+                                    <option value="diagonal_slash">{{ t('motion.kinetic_preset_diagonal') }}</option>
+                                    <option value="orbit_stack">{{ t('motion.kinetic_preset_orbit') }}</option>
+                                </select>
+                            </label>
+                            <label class="block text-[11px] text-slate-400">
+                                <span class="mb-1 block">{{ t('motion.kinetic_weight') }}</span>
+                                <select
+                                    v-model="kineticConfig.weightMode"
+                                    class="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+                                >
+                                    <option value="mixed">{{ t('motion.kinetic_weight_mixed') }}</option>
+                                    <option value="thin">{{ t('motion.kinetic_weight_thin') }}</option>
+                                    <option value="bold">{{ t('motion.kinetic_weight_bold') }}</option>
+                                    <option value="ultra">{{ t('motion.kinetic_weight_ultra') }}</option>
+                                </select>
+                            </label>
+                        </div>
+
+                        <!-- Arah Dari -> Ke Mana & Posisi -->
+                        <div class="grid gap-2.5 sm:grid-cols-3">
+                            <label class="block text-[11px] text-slate-400">
+                                <span class="mb-1 block">{{ t('motion.kinetic_enter') }}</span>
+                                <select
+                                    v-model="kineticConfig.enterFrom"
+                                    class="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-100"
+                                >
+                                    <option value="auto">{{ t('motion.kinetic_dir_auto') }}</option>
+                                    <option value="corner_turn">{{ t('motion.kinetic_dir_corner') }}</option>
+                                    <option value="left">{{ t('motion.kinetic_dir_left') }}</option>
+                                    <option value="right">{{ t('motion.kinetic_dir_right') }}</option>
+                                    <option value="top">{{ t('motion.kinetic_dir_top') }}</option>
+                                    <option value="bottom">{{ t('motion.kinetic_dir_bottom') }}</option>
+                                    <option value="zoom">{{ t('motion.kinetic_dir_zoom') }}</option>
+                                </select>
+                            </label>
+                            <label class="block text-[11px] text-slate-400">
+                                <span class="mb-1 block">{{ t('motion.kinetic_exit') }}</span>
+                                <select
+                                    v-model="kineticConfig.exitTo"
+                                    class="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-100"
+                                >
+                                    <option value="auto">{{ t('motion.kinetic_dir_auto') }}</option>
+                                    <option value="orbit_turn">{{ t('motion.kinetic_dir_corner') }}</option>
+                                    <option value="none">{{ t('motion.kinetic_dir_none') }}</option>
+                                    <option value="left">{{ t('motion.kinetic_dir_left') }}</option>
+                                    <option value="right">{{ t('motion.kinetic_dir_right') }}</option>
+                                    <option value="top">{{ t('motion.kinetic_dir_top') }}</option>
+                                    <option value="bottom">{{ t('motion.kinetic_dir_bottom') }}</option>
+                                    <option value="zoom_out">{{ t('motion.kinetic_dir_zoom_out') }}</option>
+                                </select>
+                            </label>
+                            <label class="block text-[11px] text-slate-400">
+                                <span class="mb-1 block">{{ t('motion.kinetic_position') }}</span>
+                                <select
+                                    v-model="kineticConfig.position"
+                                    class="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-xs text-slate-100"
+                                >
+                                    <option value="center">{{ t('motion.kinetic_pos_center') }}</option>
+                                    <option value="upper">{{ t('motion.kinetic_pos_upper') }}</option>
+                                    <option value="lower">{{ t('motion.kinetic_pos_lower') }}</option>
+                                    <option value="left">{{ t('motion.kinetic_pos_left') }}</option>
+                                    <option value="right">{{ t('motion.kinetic_pos_right') }}</option>
+                                </select>
+                            </label>
+                        </div>
+
+                        <!-- Sliders Skala & Sudut 3D -->
+                        <div class="grid gap-3 sm:grid-cols-2">
+                            <label class="block text-[11px] text-slate-400">
+                                <span class="mb-1 block">{{ t('motion.kinetic_scale', { val: kineticConfig.fontScale.toFixed(2) }) }}</span>
+                                <input
+                                    v-model.number="kineticConfig.fontScale"
+                                    type="range"
+                                    min="0.7"
+                                    max="1.4"
+                                    step="0.05"
+                                    class="w-full accent-amber-400"
+                                />
+                            </label>
+                            <label class="block text-[11px] text-slate-400">
+                                <span class="mb-1 block">{{ t('motion.kinetic_tilt', { val: kineticConfig.tiltDeg }) }}</span>
+                                <input
+                                    v-model.number="kineticConfig.tiltDeg"
+                                    type="range"
+                                    min="-24"
+                                    max="24"
+                                    step="1"
+                                    class="w-full accent-amber-400"
+                                />
+                            </label>
+                        </div>
+
+                        <!-- Toggle Efek Visual -->
+                        <div>
+                            <span class="mb-1.5 block text-[11px] text-slate-400">{{ t('motion.kinetic_effects') }}</span>
+                            <div class="flex flex-wrap gap-1.5">
+                                <label
+                                    v-for="fx in kineticEffectKeys"
+                                    :key="fx.key"
+                                    class="flex cursor-pointer items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px]"
+                                    :class="
+                                        kineticConfig.effects[fx.key]
+                                            ? 'border-amber-400/50 bg-amber-400/15 text-amber-200'
+                                            : 'border-slate-800 text-slate-400'
+                                    "
+                                >
+                                    <input
+                                        v-model="kineticConfig.effects[fx.key]"
+                                        type="checkbox"
+                                        class="accent-amber-400"
+                                    />
+                                    <span>{{ t(fx.labelKey) }}</span>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
                 </div>
 
                 <div class="flex flex-wrap items-center gap-3">

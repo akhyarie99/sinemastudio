@@ -4,6 +4,129 @@ export interface MotionPalette {
     ink: string;
 }
 
+export type KineticLayoutPreset =
+    | 'auto'
+    | 'corner_3d'
+    | 'slam_center'
+    | 'editorial_split'
+    | 'diagonal_slash'
+    | 'orbit_stack';
+
+export type KineticEnterFrom =
+    | 'auto'
+    | 'left'
+    | 'right'
+    | 'top'
+    | 'bottom'
+    | 'zoom'
+    | 'corner_turn';
+
+export type KineticExitTo =
+    | 'auto'
+    | 'none'
+    | 'left'
+    | 'right'
+    | 'top'
+    | 'bottom'
+    | 'zoom_out'
+    | 'orbit_turn';
+
+export type KineticAnchorPosition = 'center' | 'upper' | 'lower' | 'left' | 'right';
+export type KineticWeightMode = 'mixed' | 'thin' | 'bold' | 'ultra';
+export type KineticThemeId =
+    | 'cinema_amber'
+    | 'teal_lime'
+    | 'neon_cyber'
+    | 'ivory_editorial'
+    | 'crimson_dark'
+    | 'custom';
+
+export interface KineticEffectsConfig {
+    spotlight: boolean;
+    particles: boolean;
+    grid: boolean;
+    watermark: boolean;
+    letterbox: boolean;
+    glow: boolean;
+    shake: boolean;
+}
+
+export interface KineticStyleConfig {
+    preset: KineticLayoutPreset;
+    enterFrom: KineticEnterFrom;
+    exitTo: KineticExitTo;
+    position: KineticAnchorPosition;
+    weightMode: KineticWeightMode;
+    fontScale: number;
+    tiltDeg: number;
+    theme: KineticThemeId;
+    bgColor: string;
+    textColor: string;
+    accentColor: string;
+    highlightColor: string;
+    effects: KineticEffectsConfig;
+}
+
+export const KINETIC_THEME_PRESETS: Record<
+    Exclude<KineticThemeId, 'custom'>,
+    { bgColor: string; textColor: string; accentColor: string; highlightColor: string }
+> = {
+    cinema_amber: {
+        bgColor: '#060A14',
+        textColor: '#F8FAFC',
+        accentColor: '#F59E0B',
+        highlightColor: '#EA580C',
+    },
+    teal_lime: {
+        bgColor: '#05384B',
+        textColor: '#FFFFFF',
+        accentColor: '#D9F93B',
+        highlightColor: '#F59E0B',
+    },
+    neon_cyber: {
+        bgColor: '#090617',
+        textColor: '#F1F5F9',
+        accentColor: '#22D3EE',
+        highlightColor: '#F43F5E',
+    },
+    ivory_editorial: {
+        bgColor: '#F5F0E6',
+        textColor: '#111827',
+        accentColor: '#DC2626',
+        highlightColor: '#D97706',
+    },
+    crimson_dark: {
+        bgColor: '#120508',
+        textColor: '#FFF1F2',
+        accentColor: '#FB7185',
+        highlightColor: '#FBBF24',
+    },
+};
+
+export const DEFAULT_KINETIC_CONFIG: KineticStyleConfig = {
+    preset: 'auto',
+    enterFrom: 'auto',
+    exitTo: 'auto',
+    position: 'center',
+    weightMode: 'mixed',
+    fontScale: 1,
+    tiltDeg: 14,
+    theme: 'cinema_amber',
+    bgColor: KINETIC_THEME_PRESETS.cinema_amber.bgColor,
+    textColor: KINETIC_THEME_PRESETS.cinema_amber.textColor,
+    accentColor: KINETIC_THEME_PRESETS.cinema_amber.accentColor,
+    highlightColor: KINETIC_THEME_PRESETS.cinema_amber.highlightColor,
+    effects: {
+        spotlight: true,
+        particles: true,
+        grid: true,
+        watermark: true,
+        letterbox: true,
+        glow: true,
+        shake: true,
+    },
+};
+
 export interface MotionActor {
     id: string;
     type: string;
@@ -47,6 +170,7 @@ export interface MotionPlanData {
     fps: number;
     palette: MotionPalette;
     scenes: MotionScene[];
+    kinetic?: KineticStyleConfig;
 }
 
 export type MotionDrawFn = (

@@ -1,7 +1,7 @@
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
 import { mixProjectAudio } from '@/render/audioMix';
 import { getMotionRenderer } from '@/render/motion/renderers';
-import type { MotionPlanData } from '@/render/motion/renderers/types';
+import type { KineticStyleConfig, MotionPlanData } from '@/render/motion/renderers/types';
 import {
     DEFAULT_SUBTITLE_STYLE,
     drawSubtitle,
@@ -286,6 +286,7 @@ export interface MotionRenderOptions {
     audioDurationMs?: number;
     showSubtitle: boolean;
     subtitleStyle?: SubtitleCanvasStyle;
+    kineticConfig?: KineticStyleConfig;
     onProgress?: (p: RenderProgress) => void;
     signal?: AbortSignal;
 }
@@ -328,9 +329,12 @@ export async function renderMotionToMp4(options: MotionRenderOptions): Promise<B
             sampleRate: 44100,
         });
 
-        const renderer = getMotionRenderer(plan.style);
+        const renderPlan: MotionPlanData = options.kineticConfig
+            ? { ...plan, kinetic: options.kineticConfig }
+            : plan;
+        const renderer = getMotionRenderer(renderPlan.style);
         const subChunks = options.showSubtitle
-            ? plan.scenes.flatMap((scene) =>
+            ? renderPlan.scenes.flatMap((scene) =>
                   splitIntoSubtitleChunks(scene.subtitle || scene.narration, scene.duration_ms, scene.start_ms),
               )
             : [];
@@ -348,11 +352,11 @@ export async function renderMotionToMp4(options: MotionRenderOptions): Promise<B
             renderFrame: (ctx, frameIdx, w, h) => {
                 const timeMs = (frameIdx / fps) * 1000;
                 const scene =
-                    plan.scenes.find((s) => timeMs >= s.start_ms && timeMs < s.start_ms + s.duration_ms) ??
-                    plan.scenes[plan.scenes.length - 1];
+                    renderPlan.scenes.find((s) => timeMs >= s.start_ms && timeMs < s.start_ms + s.duration_ms) ??
+                    renderPlan.scenes[renderPlan.scenes.length - 1];
 
                 const localSec = Math.max(0, (timeMs - scene.start_ms) / 1000);
-                renderer(ctx, localSec, scene, plan, w, h);
+                renderer(ctx, localSec, scene, renderPlan, w, h);
 
                 if (options.showSubtitle) {
                     const activeChunk = subChunks.find((c) => timeMs >= c.startMs && timeMs < c.endMs) ?? null;
