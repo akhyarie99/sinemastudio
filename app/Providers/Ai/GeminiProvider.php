@@ -35,7 +35,7 @@ final class GeminiProvider implements TextProvider, TtsProvider
             throw new ProviderKeyException('API key Gemini kosong.', 'KEY_INVALID');
         }
 
-        $model = $this->resolveModel(AiModelKind::Text, 'gemini-3.1-flash-lite');
+        $model = $this->resolveModel(AiModelKind::Text, 'gemini-3.5-flash-lite');
         $lastError = 'Respons AI tidak valid.';
 
         // Try up to 2 times (initial + 1 automatic retry if JSON/schema is malformed).
@@ -105,8 +105,11 @@ final class GeminiProvider implements TextProvider, TtsProvider
         $baseUrl = rtrim((string) config('studio.providers.gemini_base_url'), '/');
         $candidates = array_values(array_unique([
             $model,
-            'gemini-3.1-flash-lite',
+            'gemini-3.5-flash-lite',
+            'gemini-3.5-flash',
+            'gemini-flash-lite-latest',
             'gemini-3-flash-preview',
+            'gemini-3.1-flash-lite',
             'gemini-flash-latest',
         ]));
 
@@ -116,8 +119,8 @@ final class GeminiProvider implements TextProvider, TtsProvider
 
         foreach ($candidates as $candidateModel) {
             try {
-                // TODO(verify): Konfirmasi dukungan responseSchema penuh pada versi endpoint Gemini produksi.
-                $response = Http::timeout(45)->post("{$baseUrl}/models/{$candidateModel}:generateContent?key={$apiKey}", [
+                // Use 90s timeout to accommodate long-form (5-15 minute) story scripts.
+                $response = Http::timeout(90)->post("{$baseUrl}/models/{$candidateModel}:generateContent?key={$apiKey}", [
                     'systemInstruction' => [
                         'parts' => [['text' => $system]],
                     ],
@@ -148,8 +151,8 @@ final class GeminiProvider implements TextProvider, TtsProvider
             $lastStatus = $response->status();
             $lastBody = $response->json();
 
-            // Retry with fallback model only if the current model is missing (404) or overloaded (503).
-            if (in_array($lastStatus, [404, 503], true)) {
+            // Retry with fallback model if the current model is unavailable, missing, or temporarily overloaded.
+            if (in_array($lastStatus, [404, 500, 502, 503, 504], true)) {
                 continue;
             }
 
@@ -158,7 +161,7 @@ final class GeminiProvider implements TextProvider, TtsProvider
 
         if ($hadConnectionError) {
             throw new ProviderKeyException(
-                'Koneksi ke Google Gemini terputus. Silakan coba lagi.',
+                'Koneksi ke Google Gemini terputus atau timeout. Silakan coba lagi.',
                 'PROVIDER_UNREACHABLE',
                 retryable: true,
                 statusCode: 503,
@@ -173,24 +176,44 @@ final class GeminiProvider implements TextProvider, TtsProvider
     private function callTtsApi(string $model, string $apiKey, string $voiceName, string $prompt): string
     {
         $baseUrl = rtrim((string) config('studio.providers.gemini_base_url'), '/');
+        $response = null;
 
-        try {
-            $response = Http::timeout(90)->post("{$baseUrl}/models/{$model}:generateContent?key={$apiKey}", [
-                'contents' => [
-                    ['role' => 'user', 'parts' => [['text' => $prompt]]],
-                ],
-                'generationConfig' => [
-                    'responseModalities' => ['AUDIO'],
-                    'speechConfig' => [
-                        'voiceConfig' => [
-                            'prebuiltVoiceConfig' => [
-                                'voiceName' => $voiceName,
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            try {
+                $response = Http::timeout(90)->post("{$baseUrl}/models/{$model}:generateContent?key={$apiKey}", [
+                    'contents' => [
+                        ['role' => 'user', 'parts' => [['text' => $prompt]]],
+                    ],
+                    'generationConfig' => [
+                        'responseModalities' => ['AUDIO'],
+                        'speechConfig' => [
+                            'voiceConfig' => [
+                                'prebuiltVoiceConfig' => [
+                                    'voiceName' => $voiceName,
+                                ],
                             ],
                         ],
                     ],
-                ],
-            ]);
-        } catch (ConnectionException) {
+                ]);
+            } catch (ConnectionException) {
+                if ($attempt === 0) {
+                    continue;
+                }
+
+                throw new ProviderKeyException(
+                    'Koneksi ke Gemini TTS terputus. Silakan coba lagi.',
+                    'PROVIDER_UNREACHABLE',
+                    retryable: true,
+                    statusCode: 503,
+                );
+            }
+
+            if ($response->successful() || ! in_array($response->status(), [500, 502, 503, 504], true)) {
+                break;
+            }
+        }
+
+        if ($response === null) {
             throw new ProviderKeyException(
                 'Koneksi ke Gemini TTS terputus. Silakan coba lagi.',
                 'PROVIDER_UNREACHABLE',
@@ -250,7 +273,7 @@ final class GeminiProvider implements TextProvider, TtsProvider
         }
 
         throw new ProviderKeyException(
-            'Layanan Google Gemini sedang mengalami gangguan sementara.',
+            "Layanan Google Gemini sedang padat/gangguan sementara (HTTP {$status}). Silakan coba lagi sebentar.",
             'PROVIDER_ERROR',
             retryable: true,
             statusCode: 502,
