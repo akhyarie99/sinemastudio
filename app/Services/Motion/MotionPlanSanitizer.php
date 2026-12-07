@@ -259,7 +259,17 @@ final class MotionPlanSanitizer
                 ? trim($cameraRaw['move'])
                 : $cameraMoves[$index % count($cameraMoves)];
 
-            if ($actors === [] && in_array($styleRenderer, ['stickman', 'stickman_prehistoric', 'flat', 'whiteboard', 'papercut'], true)) {
+            if ($actors === [] && in_array($styleRenderer, [
+                'stickman',
+                'stickman_prehistoric',
+                'flat',
+                'whiteboard',
+                'papercut',
+                'roblox_blocky',
+                'muslim_flat',
+                'dark_silhouette',
+                'chibi_2d',
+            ], true)) {
                 $actors[] = $this->inferFallbackActor($narration, $styleRenderer, $index);
                 $fixes[] = "Menambahkan aktor otomatis untuk adegan {$sceneId}";
             }

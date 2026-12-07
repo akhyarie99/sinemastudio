@@ -63,13 +63,27 @@ final class MotionPlanJob implements ShouldQueue
             $actions = implode(', ', MotionPlanSanitizer::PRESET_ACTIONS);
             $expressions = implode(', ', MotionPlanSanitizer::PRESET_EXPRESSIONS);
 
-            $characterRule = in_array($renderer, ['stickman', 'stickman_prehistoric', 'flat', 'whiteboard', 'papercut'], true)
+            $characterRenderers = [
+                'stickman',
+                'stickman_prehistoric',
+                'flat',
+                'whiteboard',
+                'papercut',
+                'roblox_blocky',
+                'muslim_flat',
+                'dark_silhouette',
+                'chibi_2d',
+            ];
+            $characterRule = in_array($renderer, $characterRenderers, true)
                 ? '(6) WAJIB isi 1–2 aktor di SETIAP adegan (jangan pernah kosongkan actors) serta 1–3 objects relevan; '
                     ."variasikan action dari [{$actions}], expression dari [{$expressions}], serta variasi camera.move [zoom_in_pelan, zoom_out, pan_kiri, pan_kanan, follow_actor, handheld] dan transition_in [fade, slide, cut] agar antar-adegan terasa hidup dan berbeda sesuai narasi! "
-                    .($renderer === 'stickman_prehistoric'
-                        ? 'Khusus Stickman Purba gunakan variant "purba" atau "anak_purba", props seperti [tombak, obor, kulit_hewan], dan objects seperti [api_unggun, mamut, jejak, batu, pohon, gua].'
-                        : 'Gunakan props relevan seperti [topi_biru, kacamata, tas, laptop, kopi, buku, mikrofon, lampu_ide] dan objects seperti [meja, pohon, gedung, jam, uang, grafik, lampu_ide, awan].')
-                : '(6) Fokuskan pada dinamika visual & camera.move [zoom_in_pelan, zoom_out, pan_kiri, pan_kanan] sesuai narasi.';
+                    .match ($renderer) {
+                        'stickman_prehistoric' => 'Khusus Stickman Purba gunakan variant "purba" atau "anak_purba", props seperti [tombak, obor, kulit_hewan], dan objects seperti [api_unggun, mamut, jejak, batu, pohon, gua].',
+                        'roblox_blocky' => 'Khusus Blocky 3D (Gaya Roblox) gunakan variant "dewasa", "wanita", atau "anak", props seperti [topi_biru, kacamata, tas, laptop, uang], dan objects relevan.',
+                        'muslim_flat' => 'Khusus Muslim Flat (Tanpa Wajah) gunakan variant "dewasa" (peci/koko) atau "wanita" (hijab) dan latar damai seperti [taman, ruang_tamu, langit_malam, studio_minimal] serta props [buku, lampu_ide].',
+                        default => 'Gunakan props relevan seperti [topi_biru, kacamata, tas, laptop, kopi, buku, mikrofon, lampu_ide] dan objects seperti [meja, pohon, gedung, jam, uang, grafik, lampu_ide, awan].',
+                    }
+            : '(6) Fokuskan pada dinamika visual & camera.move [zoom_in_pelan, zoom_out, pan_kiri, pan_kanan] sesuai narasi.';
 
             $system = "Sutradara animasi gaya \"{$styleName}\". {$directorPrompt} "
                 ."Ubah naskah menjadi scene JSON v1. Aturan WAJIB: "

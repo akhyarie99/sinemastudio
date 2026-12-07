@@ -50,9 +50,9 @@ function createMockCanvasContext(): CanvasRenderingContext2D {
 }
 
 describe('motion renderer registry', () => {
-    it('registers all 7 motion renderers as pure draw functions', () => {
+    it('registers all 11 motion renderers as pure draw functions', () => {
         const names = listMotionRenderers();
-        expect(names).toHaveLength(7);
+        expect(names).toHaveLength(11);
         for (const name of [
             'stickman',
             'flat',
@@ -61,6 +61,10 @@ describe('motion renderer registry', () => {
             'papercut',
             'map',
             'kinetic',
+            'roblox_blocky',
+            'muslim_flat',
+            'dark_silhouette',
+            'chibi_2d',
         ]) {
             expect(names).toContain(name);
             expect(typeof getMotionRenderer(name)).toBe('function');
@@ -222,6 +226,54 @@ describe('motion renderer registry', () => {
                     ],
                 };
                 drawFn(ctx, 1.2, plan.scenes[0], plan, idx % 2 === 0 ? 720 : 1280, idx % 2 === 0 ? 1280 : 720);
+                expect(ctx.fillRect).toHaveBeenCalled();
+            });
+        }
+    });
+
+    it('renders trending faceless styles (roblox_blocky, muslim_flat, dark_silhouette, chibi_2d) cleanly', () => {
+        const styles = ['roblox_blocky', 'muslim_flat', 'dark_silhouette', 'chibi_2d'] as const;
+        const variants = ['dewasa', 'wanita'];
+
+        for (const style of styles) {
+            const drawFn = getMotionRenderer(style);
+            variants.forEach((variant, idx) => {
+                const ctx = createMockCanvasContext();
+                const plan: MotionPlanData = {
+                    version: 1,
+                    style,
+                    orientation: idx % 2 === 0 ? '9:16' : '16:9',
+                    fps: 30,
+                    palette: { bg: '#0F172A', accent: '#F59E0B', ink: '#FFFFFF' },
+                    scenes: [
+                        {
+                            id: `trend_${style}_${idx}`,
+                            start_ms: 0,
+                            duration_ms: 4500,
+                            title_big: 'KISAH INSPIRATIF',
+                            title_small: '',
+                            narration: 'Seorang muslimah dan sahabatnya berjalan tenang menimba ilmu.',
+                            subtitle: 'Menimba ilmu dengan tenang dan fokus.',
+                            background: { preset: 'masjid', variant: 1 },
+                            actors: [
+                                {
+                                    id: `actor_${idx}`,
+                                    type: style,
+                                    variant,
+                                    pos: [0.5, 0.78],
+                                    scale: 1.1,
+                                    expression: 'senang',
+                                    action: 'berjalan',
+                                    props: ['buku', 'laptop'],
+                                },
+                            ],
+                            objects: [],
+                            camera: { move: 'zoom_in_pelan' },
+                            transition_in: 'fade',
+                        },
+                    ],
+                };
+                drawFn(ctx, 1.4, plan.scenes[0], plan, idx % 2 === 0 ? 720 : 1280, idx % 2 === 0 ? 1280 : 720);
                 expect(ctx.fillRect).toHaveBeenCalled();
             });
         }

@@ -25,8 +25,8 @@ it('seeds all catalog tables with expected counts and is idempotent', function (
     $this->seed(DatabaseSeeder::class);
 
     expect(Niche::count())->toBe(16)
-        ->and(MotionStyle::count())->toBe(7)
-        ->and(VisualStyle::count())->toBe(16)
+        ->and(MotionStyle::count())->toBe(11)
+        ->and(VisualStyle::count())->toBe(20)
         ->and(Voice::count())->toBe(30)
         ->and(Voice::where('gender', 'female')->count())->toBe(15)
         ->and(Voice::where('gender', 'male')->count())->toBe(15)

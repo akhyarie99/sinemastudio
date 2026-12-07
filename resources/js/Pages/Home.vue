@@ -338,7 +338,7 @@ function toggleLang(): void {
                                     </div>
                                 </div>
                                 <div class="rounded-xl border border-slate-800 bg-slate-950 p-3 text-[11px] text-slate-300">
-                                    Dilengkapi gaya <strong class="text-white">Kartun Flat</strong>, <strong class="text-white">Whiteboard Sketch</strong>, <strong class="text-white">Paper Cut</strong>, &amp; <strong class="text-white">Peta Sejarah</strong>.
+                                    Dilengkapi gaya <strong class="text-white">Blocky 3D (Roblox)</strong>, <strong class="text-white">Muslim Flat Tanpa Wajah</strong>, <strong class="text-white">Siluet Dark Psychology</strong>, <strong class="text-white">Chibi 2D</strong>, Kartun Flat, Paper Cut, &amp; Peta Sejarah.
                                 </div>
                             </div>
 

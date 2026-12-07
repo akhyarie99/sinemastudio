@@ -68,6 +68,38 @@ class MotionStyleSeeder extends Seeder
                 'kinetic',
                 'Fokus pada tipografi besar dinamis yang menekankan kata kunci emosional dan ritme bicara narator.',
             ],
+            [
+                'roblox-blocky',
+                'Blocky 3D (Gaya Roblox)',
+                'Avatar balok 3D viral Gen Z',
+                'Karakter balok R6 berkepala kubus dengan aksi storytime, komedi, horor ringan, dan latar dunia game balok.',
+                'roblox_blocky',
+                'Gunakan karakter avatar balok gaya Roblox dengan variasi aksi (berjalan, berlari, melambai, menunjuk, duduk, berpikir), ekspresi tegas, dan properti game.',
+            ],
+            [
+                'muslim-flat',
+                'Muslim Flat (Tanpa Wajah)',
+                'Dakwah adem, 100% tanpa wajah',
+                'Tokoh ilustrasi flat berbusana Muslim (peci/koko & hijab pastel) tanpa mata, hidung, maupun mulut; cocok untuk kajian, sirah, & nasihat.',
+                'muslim_flat',
+                'Gunakan tokoh Muslim ilustrasi flat tanpa fitur wajah (wajah polos bersih). Gunakan variasi aksi tenang/ekspresif tubuh (berjalan, menunjuk, berpikir, duduk, melambai) dengan latar masjid, taman, ruang tamu, atau langit malam.',
+            ],
+            [
+                'siluet-dark-psychology',
+                'Siluet Dark Psychology',
+                'Misteri, psikologi & stoikisme',
+                'Tokoh siluet berkontras tinggi di atas latar kabut dramatis dan lampu sorot; cocok untuk topik psikologi gelap, filsafat, & misteri.',
+                'dark_silhouette',
+                'Gunakan tokoh siluet gelap berkontras tinggi dengan pose dramatis (berpikir, berjalan, menunjuk, berdiri serius) di latar malam atau kabut dramatis.',
+            ],
+            [
+                'chibi-2d',
+                'Chibi Kawaii 2D',
+                'Kepala besar imut & edukatif',
+                'Karakter chibi berkepala besar penuh ekspresi ceria untuk konten edukasi santai, fakta unik, dan sejarah ringan.',
+                'chibi_2d',
+                'Gunakan tokoh chibi berkepala besar imut dengan aksi dinamis (melambai, berlari, senang, kaget, berpikir) dan properti buku/lampu ide.',
+            ],
         ];
 
         foreach ($styles as $index => [$slug, $name, $tagline, $description, $renderer, $directorPrompt]) {
