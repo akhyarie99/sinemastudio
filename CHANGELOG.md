@@ -16,3 +16,6 @@ All notable changes to Sinema Studio will be documented in this file.
 
 ## [Unreleased] - Fase 2 (Motion MVP)
 - `feat(motion): studio + render engine` — Migrasi `projects`, `assets`, `motion_plans`, `generation_jobs`, `render_usage`; `GeminiProvider` (Text JSON + TTS WAV); `AssetService` (upload aman + signed URL); `MotionPlanSanitizer` + Ajv validator; renderer `stickman` & `flat`; engine WebCodecs + `mp4-muxer`; `RenderQuotaService`; serta `Motion/Studio.vue`.
+
+## [Unreleased] - Fase 3 (Video AI Inti)
+- `feat(video-ai): angles, staged script, dna, batch sse` — Migrasi `scenes`, `shots`, `generation_batches`; `CloudflareImageProvider` (crop rasio via GD); `ModerationService`, `CharacterDnaService` (idempoten), `PromptTranslatorService`, `StudioScriptService` (16 adegan × 4 shot + SEO), `BatchService` + SSE stream; serta UI Dashboard Video AI & `Project/Storyboard.vue`.

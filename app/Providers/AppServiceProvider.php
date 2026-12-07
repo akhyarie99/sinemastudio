@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Providers;
 
+use App\Providers\Ai\CloudflareImageProvider;
+use App\Providers\Ai\Contracts\ImageProvider;
 use App\Providers\Ai\Contracts\TextProvider;
 use App\Providers\Ai\Contracts\TtsProvider;
 use App\Providers\Ai\GeminiProvider;
@@ -18,6 +20,7 @@ class AppServiceProvider extends ServiceProvider
     {
         $this->app->bind(TextProvider::class, GeminiProvider::class);
         $this->app->bind(TtsProvider::class, GeminiProvider::class);
+        $this->app->bind(ImageProvider::class, CloudflareImageProvider::class);
     }
 
     public function boot(): void

@@ -162,4 +162,20 @@ class Project extends Model
     {
         return $this->hasMany(GenerationJob::class);
     }
+
+    /**
+     * @return HasMany<Scene, $this>
+     */
+    public function scenes(): HasMany
+    {
+        return $this->hasMany(Scene::class)->orderBy('position');
+    }
+
+    /**
+     * @return HasMany<GenerationBatch, $this>
+     */
+    public function batches(): HasMany
+    {
+        return $this->hasMany(GenerationBatch::class)->latest('id');
+    }
 }

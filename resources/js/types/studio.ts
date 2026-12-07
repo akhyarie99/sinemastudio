@@ -105,10 +105,88 @@ export interface VoiceItem {
     style_prompt: string;
 }
 
+export interface VisualStyleItem {
+    id: number;
+    slug: string;
+    name: string;
+    icon: string | null;
+    description: string;
+    prompt_suffix: string;
+    thumbnail_suffix: string;
+}
+
+export interface LanguageItem {
+    id: number;
+    code: string;
+    name: string;
+    native_name: string;
+    tts_lang_code: string;
+}
+
+export interface AiModelItem {
+    id: number;
+    slug: string;
+    kind: 'text' | 'tts' | 'image' | 'video';
+    provider: string;
+    provider_model: string;
+    label: string;
+    note: string | null;
+    credit_cost: number;
+    duration_sec: number | null;
+    is_default: boolean;
+}
+
+export interface AngleItem {
+    title: string;
+    perspective: string;
+    hook: string;
+}
+
+export interface ShotItem {
+    id: number;
+    position: number;
+    title: string;
+    image_prompt: string;
+    image_prompt_en: string | null;
+    video_prompt: string | null;
+    image_status: string;
+    video_status: string;
+    camera_effect: string;
+    overlay_effect: string;
+    image_url: string | null;
+    video_url: string | null;
+    last_error: string | null;
+}
+
+export interface SceneItem {
+    id: number;
+    position: number;
+    title: string;
+    narration: string;
+    emotion_note: string | null;
+    voice_status: string;
+    voice_duration_ms: number | null;
+    voice_url: string | null;
+    last_error: string | null;
+    shots: ShotItem[];
+}
+
+export interface BatchItem {
+    uuid: string;
+    status: 'queued' | 'running' | 'paused' | 'done' | 'cancelled';
+    gap_seconds: number;
+    total: number;
+    done: number;
+    failed: number;
+}
+
 export interface CatalogResponse {
     niches: NicheItem[];
     motion_styles: MotionStyleItem[];
+    visual_styles: VisualStyleItem[];
     voices: VoiceItem[];
+    languages: LanguageItem[];
+    ai_models: AiModelItem[];
     credit_packages: CreditPackageItem[];
     faqs: FaqItem[];
     announcements: AnnouncementItem[];

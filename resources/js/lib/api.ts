@@ -180,4 +180,80 @@ export const api = {
         const { data } = await http.post('/api/render/complete', payload);
         return data;
     },
+
+    async updateProject(projectUuid: string, payload: Record<string, unknown>): Promise<{ project: Record<string, unknown> }> {
+        const { data } = await http.patch(`/api/projects/${projectUuid}`, payload);
+        return data;
+    },
+
+    async generateAngles(projectUuid: string, topic: string, languageCode: string): Promise<{ job: { uuid: string } }> {
+        const { data } = await http.post(`/api/projects/${projectUuid}/angles`, {
+            topic,
+            language_code: languageCode,
+        });
+        return data;
+    },
+
+    async generateScript(projectUuid: string, angleIndex: number, durationMinutes: number): Promise<{ job: { uuid: string } }> {
+        const { data } = await http.post(`/api/projects/${projectUuid}/script`, {
+            angle_index: angleIndex,
+            duration_minutes: durationMinutes,
+        });
+        return data;
+    },
+
+    async saveCharacterDna(projectUuid: string, formData: FormData): Promise<{ message: string; updated_shots: number }> {
+        const { data } = await http.post(`/api/projects/${projectUuid}/character-dna`, formData);
+        return data;
+    },
+
+    async updateScene(sceneId: number, payload: Record<string, unknown>): Promise<{ scene: Record<string, unknown> }> {
+        const { data } = await http.patch(`/api/scenes/${sceneId}`, payload);
+        return data;
+    },
+
+    async generateSceneVoice(sceneId: number): Promise<{ job: { uuid: string } }> {
+        const { data } = await http.post(`/api/scenes/${sceneId}/voice`);
+        return data;
+    },
+
+    async updateShot(shotId: number, payload: Record<string, unknown>): Promise<{ shot: Record<string, unknown> }> {
+        const { data } = await http.patch(`/api/shots/${shotId}`, payload);
+        return data;
+    },
+
+    async generateShotImage(shotId: number, route: 'cloudflare' | 'pro', aspect: string): Promise<{ job: { uuid: string } }> {
+        const { data } = await http.post(`/api/shots/${shotId}/image`, { route, aspect });
+        return data;
+    },
+
+    async uploadShotMedia(shotId: number, file: File): Promise<{ asset_uuid: string; url: string; is_video: boolean }> {
+        const form = new FormData();
+        form.append('file', file);
+        const { data } = await http.post(`/api/shots/${shotId}/upload`, form);
+        return data;
+    },
+
+    async startBatch(
+        projectUuid: string,
+        payload: {
+            scene_voice_ids: number[];
+            shot_image_ids: number[];
+            gap_seconds: number;
+            aspect: string;
+            route?: 'cloudflare' | 'pro';
+        },
+    ): Promise<{ batch: { uuid: string; status: string; total: number; done: number; failed: number } }> {
+        const { data } = await http.post(`/api/projects/${projectUuid}/batches`, payload);
+        return data;
+    },
+
+    async cancelBatch(batchUuid: string): Promise<void> {
+        await http.post(`/api/batches/${batchUuid}/cancel`);
+    },
+
+    async retryFailedBatch(batchUuid: string): Promise<{ batch: { uuid: string; status: string; total: number; done: number; failed: number } }> {
+        const { data } = await http.post(`/api/batches/${batchUuid}/retry-failed`);
+        return data;
+    },
 };

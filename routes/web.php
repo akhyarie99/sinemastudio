@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use App\Http\Controllers\AssetController;
 use App\Http\Controllers\Auth\GoogleAuthController;
+use App\Http\Controllers\Batch\BatchController;
 use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\Credit\CreditController;
 use App\Http\Controllers\JobStatusController;
@@ -11,7 +12,10 @@ use App\Http\Controllers\Key\ApiKeyController;
 use App\Http\Controllers\Motion\MotionController;
 use App\Http\Controllers\PreferenceController;
 use App\Http\Controllers\Project\ProjectController;
+use App\Http\Controllers\Project\VideoAiController;
 use App\Http\Controllers\Render\RenderController;
+use App\Http\Controllers\Scene\SceneController;
+use App\Http\Controllers\Shot\ShotController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
@@ -39,6 +43,7 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
     })->name('dashboard');
 
     Route::get('/motion/{project}', [MotionController::class, 'show'])->name('motion.show');
+    Route::get('/projects/{project}/storyboard', [VideoAiController::class, 'storyboard'])->name('projects.storyboard');
 
     Route::middleware('throttle:api')->prefix('api')->group(function (): void {
         Route::get('/catalog', [CatalogController::class, 'index'])->name('api.catalog');
@@ -61,6 +66,17 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
         Route::delete('/projects/{project}', [ProjectController::class, 'destroy'])->name('api.projects.destroy');
 
         Route::middleware('throttle:generate')->group(function (): void {
+            Route::post('/projects/{project}/angles', [VideoAiController::class, 'generateAngles'])
+                ->name('api.projects.angles');
+            Route::post('/projects/{project}/script', [VideoAiController::class, 'generateScript'])
+                ->name('api.projects.script');
+            Route::post('/scenes/{scene}/voice', [SceneController::class, 'generateVoice'])
+                ->name('api.scenes.voice');
+            Route::post('/shots/{shot}/image', [ShotController::class, 'generateImage'])
+                ->name('api.shots.image');
+            Route::post('/projects/{project}/batches', [BatchController::class, 'store'])
+                ->name('api.batches.store');
+
             Route::post('/projects/{project}/motion/script', [MotionController::class, 'generateScript'])
                 ->name('api.motion.script');
             Route::post('/projects/{project}/motion/voice', [MotionController::class, 'generateVoice'])
@@ -68,6 +84,16 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
             Route::post('/projects/{project}/motion/plan', [MotionController::class, 'generatePlan'])
                 ->name('api.motion.plan.generate');
         });
+
+        Route::post('/projects/{project}/character-dna', [VideoAiController::class, 'saveCharacterDna'])
+            ->name('api.projects.character_dna');
+        Route::patch('/scenes/{scene}', [SceneController::class, 'update'])->name('api.scenes.update');
+        Route::patch('/shots/{shot}', [ShotController::class, 'update'])->name('api.shots.update');
+        Route::post('/shots/{shot}/upload', [ShotController::class, 'upload'])->name('api.shots.upload');
+
+        Route::post('/batches/{batch}/cancel', [BatchController::class, 'cancel'])->name('api.batches.cancel');
+        Route::post('/batches/{batch}/retry-failed', [BatchController::class, 'retryFailed'])->name('api.batches.retry_failed');
+        Route::get('/batches/{batch}/stream', [BatchController::class, 'stream'])->name('api.batches.stream');
 
         Route::post('/projects/{project}/motion/upload-audio', [MotionController::class, 'uploadAudio'])
             ->name('api.motion.upload_audio');

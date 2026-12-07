@@ -1,0 +1,589 @@
+<script setup lang="ts">
+import { Head, Link, router } from '@inertiajs/vue3';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { useI18n } from 'vue-i18n';
+import AppLayout from '@/Layouts/AppLayout.vue';
+import { api, extractApiError } from '@/lib/api';
+import { useCatalogStore } from '@/stores/catalog';
+import type { BatchItem, SceneItem, ShotItem } from '@/types/studio';
+
+interface StoryboardProjectProp {
+    uuid: string;
+    title: string;
+    duration_minutes: number;
+    aspect_ratio: string;
+    visual_style_id: number | null;
+    voice_id: number | null;
+    voice_style_note: string | null;
+    character_dna: Record<string, string> | null;
+    seo: {
+        titles?: string[];
+        description?: string;
+        hashtags?: string[];
+        thumbnail_prompt?: string;
+    } | null;
+    niche: { name: string } | null;
+}
+
+const props = defineProps<{
+    project: StoryboardProjectProp;
+    scenes: SceneItem[];
+    active_batch: BatchItem | null;
+}>();
+
+const { t } = useI18n();
+const catalogStore = useCatalogStore();
+
+const scenes = ref<SceneItem[]>(props.scenes);
+const collapsedIds = ref<number[]>([]);
+const selectedVoiceIds = ref<number[]>(props.scenes.filter((s) => s.voice_status !== 'ready').map((s) => s.id));
+const selectedShotIds = ref<number[]>(
+    props.scenes.flatMap((s) => s.shots.filter((sh) => sh.image_status !== 'ready').map((sh) => sh.id)),
+);
+const gapSeconds = ref<number>(10);
+const batchAspect = ref<string>(props.project.aspect_ratio || '16:9');
+const batch = ref<BatchItem | null>(props.active_batch);
+const errorMessage = ref<string | null>(null);
+const copiedKey = ref<string | null>(null);
+
+// Character DNA state
+const dnaOpen = ref(false);
+const dna = ref({
+    name: props.project.character_dna?.name ?? '',
+    age_gender: props.project.character_dna?.age_gender ?? '',
+    face_hair: props.project.character_dna?.face_hair ?? '',
+    posture: props.project.character_dna?.posture ?? '',
+    clothing: props.project.character_dna?.clothing ?? '',
+    details: props.project.character_dna?.details ?? '',
+});
+const dnaFile = ref<File | null>(null);
+const savingDna = ref(false);
+
+const selectedStyleId = ref<number | null>(props.project.visual_style_id);
+const selectedVoiceId = ref<number | null>(props.project.voice_id);
+
+const visualStyles = computed(() => catalogStore.catalog?.visual_styles ?? []);
+const femaleVoices = computed(() => (catalogStore.catalog?.voices ?? []).filter((v) => v.gender === 'female'));
+const maleVoices = computed(() => (catalogStore.catalog?.voices ?? []).filter((v) => v.gender === 'male'));
+
+let eventSource: EventSource | null = null;
+
+function subscribeBatchStream(batchUuid: string): void {
+    eventSource?.close();
+    eventSource = new EventSource(`/api/batches/${batchUuid}/stream`);
+    eventSource.addEventListener('progress', (ev: MessageEvent) => {
+        const data = JSON.parse(ev.data) as BatchItem;
+        batch.value = data;
+        if (data.status === 'done' || data.status === 'cancelled') {
+            eventSource?.close();
+            router.reload({ only: ['scenes', 'active_batch'] });
+        }
+    });
+}
+
+async function copyText(key: string, text: string): Promise<void> {
+    await navigator.clipboard.writeText(text);
+    copiedKey.value = key;
+    setTimeout(() => {
+        if (copiedKey.value === key) {
+            copiedKey.value = null;
+        }
+    }, 1500);
+}
+
+async function handleSaveDna(): Promise<void> {
+    savingDna.value = true;
+    errorMessage.value = null;
+    try {
+        const form = new FormData();
+        Object.entries(dna.value).forEach(([k, v]) => form.append(k, v));
+        if (dnaFile.value) {
+            form.append('ref_image', dnaFile.value);
+        }
+        await api.saveCharacterDna(props.project.uuid, form);
+        router.reload({ only: ['scenes', 'project'] });
+    } catch (err) {
+        errorMessage.value = extractApiError(err).message;
+    } finally {
+        savingDna.value = false;
+    }
+}
+
+async function updateProjectSettings(): Promise<void> {
+    await api.updateProject(props.project.uuid, {
+        visual_style_id: selectedStyleId.value,
+        voice_id: selectedVoiceId.value,
+        aspect_ratio: batchAspect.value,
+    });
+}
+
+function selectAllBatch(): void {
+    selectedVoiceIds.value = scenes.value.map((s) => s.id);
+    selectedShotIds.value = scenes.value.flatMap((s) => s.shots.map((sh) => sh.id));
+}
+
+function clearAllBatch(): void {
+    selectedVoiceIds.value = [];
+    selectedShotIds.value = [];
+}
+
+function selectPendingBatch(): void {
+    selectedVoiceIds.value = scenes.value.filter((s) => s.voice_status !== 'ready').map((s) => s.id);
+    selectedShotIds.value = scenes.value.flatMap((s) =>
+        s.shots.filter((sh) => sh.image_status !== 'ready').map((sh) => sh.id),
+    );
+}
+
+async function handleStartBatch(): Promise<void> {
+    errorMessage.value = null;
+    try {
+        const res = await api.startBatch(props.project.uuid, {
+            scene_voice_ids: selectedVoiceIds.value,
+            shot_image_ids: selectedShotIds.value,
+            gap_seconds: gapSeconds.value,
+            aspect: batchAspect.value,
+            route: 'cloudflare',
+        });
+        batch.value = res.batch as BatchItem;
+        subscribeBatchStream(res.batch.uuid);
+    } catch (err) {
+        errorMessage.value = extractApiError(err).message;
+    }
+}
+
+async function handleCancelBatch(): Promise<void> {
+    if (!batch.value) {
+        return;
+    }
+    await api.cancelBatch(batch.value.uuid);
+    eventSource?.close();
+    router.reload({ only: ['scenes', 'active_batch'] });
+}
+
+async function handleRetryFailed(): Promise<void> {
+    if (!batch.value) {
+        return;
+    }
+    const res = await api.retryFailedBatch(batch.value.uuid);
+    batch.value = res.batch as BatchItem;
+    subscribeBatchStream(res.batch.uuid);
+}
+
+async function saveScene(scene: SceneItem): Promise<void> {
+    await api.updateScene(scene.id, {
+        title: scene.title,
+        narration: scene.narration,
+        emotion_note: scene.emotion_note,
+    });
+}
+
+async function generateSingleVoice(scene: SceneItem): Promise<void> {
+    errorMessage.value = null;
+    try {
+        await api.generateSceneVoice(scene.id);
+        router.reload({ only: ['scenes'] });
+    } catch (err) {
+        errorMessage.value = extractApiError(err).message;
+    }
+}
+
+async function saveShot(shot: ShotItem): Promise<void> {
+    await api.updateShot(shot.id, {
+        title: shot.title,
+        image_prompt: shot.image_prompt,
+    });
+}
+
+async function generateSingleImage(shot: ShotItem, route: 'cloudflare' | 'pro'): Promise<void> {
+    errorMessage.value = null;
+    try {
+        await api.generateShotImage(shot.id, route, batchAspect.value);
+        router.reload({ only: ['scenes'] });
+    } catch (err) {
+        errorMessage.value = extractApiError(err).message;
+    }
+}
+
+async function handleShotUpload(shot: ShotItem, event: Event): Promise<void> {
+    const file = (event.target as HTMLInputElement).files?.[0];
+    if (!file) {
+        return;
+    }
+    try {
+        await api.uploadShotMedia(shot.id, file);
+        router.reload({ only: ['scenes'] });
+    } catch (err) {
+        errorMessage.value = extractApiError(err).message;
+    }
+}
+
+function toggleFoldAll(fold: boolean): void {
+    collapsedIds.value = fold ? scenes.value.map((s) => s.id) : [];
+}
+
+onMounted(() => {
+    catalogStore.ensureLoaded();
+    if (batch.value && batch.value.status === 'running') {
+        subscribeBatchStream(batch.value.uuid);
+    }
+});
+
+onBeforeUnmount(() => {
+    eventSource?.close();
+});
+</script>
+
+<template>
+    <Head :title="t('video_ai.storyboard_title', { count: scenes.length })" />
+    <AppLayout>
+        <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
+            <div>
+                <Link href="/dashboard" class="text-xs text-amber-300 hover:underline">
+                    {{ t('video_ai.back_ideas') }}
+                </Link>
+                <h1 class="mt-1 text-xl font-bold text-slate-100">
+                    {{ t('video_ai.storyboard_title', { count: scenes.length }) }}
+                </h1>
+                <div class="mt-1 flex gap-2 text-xs text-slate-400">
+                    <span v-if="project.niche" class="rounded-full bg-slate-800 px-2.5 py-0.5">{{ project.niche.name }}</span>
+                    <span class="rounded-full bg-slate-800 px-2.5 py-0.5">{{ project.duration_minutes }} mnt</span>
+                </div>
+            </div>
+            <Link
+                :href="`/projects/${project.uuid}/merger`"
+                class="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+            >
+                {{ t('video_ai.open_merger') }}
+            </Link>
+        </div>
+
+        <div v-if="errorMessage" class="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+            {{ errorMessage }}
+        </div>
+
+        <!-- Character DNA Panel -->
+        <section class="mb-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+            <button
+                type="button"
+                class="flex w-full items-center justify-between text-left text-sm font-bold text-amber-300"
+                @click="dnaOpen = !dnaOpen"
+            >
+                <span>{{ t('video_ai.dna_title') }}</span>
+                <span>{{ dnaOpen ? '−' : '+' }}</span>
+            </button>
+
+            <div v-if="dnaOpen" class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <input
+                    v-model="dna.name"
+                    type="text"
+                    :placeholder="t('video_ai.dna_name')"
+                    class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                />
+                <input
+                    v-model="dna.age_gender"
+                    type="text"
+                    :placeholder="t('video_ai.dna_age_gender')"
+                    class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                />
+                <input
+                    v-model="dna.face_hair"
+                    type="text"
+                    :placeholder="t('video_ai.dna_face_hair')"
+                    class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                />
+                <input
+                    v-model="dna.posture"
+                    type="text"
+                    :placeholder="t('video_ai.dna_posture')"
+                    class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                />
+                <input
+                    v-model="dna.clothing"
+                    type="text"
+                    :placeholder="t('video_ai.dna_clothing')"
+                    class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                />
+                <input
+                    v-model="dna.details"
+                    type="text"
+                    :placeholder="t('video_ai.dna_details')"
+                    class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                />
+                <div class="sm:col-span-2">
+                    <label class="mb-1 block text-[11px] text-slate-400">{{ t('video_ai.dna_ref_image') }}</label>
+                    <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        class="text-xs text-slate-300"
+                        @change="dnaFile = ($event.target as HTMLInputElement).files?.[0] ?? null"
+                    />
+                </div>
+                <div class="flex items-end">
+                    <button
+                        type="button"
+                        :disabled="savingDna"
+                        class="w-full rounded-xl bg-amber-400 px-4 py-2 text-xs font-bold text-slate-950"
+                        @click="handleSaveDna"
+                    >
+                        {{ t('video_ai.dna_apply') }}
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- Style + Voice + SEO -->
+        <section class="mb-4 grid gap-4 lg:grid-cols-2">
+            <div class="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+                <div>
+                    <label class="mb-1 block text-xs font-semibold text-slate-300">{{ t('video_ai.style_title') }}</label>
+                    <select
+                        v-model="selectedStyleId"
+                        class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                        @change="updateProjectSettings"
+                    >
+                        <option v-for="st in visualStyles" :key="st.id" :value="st.id">{{ st.name }}</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="mb-1 block text-xs font-semibold text-slate-300">{{ t('video_ai.voice_title') }}</label>
+                    <select
+                        v-model="selectedVoiceId"
+                        class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                        @change="updateProjectSettings"
+                    >
+                        <optgroup :label="t('video_ai.voice_female')">
+                            <option v-for="v in femaleVoices" :key="v.id" :value="v.id">
+                                {{ v.display_name }} • {{ v.persona }} ({{ v.category }})
+                            </option>
+                        </optgroup>
+                        <optgroup :label="t('video_ai.voice_male')">
+                            <option v-for="v in maleVoices" :key="v.id" :value="v.id">
+                                {{ v.display_name }} • {{ v.persona }} ({{ v.category }})
+                            </option>
+                        </optgroup>
+                    </select>
+                </div>
+            </div>
+
+            <div v-if="project.seo" class="space-y-2 rounded-2xl border border-slate-800 bg-slate-900/70 p-4 text-xs">
+                <h2 class="font-bold text-amber-300">{{ t('video_ai.seo_title') }}</h2>
+                <div v-if="project.seo.titles?.length" class="space-y-1">
+                    <div
+                        v-for="(ttl, idx) in project.seo.titles"
+                        :key="idx"
+                        class="flex items-center justify-between gap-2 rounded-lg bg-slate-950 px-2.5 py-1.5"
+                    >
+                        <span class="truncate text-slate-200">{{ ttl }}</span>
+                        <button type="button" class="text-amber-300 hover:underline" @click="copyText(`t${idx}`, ttl)">
+                            {{ copiedKey === `t${idx}` ? t('video_ai.seo_copied') : t('video_ai.seo_copy') }}
+                        </button>
+                    </div>
+                </div>
+                <div v-if="project.seo.description" class="rounded-lg bg-slate-950 p-2.5 text-slate-300">
+                    {{ project.seo.description }}
+                </div>
+                <div v-if="project.seo.hashtags?.length" class="text-amber-200">
+                    {{ project.seo.hashtags.join(' ') }}
+                </div>
+            </div>
+        </section>
+
+        <!-- Batch Generate Panel -->
+        <section class="mb-5 rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <h2 class="text-sm font-bold text-slate-100">{{ t('video_ai.batch_title') }}</h2>
+                <div class="flex flex-wrap gap-2 text-xs">
+                    <button type="button" class="rounded-lg border border-slate-700 px-2.5 py-1 text-slate-300" @click="selectAllBatch">
+                        {{ t('video_ai.batch_select_all') }}
+                    </button>
+                    <button type="button" class="rounded-lg border border-slate-700 px-2.5 py-1 text-slate-300" @click="clearAllBatch">
+                        {{ t('video_ai.batch_clear_all') }}
+                    </button>
+                    <button type="button" class="rounded-lg border border-slate-700 px-2.5 py-1 text-slate-300" @click="selectPendingBatch">
+                        {{ t('video_ai.batch_select_pending') }}
+                    </button>
+                    <button type="button" class="rounded-lg border border-slate-700 px-2.5 py-1 text-slate-300" @click="toggleFoldAll(true)">
+                        {{ t('video_ai.fold_all') }}
+                    </button>
+                    <button type="button" class="rounded-lg border border-slate-700 px-2.5 py-1 text-slate-300" @click="toggleFoldAll(false)">
+                        {{ t('video_ai.unfold_all') }}
+                    </button>
+                </div>
+            </div>
+
+            <div class="mt-3 flex flex-wrap items-center gap-3 text-xs">
+                <label class="flex items-center gap-1.5 text-slate-300">
+                    <span>{{ t('video_ai.batch_gap') }}</span>
+                    <select v-model="gapSeconds" class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100">
+                        <option v-for="g in [5, 10, 15, 20]" :key="g" :value="g">{{ g }}s</option>
+                    </select>
+                </label>
+
+                <label class="flex items-center gap-1.5 text-slate-300">
+                    <span>{{ t('video_ai.batch_aspect') }}</span>
+                    <select v-model="batchAspect" class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1 text-slate-100">
+                        <option value="16:9">16:9</option>
+                        <option value="9:16">9:16</option>
+                        <option value="1:1">1:1</option>
+                        <option value="4:3">4:3</option>
+                    </select>
+                </label>
+
+                <button
+                    type="button"
+                    class="rounded-xl bg-amber-400 px-4 py-2 font-bold text-slate-950 hover:bg-amber-300"
+                    @click="handleStartBatch"
+                >
+                    {{
+                        t('video_ai.batch_start', {
+                            voices: selectedVoiceIds.length,
+                            images: selectedShotIds.length,
+                            gap: gapSeconds,
+                        })
+                    }}
+                </button>
+
+                <button
+                    v-if="batch && batch.status === 'running'"
+                    type="button"
+                    class="rounded-xl border border-rose-500/40 px-3 py-2 text-rose-300"
+                    @click="handleCancelBatch"
+                >
+                    {{ t('video_ai.batch_stop') }}
+                </button>
+
+                <button
+                    v-if="batch && batch.failed > 0"
+                    type="button"
+                    class="rounded-xl border border-amber-400/40 px-3 py-2 text-amber-300"
+                    @click="handleRetryFailed"
+                >
+                    {{ t('video_ai.batch_retry') }}
+                </button>
+
+                <span v-if="batch" class="ml-auto font-mono text-emerald-300">
+                    {{ t('video_ai.batch_progress', { done: batch.done, total: batch.total, failed: batch.failed }) }}
+                </span>
+            </div>
+        </section>
+
+        <!-- Scenes & 4 Shots -->
+        <div class="space-y-4">
+            <article
+                v-for="scene in scenes"
+                :key="scene.id"
+                class="rounded-2xl border border-slate-800 bg-slate-900/70 p-4"
+            >
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                        <input
+                            v-model="selectedVoiceIds"
+                            type="checkbox"
+                            :value="scene.id"
+                            class="accent-amber-400"
+                        />
+                        <h3 class="text-sm font-bold text-slate-100">
+                            #{{ scene.position }} — {{ scene.title }}
+                        </h3>
+                        <span
+                            v-if="scene.voice_status === 'ready'"
+                            class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300"
+                        >
+                            {{ t('video_ai.scene_vo_ready') }}
+                        </span>
+                    </div>
+                    <button
+                        type="button"
+                        class="rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-300"
+                        @click="
+                            collapsedIds = collapsedIds.includes(scene.id)
+                                ? collapsedIds.filter((id) => id !== scene.id)
+                                : [...collapsedIds, scene.id]
+                        "
+                    >
+                        {{ collapsedIds.includes(scene.id) ? '+' : '−' }}
+                    </button>
+                </div>
+
+                <div v-if="!collapsedIds.includes(scene.id)" class="mt-3 space-y-4">
+                    <div class="grid gap-3 md:grid-cols-12">
+                        <textarea
+                            v-model="scene.narration"
+                            rows="3"
+                            class="rounded-xl border border-slate-700 bg-slate-950 p-3 text-xs text-slate-100 md:col-span-8"
+                            @blur="saveScene(scene)"
+                        />
+                        <div class="space-y-2 md:col-span-4">
+                            <button
+                                type="button"
+                                class="w-full rounded-lg border border-amber-400/40 bg-amber-400/15 px-3 py-2 text-xs font-semibold text-amber-300"
+                                @click="generateSingleVoice(scene)"
+                            >
+                                {{ t('video_ai.scene_vo_gen') }}
+                            </button>
+                            <audio v-if="scene.voice_url" :src="scene.voice_url" controls class="w-full" />
+                            <p v-if="scene.last_error" class="text-[11px] text-rose-300">{{ scene.last_error }}</p>
+                        </div>
+                    </div>
+
+                    <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                        <div
+                            v-for="shot in scene.shots"
+                            :key="shot.id"
+                            class="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-xs"
+                        >
+                            <div>
+                                <div class="mb-2 flex items-center justify-between">
+                                    <label class="flex items-center gap-1.5 font-semibold text-slate-200">
+                                        <input
+                                            v-model="selectedShotIds"
+                                            type="checkbox"
+                                            :value="shot.id"
+                                            class="accent-amber-400"
+                                        />
+                                        <span>Shot {{ shot.position }}</span>
+                                    </label>
+                                    <span class="text-[10px] text-slate-400">{{ shot.image_status }}</span>
+                                </div>
+
+                                <div
+                                    v-if="shot.image_url"
+                                    class="mb-2 aspect-video overflow-hidden rounded-lg border border-slate-800 bg-slate-900"
+                                >
+                                    <img :src="shot.image_url" :alt="shot.title" class="h-full w-full object-cover" />
+                                </div>
+
+                                <textarea
+                                    v-model="shot.image_prompt"
+                                    rows="3"
+                                    class="w-full rounded-lg border border-slate-800 bg-slate-900 p-2 text-[11px] text-slate-200"
+                                    @blur="saveShot(shot)"
+                                />
+                                <p v-if="shot.last_error" class="mt-1 text-[11px] text-rose-300">{{ shot.last_error }}</p>
+                            </div>
+
+                            <div class="mt-2 space-y-1.5">
+                                <button
+                                    type="button"
+                                    class="w-full rounded-lg bg-amber-400/15 py-1.5 text-[11px] font-semibold text-amber-300 hover:bg-amber-400/25"
+                                    @click="generateSingleImage(shot, 'cloudflare')"
+                                >
+                                    {{ t('video_ai.shot_gen_cf') }}
+                                </button>
+                                <label class="block cursor-pointer rounded-lg border border-slate-700 py-1.5 text-center text-[11px] text-slate-300 hover:bg-slate-800">
+                                    {{ t('video_ai.shot_upload') }}
+                                    <input
+                                        type="file"
+                                        accept="image/*,video/*"
+                                        class="hidden"
+                                        @change="handleShotUpload(shot, $event)"
+                                    />
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </article>
+        </div>
+    </AppLayout>
+</template>
