@@ -12,6 +12,7 @@ use App\Http\Controllers\JobStatusController;
 use App\Http\Controllers\Key\ApiKeyController;
 use App\Http\Controllers\Motion\MotionController;
 use App\Http\Controllers\PreferenceController;
+use App\Http\Controllers\PrivacyController;
 use App\Http\Controllers\Project\MergerController;
 use App\Http\Controllers\Project\ProjectController;
 use App\Http\Controllers\Project\VideoAiController;
@@ -43,6 +44,9 @@ Route::post('/logout', [GoogleAuthController::class, 'logout'])
 
 Route::post('/webhooks/midtrans', [MidtransWebhookController::class, 'handle'])
     ->name('webhooks.midtrans');
+
+Route::get('/legal/terms', [PrivacyController::class, 'terms'])->name('legal.terms');
+Route::get('/legal/privacy', [PrivacyController::class, 'privacy'])->name('legal.privacy');
 
 Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void {
     Route::get('/dashboard', function () {
@@ -146,5 +150,8 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
 
         Route::get('/assets/{asset}/url', [AssetController::class, 'url'])->name('api.assets.url');
         Route::get('/assets/{asset}/download', [AssetController::class, 'download'])->name('api.assets.download');
+
+        Route::get('/account/export', [PrivacyController::class, 'exportData'])->name('api.account.export');
+        Route::delete('/account', [PrivacyController::class, 'deleteAccount'])->name('api.account.delete');
     });
 });

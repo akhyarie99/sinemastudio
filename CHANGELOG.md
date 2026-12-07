@@ -25,3 +25,6 @@ All notable changes to Sinema Studio will be documented in this file.
 
 ## [Unreleased] - Fase 5 (Premium & Polishing)
 - `feat(premium-admin): kie.ai, 5 motion renderers, projects, admin` — `KieImageProvider`, `KieVideoProvider`, `GenerateProImageJob`, `GenerateVideoJob`, `PollVideoJob` (potong di awal + refund otomatis + idempotensi); command `provider:balance` + Pennant `pro-generation`; 5 renderer Motion sisanya (`whiteboard`, `stickman_prehistoric`, `papercut`, `map`, `kinetic`); halaman `Projects.vue` (duplikat, ekspor/impor JSON tersanitasi, `projects:purge-deleted`); serta `Admin/Index.vue`.
+
+## [Unreleased] - Fase 6 (Hardening & Uji Menyeluruh)
+- `feat(hardening): security headers, privacy, demo seeder, T-01..T-20 & playwright` — `SecurityHeadersMiddleware`, `PrivacyController` (`/legal/terms`, `/legal/privacy`, `/api/account/export`, `/api/account`), `DemoSeeder` lengkap proyek & order lokal, suite penerimaan penuh `T-01..T-20`, serta `playwright.config.ts`.

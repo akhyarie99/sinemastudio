@@ -77,8 +77,24 @@ npm run build
   ```bash
   php artisan credits:reconcile
   ```
+- **Pemantauan saldo Kie.ai** (dijadwalkan tiap 15 menit, otomatis menonaktifkan `pro-generation` jika di bawah ambang):
+  ```bash
+  php artisan provider:balance
+  ```
+- **Pembersihan proyek di tempat sampah (> 30 hari)** (dijadwalkan pukul 02:00 WIB):
+  ```bash
+  php artisan projects:purge-deleted
+  ```
+- **Smoke Test E2E (Playwright)** (saat server lokal aktif):
+  ```bash
+  npm run test:e2e
+  ```
 
 ## Status Fase Implementasi
 
-- **Fase 1 (Fondasi):** Selesai — Scaffold Laravel 12 + Vue 3 + Inertia, migrasi & seeder katalog, Google OAuth + batas 5 perangkat + middleware `banned`, `CreditService` (ledger append-only + `credits:reconcile`), manajer API key terenkripsi + rotasi `KeyPool`, UI shell + modal + i18n `id`/`en`, PWA manifest + service worker, serta uji penerimaan `T-01..T-04, T-18, T-19`.
-- **Fase 2–6:** Siap dikerjakan bertahap sesuai [PRD.md §17](PRD.md).
+- **Fase 1 (Fondasi):** Selesai — Scaffold Laravel 12 + Vue 3 + Inertia, migrasi & seeder katalog, Google OAuth + batas 5 perangkat + middleware `banned`, `CreditService` (ledger append-only + `credits:reconcile`), manajer API key terenkripsi + rotasi `KeyPool`, UI shell + modal + i18n `id`/`en`, PWA manifest + service worker.
+- **Fase 2 (Motion MVP):** Selesai — Migrasi `projects`, `assets`, `motion_plans`, `generation_jobs`, `render_usage`; `GeminiProvider` (Text JSON + TTS WAV); `MotionPlanSanitizer` + validator Ajv; renderer `stickman` & `flat`; engine browser WebCodecs + `mp4-muxer`; serta `Motion/Studio.vue`.
+- **Fase 3 (Video AI Inti):** Selesai — Migrasi `scenes`, `shots`, `generation_batches`; `CloudflareImageProvider`; `ModerationService`, `CharacterDnaService`, `PromptTranslatorService`, `StudioScriptService` (16 adegan × 4 shot + SEO), `BatchService` + SSE stream; serta `Dashboard.vue` & `Project/Storyboard.vue`.
+- **Fase 4 (Penggabungan & Monetisasi):** Selesai — `TopupService` + webhook Midtrans SHA512 idempoten; `RenderQuotaService` (2× gratis/hari reset 00:00 WIB, 14 kredit, Garansi Render, token 30 mnt); timeline compositor + kamera/partikel/filter/subtitle 15 gaya + BGM ducking; serta `Project/Merger.vue` & `TopupModal.vue`.
+- **Fase 5 (Premium & Polishing):** Selesai — `KieImageProvider`, `KieVideoProvider`, `GenerateProImageJob`, `GenerateVideoJob`, `PollVideoJob` (potong di awal + refund otomatis + idempotensi); 5 renderer Motion sisanya; `Projects.vue` (duplikat, ekspor/impor JSON tersanitasi); serta `Admin/Index.vue`.
+- **Fase 6 (Hardening & Uji Menyeluruh):** Selesai — `SecurityHeadersMiddleware`, halaman legal & privasi (`PrivacyController`), `DemoSeeder` lengkap proyek/order lokal, serta kriteria penerimaan `T-01..T-20`.
