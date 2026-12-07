@@ -14,7 +14,9 @@
     "banned_title": "Account Access Denied",
     "banned_desc": "Your account is currently suspended and cannot access Sinema Studio.",
     "banned_reason": "Reason: {reason}",
-    "back_home": "Back to Home"
+    "back_home": "Back to Home",
+    "terms": "Terms of Service",
+    "privacy": "Privacy Policy"
   },
   "header": {
     "tutorial": "Tutorial",

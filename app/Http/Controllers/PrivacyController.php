@@ -19,7 +19,7 @@ final class PrivacyController extends Controller
     {
         return Inertia::render('Legal/Page', [
             'kind' => 'terms',
-            'title' => 'Ketentuan Penggunaan — Sinema Studio',
+            'title' => 'Ketentuan Penggunaan',
             'sections' => [
                 ['heading' => '1. Kepemilikan Konten & Hak Cipta', 'body' => 'Pengguna bertanggung jawab penuh atas topik, naskah, gambar, audio, dan klip video yang diunggah maupun dihasilkan di Sinema Studio. Jangan mengunggah materi berhak cipta tanpa izin pemiliknya.'],
                 ['heading' => '2. Penggunaan API Key Pihak Ketiga', 'body' => 'API key Google Gemini dan Cloudflare Workers AI yang Anda simpan dienkripsi di server dan hanya digunakan untuk menjalankan antrean generate atas permintaan Anda.'],
@@ -32,7 +32,7 @@ final class PrivacyController extends Controller
     {
         return Inertia::render('Legal/Page', [
             'kind' => 'privacy',
-            'title' => 'Kebijakan Privasi — Sinema Studio',
+            'title' => 'Kebijakan Privasi',
             'sections' => [
                 ['heading' => '1. Data yang Dikumpulkan', 'body' => 'Kami menyimpan nama, alamat email Google, avatar, data proyek, serta riwayat mutasi kredit untuk menjalankan layanan Sinema Studio.'],
                 ['heading' => '2. Perlindungan Kredensial', 'body' => 'API key pengguna disimpan terenkripsi menggunakan AES-256 (Laravel Crypt), tidak pernah dikirim kembali ke browser, dan tidak pernah dicatat dalam log aplikasi.'],

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head, usePage } from '@inertiajs/vue3';
+import { Head, Link, usePage } from '@inertiajs/vue3';
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 
@@ -34,6 +34,12 @@ const studioConfig = computed(
             <p class="mt-4 text-center text-xs text-slate-500">
                 {{ t('auth.signup_perk', { credits: 4, renders: studioConfig.free_renders_per_day ?? 2 }) }}
             </p>
+
+            <div class="mt-5 flex items-center justify-center gap-4 border-t border-slate-800 pt-4 text-xs text-slate-400">
+                <Link href="/legal/terms" class="transition hover:text-amber-300">{{ t('auth.terms') }}</Link>
+                <span aria-hidden="true" class="text-slate-700">•</span>
+                <Link href="/legal/privacy" class="transition hover:text-amber-300">{{ t('auth.privacy') }}</Link>
+            </div>
         </div>
     </main>
 </template>

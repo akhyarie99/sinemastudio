@@ -14,7 +14,9 @@
     "banned_title": "Akses Akun Ditolak",
     "banned_desc": "Akun Anda saat ini sedang diblokir dan tidak dapat mengakses Sinema Studio.",
     "banned_reason": "Alasan: {reason}",
-    "back_home": "Kembali ke Beranda"
+    "back_home": "Kembali ke Beranda",
+    "terms": "Ketentuan Penggunaan",
+    "privacy": "Kebijakan Privasi"
   },
   "header": {
     "tutorial": "Tutorial",
