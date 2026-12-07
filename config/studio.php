@@ -15,6 +15,12 @@ return [
     'render' => [
         'free_per_day' => (int) env('STUDIO_FREE_RENDERS_PER_DAY', 2),
         'authorize_token_ttl_minutes' => 30,
+        'ffmpeg_bin' => env('FFMPEG_BIN', 'ffmpeg'),
+    ],
+
+    'autopilot' => [
+        'lookahead_hours' => (int) env('AUTOPILOT_LOOKAHEAD_HOURS', 24),
+        'max_item_retries' => 2,
     ],
 
     'keys' => [

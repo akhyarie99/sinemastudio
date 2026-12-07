@@ -140,6 +140,13 @@ defineExpose({ openKeyModal, openTopup: () => (showTopupModal.value = true) });
                     </Link>
 
                     <Link
+                        href="/autopilot"
+                        class="flex items-center gap-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 font-medium text-emerald-300 hover:bg-emerald-500/20"
+                    >
+                        <span>🗓 {{ t('header.autopilot') }}</span>
+                    </Link>
+
+                    <Link
                         v-if="authStore.user?.role === 'admin'"
                         href="/admin"
                         class="rounded-lg border border-amber-400/40 bg-amber-400/10 px-3 py-1.5 font-semibold text-amber-300 hover:bg-amber-400/20"

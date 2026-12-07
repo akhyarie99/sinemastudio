@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head, router, usePage } from '@inertiajs/vue3';
+import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import AppLayout from '@/Layouts/AppLayout.vue';
@@ -299,7 +299,7 @@ onMounted(() => {
             {{ t('dashboard.phone_wa_saved') }}
         </div>
 
-        <div class="mb-6 flex gap-2 border-b border-slate-800 pb-3">
+        <div class="mb-6 flex flex-wrap gap-2 border-b border-slate-800 pb-3">
             <button
                 type="button"
                 class="rounded-xl px-4 py-2 text-sm font-semibold transition"
@@ -348,6 +348,12 @@ onMounted(() => {
             >
                 {{ t('dashboard.tab_visualizer') }}
             </button>
+            <Link
+                href="/autopilot"
+                class="ml-auto rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-2 text-sm font-semibold text-emerald-300 transition hover:bg-emerald-500/20"
+            >
+                🗓 {{ t('dashboard.tab_autopilot') }}
+            </Link>
         </div>
 
         <div v-if="errorMsg" class="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">

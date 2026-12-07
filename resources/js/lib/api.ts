@@ -457,4 +457,61 @@ export const api = {
         });
         return data;
     },
+
+    async getAutopilotSchedules(): Promise<{
+        schedules: Record<string, unknown>[];
+        free_renders_left: number;
+        credit_balance: number;
+    }> {
+        const { data } = await http.get('/api/autopilot/schedules');
+        return data;
+    },
+
+    async generateAutopilotTopics(baseTopic: string, count: number, languageCode = 'id'): Promise<{ topics: string[] }> {
+        const { data } = await http.post('/api/autopilot/topics', {
+            base_topic: baseTopic,
+            count,
+            language_code: languageCode,
+        });
+        return data;
+    },
+
+    async createAutopilotSchedule(payload: Record<string, unknown>): Promise<{ schedule: Record<string, unknown>; message: string }> {
+        const { data } = await http.post('/api/autopilot/schedules', payload);
+        return data;
+    },
+
+    async runAutopilotNow(scheduleUuid: string): Promise<{ dispatched: number; schedules: Record<string, unknown>[] }> {
+        const { data } = await http.post(`/api/autopilot/schedules/${scheduleUuid}/run-now`);
+        return data;
+    },
+
+    async toggleAutopilotSchedule(scheduleUuid: string): Promise<{ schedule: Record<string, unknown> }> {
+        const { data } = await http.post(`/api/autopilot/schedules/${scheduleUuid}/toggle`);
+        return data;
+    },
+
+    async deleteAutopilotSchedule(scheduleUuid: string): Promise<void> {
+        await http.delete(`/api/autopilot/schedules/${scheduleUuid}`);
+    },
+
+    async approveAutopilotItem(itemUuid: string, allowCreditFallback = false): Promise<{
+        item: Record<string, unknown>;
+        schedules: Record<string, unknown>[];
+    }> {
+        const { data } = await http.post(`/api/autopilot/items/${itemUuid}/approve-render`, {
+            allow_credit_fallback: allowCreditFallback,
+        });
+        return data;
+    },
+
+    async retryAutopilotItem(itemUuid: string): Promise<{ schedules: Record<string, unknown>[] }> {
+        const { data } = await http.post(`/api/autopilot/items/${itemUuid}/retry`);
+        return data;
+    },
+
+    async cancelAutopilotItem(itemUuid: string): Promise<{ schedules: Record<string, unknown>[] }> {
+        const { data } = await http.post(`/api/autopilot/items/${itemUuid}/cancel`);
+        return data;
+    },
 };

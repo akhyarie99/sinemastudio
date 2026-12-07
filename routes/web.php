@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Http\Controllers\Admin\AdminController;
 use App\Http\Controllers\AssetController;
 use App\Http\Controllers\Auth\GoogleAuthController;
+use App\Http\Controllers\Autopilot\AutopilotController;
 use App\Http\Controllers\Batch\BatchController;
 use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\Credit\CreditController;
@@ -114,6 +115,7 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
     Route::get('/motion/{project}', [MotionController::class, 'show'])->name('motion.show');
     Route::get('/voice/{project}', [VoiceStudioController::class, 'show'])->name('voice.show');
     Route::get('/visualizer/{project}', [VisualizerController::class, 'show'])->name('visualizer.show');
+    Route::get('/autopilot', [AutopilotController::class, 'index'])->name('autopilot.index');
     Route::get('/projects', [ProjectController::class, 'page'])->name('projects.page');
     Route::get('/projects/{project}/storyboard', [VideoAiController::class, 'storyboard'])->name('projects.storyboard');
     Route::get('/projects/{project}/merger', [MergerController::class, 'show'])->name('projects.merger');
@@ -236,5 +238,17 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
         Route::get('/account/export', [PrivacyController::class, 'exportData'])->name('api.account.export');
         Route::post('/account/phone-wa', [PreferenceController::class, 'updatePhoneWa'])->name('api.account.phone_wa');
         Route::delete('/account', [PrivacyController::class, 'deleteAccount'])->name('api.account.delete');
+
+        Route::get('/autopilot/schedules', [AutopilotController::class, 'list'])->name('api.autopilot.list');
+        Route::post('/autopilot/topics', [AutopilotController::class, 'generateTopics'])
+            ->middleware('throttle:generate')
+            ->name('api.autopilot.topics');
+        Route::post('/autopilot/schedules', [AutopilotController::class, 'store'])->name('api.autopilot.store');
+        Route::post('/autopilot/schedules/{schedule}/run-now', [AutopilotController::class, 'runNow'])->name('api.autopilot.run_now');
+        Route::post('/autopilot/schedules/{schedule}/toggle', [AutopilotController::class, 'toggle'])->name('api.autopilot.toggle');
+        Route::delete('/autopilot/schedules/{schedule}', [AutopilotController::class, 'destroy'])->name('api.autopilot.destroy');
+        Route::post('/autopilot/items/{item}/approve-render', [AutopilotController::class, 'approveRender'])->name('api.autopilot.items.approve');
+        Route::post('/autopilot/items/{item}/retry', [AutopilotController::class, 'retryItem'])->name('api.autopilot.items.retry');
+        Route::post('/autopilot/items/{item}/cancel', [AutopilotController::class, 'cancelItem'])->name('api.autopilot.items.cancel');
     });
 });

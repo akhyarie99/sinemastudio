@@ -41,6 +41,7 @@
     "credits_label": "Balance",
     "topup": "Top Up",
     "my_projects": "My Projects",
+    "autopilot": "Autopilot Schedule",
     "google_keys": "Google APIKey",
     "cloudflare_keys": "Cloudflare APIKey",
     "live_support": "Live Support"
@@ -57,6 +58,7 @@
     "tab_motion": "Motion Content",
     "tab_voice": "Voice Studio (VO Only)",
     "tab_visualizer": "Music & Lyric Visualizer",
+    "tab_autopilot": "7/30-Day Autopilot",
     "visualizer_card_title": "Music Spectrum & Kinetic Lyric Visualizer",
     "visualizer_intro": "Create music spectrum videos, kinetic karaoke lyrics (.LRC/.SRT + Gemini Auto-Sync via Key Pool), 25 visual & object-tracker effects, multi-track image layers, and 4K 60fps MP4 exports.",
     "visualizer_badge": "25 Effects · 4K WebCodecs",

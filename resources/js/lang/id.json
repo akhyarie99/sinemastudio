@@ -41,6 +41,7 @@
     "credits_label": "Saldo",
     "topup": "Top Up",
     "my_projects": "Proyek Saya",
+    "autopilot": "Jadwal Autopilot",
     "google_keys": "APIKey Google",
     "cloudflare_keys": "APIKey Cloudflare",
     "live_support": "Live Support"
@@ -57,6 +58,7 @@
     "tab_motion": "Konten Motion",
     "tab_voice": "Studio VO (Khusus Suara)",
     "tab_visualizer": "Visualizer Musik & Lirik",
+    "tab_autopilot": "Jadwal Autopilot 7/30 Hari",
     "visualizer_card_title": "Visualizer Musik, Spektrum & Lirik Karaoke",
     "visualizer_intro": "Buat video spektrum musik, lirik karaoke kinetik (.LRC/.SRT + Auto-Sync Gemini via Key Pool), 25 efek cahaya & tracker objek, layer gambar timeline, dan ekspor MP4 hingga 4K 60fps.",
     "visualizer_badge": "25 Efek · 4K WebCodecs",
