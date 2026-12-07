@@ -127,7 +127,7 @@ export interface VisualizerSettings {
     tt2: string;
     tp: 'tc' | 'tl' | 'c' | 'bc' | 'bl' | 'custom';
     ts: number;
-    tm: 'all' | 'intro';
+    tm: 'all' | 'intro' | 'off';
     lgp: 'tr' | 'tl' | 'br' | 'bl' | 'custom';
     lgs: number;
     lga: LogoAnimKind;

@@ -701,6 +701,7 @@ export class VisualizerCanvasEngine {
             this.logoBox = { x, y, w, h };
         }
 
+        if (settings.tm === 'off') return;
         const t1 = settings.tt1.trim();
         const t2 = settings.tt2.trim();
         if (!t1 && !t2) return;

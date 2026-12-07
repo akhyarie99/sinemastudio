@@ -1369,8 +1369,26 @@ onBeforeUnmount(() => {
                         </div>
 
                         <div class="grid grid-cols-2 gap-2.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-                            <label class="col-span-2">Judul Lagu<input v-model="settings.tt1" dir="auto" class="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100" /></label>
-                            <label class="col-span-2">Artis / Subjudul<input v-model="settings.tt2" dir="auto" class="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100" /></label>
+                            <div class="col-span-2 flex items-center justify-between gap-2">
+                                <span class="font-semibold text-amber-300">Judul &amp; Subjudul Overlay</span>
+                                <button
+                                    type="button"
+                                    class="rounded border border-rose-500/40 px-2 py-0.5 text-[11px] text-rose-300 hover:bg-rose-500/10"
+                                    @click="() => { settings.tt1 = ''; settings.tt2 = ''; settings.tm = 'off'; }"
+                                >
+                                    ✕ Hapus Judul
+                                </button>
+                            </div>
+                            <label class="col-span-2">Judul Lagu / Cerita<input v-model="settings.tt1" dir="auto" placeholder="Kosongkan jika tidak ingin tampil" class="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100" /></label>
+                            <label class="col-span-2">Artis / Subjudul<input v-model="settings.tt2" dir="auto" placeholder="Kosongkan jika tidak perlu subjudul" class="w-full rounded border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100" /></label>
+                            <label class="col-span-2">
+                                Waktu Tampil Judul
+                                <select v-model="settings.tm" class="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1.5 text-slate-100">
+                                    <option value="all">Tampil terus sepanjang video</option>
+                                    <option value="intro">Hanya 10 detik awal (intro lalu hilang)</option>
+                                    <option value="off">Sembunyikan judul (mati)</option>
+                                </select>
+                            </label>
                             <label>
                                 Posisi Judul
                                 <select v-model="settings.tp" class="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100">
