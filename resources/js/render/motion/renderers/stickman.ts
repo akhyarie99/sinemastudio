@@ -812,7 +812,7 @@ function drawSceneObject(
     const rawY = clamp(obj.pos[1] ?? 0.77, 0.18, 0.82) * h;
     const isGroundObj = /api|unggun|mamut|batu|pohon|meja|kursi|jejak|uang|grafik|gua/.test(type);
     const oy = isGroundObj ? Math.min(rawY, floorY) : Math.min(rawY, floorY - h * 0.12);
-    const s = Math.min(w, h) * 0.052;
+    const s = Math.min(w, h) * (h > w ? 0.072 : 0.058);
     const ink = palette.ink;
     const accent = palette.accent;
 
@@ -999,9 +999,10 @@ function drawArticulatedStickman(
     const sceneDurSec = Math.max(2.5, (scene.duration_ms || 5000) / 1000);
     const progress = clamp(t / sceneDurSec, 0, 1);
 
-    const scaleMult = (cfg.actorScale || 1) * (isChild ? 0.82 : 1) * clamp(actor.scale || 1, 0.5, 1.8);
-    const unit = Math.min(w, h) * 0.095 * scaleMult;
-    const strokeW = Math.max(3, unit * 0.1 * (cfg.strokeScale || 1));
+    const scaleMult = clamp(cfg.actorScale || 1, 0.5, 2.6) * (isChild ? 0.82 : 1) * clamp(actor.scale || 1, 0.5, 1.8);
+    const baseUnitFactor = h > w ? 0.145 : 0.115;
+    const unit = Math.min(w, h) * baseUnitFactor * scaleMult;
+    const strokeW = Math.max(3, unit * 0.095 * (cfg.strokeScale || 1));
 
     // Horizontal travel when walking / running (unless follow_actor locks center)
     let cx = clamp(actor.pos[0] ?? 0.5, 0.16, 0.84) * w;

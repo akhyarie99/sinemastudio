@@ -1123,8 +1123,8 @@ onBeforeUnmount(() => {
                                 <input
                                     v-model.number="stickmanConfig.actorScale"
                                     type="range"
-                                    min="0.75"
-                                    max="1.45"
+                                    min="0.6"
+                                    max="2.4"
                                     step="0.05"
                                     class="w-full accent-amber-400"
                                 />
