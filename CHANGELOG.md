@@ -12,3 +12,4 @@ All notable changes to Sinema Studio will be documented in this file.
 - `feat(ui): shell` — Layout Inertia, header lengkap (`Tutorial`, `Info Update`, `Install App`, `Saldo + Top Up`, `Proyek Saya`, `APIKey Google n/10`, `APIKey Cloudflare n/10`), `KeyModal`, `AnnouncementModal`, `TopupModal`, `HelpTutorialModal`, `InstallGuideModal`, tombol melayang Live Support, Pinia stores, dan i18n `id`/`en`.
 - `feat(pwa): manifest + service worker` — `manifest.webmanifest`, ikon aplikasi PNG/SVG, `sw.js` cache shell, halaman `offline.html`, dukungan `beforeinstallprompt` + panduan iOS Safari.
 - `test: acceptance T-01..T-04, T-18, T-19` — Tes penerimaan Fase 1 sesuai `PRD §18`.
+- `docs: README` — Panduan setup lokal, konfigurasi `.env`, Horizon, perintah uji, dan ringkasan status Fase 1.

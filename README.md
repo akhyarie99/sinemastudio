@@ -1,59 +1,84 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Sinema Studio
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Platform SaaS studio produksi video YouTube sinematik dan Konten Motion berbasis AI dengan render MP4 langsung di browser.
 
-## About Laravel
+> Dokumentasi spesifikasi fitur berada di [PRD.md](PRD.md) dan panduan pengembangan di [CLAUDE.md](CLAUDE.md).
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+## Prasyarat
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+- **PHP 8.2+** (direkomendasikan **PHP 8.3** dengan ekstensi `pdo_pgsql`, `gd`, `mbstring`, `xml`, `bcmath`, `openssl`, `curl`; di Linux/WSL aktifkan `pcntl` dan `posix` untuk Laravel Horizon)
+- **Composer 2.x**
+- **Node.js 22+** & **npm**
+- **PostgreSQL 16** & **Redis 7** (untuk produksi/staging; pengembangan lokal dapat memakai SQLite + database queue/session)
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+## Setup Lokal
 
-## Learning Laravel
+1. **Instal dependensi backend & frontend**
+   ```bash
+   # Linux / macOS / WSL
+   composer install
+   npm install
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework. You can also check out [Laravel Learn](https://laravel.com/learn), where you will be guided through building a modern Laravel application.
+   # Windows (jika PHP lokal belum memiliki ext-pcntl / ext-posix untuk Horizon)
+   composer install --ignore-platform-req=ext-pcntl --ignore-platform-req=ext-posix
+   npm install
+   ```
 
-If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+2. **Siapkan environment `.env`**
+   ```bash
+   cp .env.example .env
+   php artisan key:generate
+   ```
+   Isi kredensial pada `.env`:
+   - `DB_*`: koneksi PostgreSQL 16 (atau `DB_CONNECTION=sqlite` untuk pengembangan cepat tanpa server PostgreSQL).
+   - `REDIS_*`, `QUEUE_CONNECTION=redis`, `CACHE_STORE=redis`, `SESSION_DRIVER=redis`.
+   - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` (OAuth Google).
+   - `FILESYSTEM_DISK=s3` + `AWS_*` (R2 / MinIO / S3).
+   - `MIDTRANS_SERVER_KEY`, `MIDTRANS_CLIENT_KEY`, `MIDTRANS_IS_PRODUCTION`.
+   - `KIE_API_KEY`, `KIE_BASE_URL`.
+   - Nilai bisnis (`STUDIO_SIGNUP_CREDITS=4`, `STUDIO_FREE_RENDERS_PER_DAY=2`, `STUDIO_EXTRA_RENDER_COST=14`, `STUDIO_IMAGE_PRO_COST=1`, `STUDIO_MAX_KEYS_PER_PROVIDER=10`, `STUDIO_DEFAULT_GAP_SECONDS=10`).
 
-## Laravel Sponsors
+3. **Migrasi & Seeding Database**
+   ```bash
+   php artisan migrate:fresh --seed
+   ```
+   > `DemoSeeder` otomatis hanya berjalan saat `APP_ENV=local`.
 
-We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the [Laravel Partners program](https://partners.laravel.com).
+4. **Menjalankan Aplikasi**
+   ```bash
+   # Terminal 1: Backend Laravel
+   php artisan serve
 
-### Premium Partners
+   # Terminal 2: Frontend Vite
+   npm run dev
 
-- **[Vehikl](https://vehikl.com)**
-- **[Tighten Co.](https://tighten.co)**
-- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
-- **[64 Robots](https://64robots.com)**
-- **[Curotec](https://www.curotec.com/services/technologies/laravel)**
-- **[DevSquad](https://devsquad.com/hire-laravel-developers)**
-- **[Redberry](https://redberry.international/laravel-development)**
-- **[Active Logic](https://activelogic.com)**
+   # Terminal 3: Worker Queue Horizon (Linux / macOS / WSL)
+   php artisan horizon
+   # Alternatif sementara di Windows lokal tanpa pcntl:
+   php artisan queue:work
+   ```
 
-## Contributing
+## Perintah Pemeriksaan & Pengujian
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+Sebelum commit atau rilis, pastikan seluruh pemeriksaan berikut lolos:
 
-## Code of Conduct
+```bash
+./vendor/bin/pint --test
+./vendor/bin/phpstan analyse --memory-limit=512M
+./vendor/bin/pest
+npm run typecheck
+npm run test
+npm run build
+```
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+## Perintah Operasional Penting
 
-## Security Vulnerabilities
+- **Rekonsiliasi saldo kredit harian** (dijadwalkan pukul 00:05 WIB):
+  ```bash
+  php artisan credits:reconcile
+  ```
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+## Status Fase Implementasi
 
-## License
-
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+- **Fase 1 (Fondasi):** Selesai — Scaffold Laravel 12 + Vue 3 + Inertia, migrasi & seeder katalog, Google OAuth + batas 5 perangkat + middleware `banned`, `CreditService` (ledger append-only + `credits:reconcile`), manajer API key terenkripsi + rotasi `KeyPool`, UI shell + modal + i18n `id`/`en`, PWA manifest + service worker, serta uji penerimaan `T-01..T-04, T-18, T-19`.
+- **Fase 2–6:** Siap dikerjakan bertahap sesuai [PRD.md §17](PRD.md).
