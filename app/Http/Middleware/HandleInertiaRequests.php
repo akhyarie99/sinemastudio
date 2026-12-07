@@ -50,7 +50,7 @@ class HandleInertiaRequests extends Middleware
                     'credit_balance' => $user->credit_balance,
                     'locale' => $user->locale,
                     'key_counts' => $keyCounts,
-                    'project_count' => 0,
+                    'project_count' => $user->projects()->count(),
                     'preferences' => [
                         'dismissed_announcement_version' => $preferences !== null ? $preferences->dismissed_announcement_version : 0,
                         'hide_quickguide' => $preferences !== null ? $preferences->hide_quickguide : false,

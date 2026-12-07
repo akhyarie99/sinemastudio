@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { Head, usePage } from '@inertiajs/vue3';
+import { Head, router, usePage } from '@inertiajs/vue3';
 import { computed, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import AppLayout from '@/Layouts/AppLayout.vue';
+import { api } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth';
 import { useCatalogStore } from '@/stores/catalog';
 
@@ -13,6 +14,24 @@ const catalogStore = useCatalogStore();
 
 const activeTab = ref<'video' | 'motion'>('video');
 const nicheQuery = ref('');
+const creatingMotion = ref(false);
+
+async function startMotionProject(styleSlug: string): Promise<void> {
+    if (creatingMotion.value) {
+        return;
+    }
+    creatingMotion.value = true;
+    try {
+        const res = await api.createProject({
+            type: 'motion',
+            motion_style_slug: styleSlug,
+            aspect_ratio: '9:16',
+        });
+        router.visit(`/motion/${res.project.uuid}`);
+    } finally {
+        creatingMotion.value = false;
+    }
+}
 
 const studioConfig = computed(
     () => (page.props.studio as { free_renders_per_day?: number } | undefined) ?? { free_renders_per_day: 2 },
@@ -178,11 +197,37 @@ onMounted(() => {
                 <article
                     v-for="style in motionStyles"
                     :key="style.id"
-                    class="rounded-2xl border border-slate-800 bg-slate-900/70 p-4"
+                    class="flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-900/70 p-4 transition hover:border-amber-400/40"
                 >
-                    <h3 class="text-sm font-semibold text-slate-100">{{ style.name }}</h3>
-                    <p class="mt-1 text-xs font-medium text-amber-300">{{ style.tagline }}</p>
-                    <p class="mt-2 text-xs leading-relaxed text-slate-400">{{ style.description }}</p>
+                    <div>
+                        <div class="flex items-start justify-between gap-2">
+                            <h3 class="text-sm font-semibold text-slate-100">{{ style.name }}</h3>
+                            <span
+                                class="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                                :class="
+                                    style.renderer === 'stickman' || style.renderer === 'flat'
+                                        ? 'bg-emerald-500/15 text-emerald-300'
+                                        : 'bg-slate-800 text-slate-400'
+                                "
+                            >
+                                {{
+                                    style.renderer === 'stickman' || style.renderer === 'flat'
+                                        ? t('dashboard.motion_ready_badge')
+                                        : t('dashboard.motion_soon_badge')
+                                }}
+                            </span>
+                        </div>
+                        <p class="mt-1 text-xs font-medium text-amber-300">{{ style.tagline }}</p>
+                        <p class="mt-2 text-xs leading-relaxed text-slate-400">{{ style.description }}</p>
+                    </div>
+                    <button
+                        type="button"
+                        :disabled="creatingMotion"
+                        class="mt-4 rounded-xl bg-amber-400 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                        @click="startMotionProject(style.slug)"
+                    >
+                        {{ t('dashboard.start_motion_btn') }}
+                    </button>
                 </article>
             </div>
         </section>

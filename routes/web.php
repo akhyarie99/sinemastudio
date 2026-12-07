@@ -2,11 +2,16 @@
 
 declare(strict_types=1);
 
+use App\Http\Controllers\AssetController;
 use App\Http\Controllers\Auth\GoogleAuthController;
 use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\Credit\CreditController;
+use App\Http\Controllers\JobStatusController;
 use App\Http\Controllers\Key\ApiKeyController;
+use App\Http\Controllers\Motion\MotionController;
 use App\Http\Controllers\PreferenceController;
+use App\Http\Controllers\Project\ProjectController;
+use App\Http\Controllers\Render\RenderController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
@@ -33,6 +38,8 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
         return Inertia::render('Dashboard');
     })->name('dashboard');
 
+    Route::get('/motion/{project}', [MotionController::class, 'show'])->name('motion.show');
+
     Route::middleware('throttle:api')->prefix('api')->group(function (): void {
         Route::get('/catalog', [CatalogController::class, 'index'])->name('api.catalog');
         Route::get('/credits', [CreditController::class, 'index'])->name('api.credits.index');
@@ -46,5 +53,33 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
         Route::post('/keys/{provider}', [ApiKeyController::class, 'store'])->name('api.keys.store');
         Route::post('/keys/{provider}/test', [ApiKeyController::class, 'test'])->name('api.keys.test');
         Route::delete('/keys/{provider}/{apiKey}', [ApiKeyController::class, 'destroy'])->name('api.keys.destroy');
+
+        Route::get('/projects', [ProjectController::class, 'index'])->name('api.projects.index');
+        Route::post('/projects', [ProjectController::class, 'store'])->name('api.projects.store');
+        Route::get('/projects/{project}', [ProjectController::class, 'show'])->name('api.projects.show');
+        Route::patch('/projects/{project}', [ProjectController::class, 'update'])->name('api.projects.update');
+        Route::delete('/projects/{project}', [ProjectController::class, 'destroy'])->name('api.projects.destroy');
+
+        Route::middleware('throttle:generate')->group(function (): void {
+            Route::post('/projects/{project}/motion/script', [MotionController::class, 'generateScript'])
+                ->name('api.motion.script');
+            Route::post('/projects/{project}/motion/voice', [MotionController::class, 'generateVoice'])
+                ->name('api.motion.voice');
+            Route::post('/projects/{project}/motion/plan', [MotionController::class, 'generatePlan'])
+                ->name('api.motion.plan.generate');
+        });
+
+        Route::post('/projects/{project}/motion/upload-audio', [MotionController::class, 'uploadAudio'])
+            ->name('api.motion.upload_audio');
+        Route::put('/projects/{project}/motion/plan', [MotionController::class, 'updatePlan'])
+            ->name('api.motion.plan.update');
+
+        Route::get('/jobs/{job}', [JobStatusController::class, 'show'])->name('api.jobs.show');
+
+        Route::post('/render/authorize', [RenderController::class, 'authorizeRender'])->name('api.render.authorize');
+        Route::post('/render/complete', [RenderController::class, 'completeRender'])->name('api.render.complete');
+
+        Route::get('/assets/{asset}/url', [AssetController::class, 'url'])->name('api.assets.url');
+        Route::get('/assets/{asset}/download', [AssetController::class, 'download'])->name('api.assets.download');
     });
 });

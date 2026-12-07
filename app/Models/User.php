@@ -117,4 +117,28 @@ class User extends Authenticatable
     {
         return $this->hasMany(CreditLedger::class);
     }
+
+    /**
+     * @return HasMany<Project, $this>
+     */
+    public function projects(): HasMany
+    {
+        return $this->hasMany(Project::class);
+    }
+
+    /**
+     * @return HasMany<Asset, $this>
+     */
+    public function assets(): HasMany
+    {
+        return $this->hasMany(Asset::class);
+    }
+
+    /**
+     * @return HasMany<RenderUsage, $this>
+     */
+    public function renderUsages(): HasMany
+    {
+        return $this->hasMany(RenderUsage::class);
+    }
 }

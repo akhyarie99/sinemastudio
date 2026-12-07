@@ -9,9 +9,13 @@ const appName = import.meta.env.VITE_APP_NAME || 'Sinema Studio';
 
 createInertiaApp({
     title: (title) => (title ? `${title} — ${appName}` : appName),
-    resolve: (name) => {
-        const pages = import.meta.glob<DefineComponent>('./Pages/**/*.vue', { eager: true });
-        return pages[`./Pages/${name}.vue`];
+    resolve: async (name) => {
+        const pages = import.meta.glob<DefineComponent>('./Pages/**/*.vue');
+        const loader = pages[`./Pages/${name}.vue`];
+        if (!loader) {
+            throw new Error(`Inertia page not found: ${name}`);
+        }
+        return (await loader()) as DefineComponent;
     },
     setup({ el, App, props, plugin }) {
         const pinia = createPinia();

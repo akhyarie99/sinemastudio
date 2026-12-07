@@ -94,9 +94,21 @@ export interface QuotaGuideRow {
     recommendation: string;
 }
 
+export interface VoiceItem {
+    id: number;
+    slug: string;
+    display_name: string;
+    persona: string;
+    category: string;
+    gender: 'male' | 'female';
+    provider_voice: string;
+    style_prompt: string;
+}
+
 export interface CatalogResponse {
     niches: NicheItem[];
     motion_styles: MotionStyleItem[];
+    voices: VoiceItem[];
     credit_packages: CreditPackageItem[];
     faqs: FaqItem[];
     announcements: AnnouncementItem[];

@@ -13,3 +13,6 @@ All notable changes to Sinema Studio will be documented in this file.
 - `feat(pwa): manifest + service worker` — `manifest.webmanifest`, ikon aplikasi PNG/SVG, `sw.js` cache shell, halaman `offline.html`, dukungan `beforeinstallprompt` + panduan iOS Safari.
 - `test: acceptance T-01..T-04, T-18, T-19` — Tes penerimaan Fase 1 sesuai `PRD §18`.
 - `docs: README` — Panduan setup lokal, konfigurasi `.env`, Horizon, perintah uji, dan ringkasan status Fase 1.
+
+## [Unreleased] - Fase 2 (Motion MVP)
+- `feat(motion): studio + render engine` — Migrasi `projects`, `assets`, `motion_plans`, `generation_jobs`, `render_usage`; `GeminiProvider` (Text JSON + TTS WAV); `AssetService` (upload aman + signed URL); `MotionPlanSanitizer` + Ajv validator; renderer `stickman` & `flat`; engine WebCodecs + `mp4-muxer`; `RenderQuotaService`; serta `Motion/Studio.vue`.

@@ -1,0 +1,728 @@
+<script setup lang="ts">
+import { Head, Link } from '@inertiajs/vue3';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useI18n } from 'vue-i18n';
+import AppLayout from '@/Layouts/AppLayout.vue';
+import { api, extractApiError } from '@/lib/api';
+import { getMotionRenderer } from '@/render/motion/renderers';
+import type { MotionPlanData } from '@/render/motion/renderers/types';
+import { validateAndFixMotionPlan } from '@/render/motion/validator';
+import { DEFAULT_SUBTITLE_STYLE, drawSubtitle, splitIntoSubtitleChunks } from '@/render/subtitles';
+import { useAuthStore } from '@/stores/auth';
+import { useCatalogStore } from '@/stores/catalog';
+
+interface ProjectProp {
+    uuid: string;
+    title: string;
+    aspect_ratio: '9:16' | '16:9';
+    voice_id: number | null;
+    voice_style_note: string | null;
+    render_settings: {
+        motion_script?: string;
+        show_subtitle?: boolean;
+        director_note?: string;
+    } | null;
+    motion_style: { slug: string; name: string; renderer: string } | null;
+    motion_plan: {
+        plan: MotionPlanData;
+        audio_duration_ms: number | null;
+        auto_fix_log: string[] | null;
+    } | null;
+}
+
+const props = defineProps<{
+    project: ProjectProp;
+    audio_url: string | null;
+    free_renders_left: number;
+}>();
+
+const { t } = useI18n();
+const authStore = useAuthStore();
+const catalogStore = useCatalogStore();
+
+const mode = ref<'idea' | 'own'>('idea');
+const idea = ref('');
+const durationMinutes = ref<number>(1);
+const scriptText = ref(props.project.render_settings?.motion_script ?? '');
+const selectedVoiceId = ref<number | null>(props.project.voice_id);
+const styleNote = ref(props.project.voice_style_note ?? '');
+const orientation = ref<'9:16' | '16:9'>(props.project.aspect_ratio === '16:9' ? '16:9' : '9:16');
+const showSubtitle = ref<boolean>(props.project.render_settings?.show_subtitle ?? true);
+const directorNote = ref(props.project.render_settings?.director_note ?? '');
+
+const audioUrl = ref<string | null>(props.audio_url);
+const audioDurationMs = ref<number>(props.project.motion_plan?.audio_duration_ms ?? 0);
+const autoFixLog = ref<string[]>(props.project.motion_plan?.auto_fix_log ?? []);
+const showFixes = ref(false);
+const freeLeft = ref(props.free_renders_left);
+
+const rendererKey = computed(() => props.project.motion_style?.renderer ?? 'stickman');
+const plan = ref<MotionPlanData>(
+    props.project.motion_plan?.plan ?? {
+        version: 1,
+        style: rendererKey.value,
+        orientation: orientation.value,
+        fps: 30,
+        palette: { bg: '#FFF1D6', accent: '#F59E0B', ink: '#1B1B1B' },
+        scenes: [
+            {
+                id: 's1',
+                start_ms: 0,
+                duration_ms: 5000,
+                title_big: 'PRATINJAU MOTION',
+                title_small: '',
+                narration: 'Tulis naskah dan klik Buat Adegan untuk memulai.',
+                subtitle: 'Tulis naskah dan klik Buat Adegan untuk memulai.',
+                background: { preset: 'studio_minimal', variant: 1 },
+                actors: [
+                    {
+                        id: 'a1',
+                        type: rendererKey.value,
+                        variant: 'dewasa',
+                        pos: [0.5, 0.78],
+                        scale: 1.1,
+                        expression: 'senang',
+                        action: 'melambai',
+                        props: [],
+                    },
+                ],
+                objects: [],
+                camera: { move: 'zoom_in_pelan' },
+                transition_in: 'fade',
+            },
+        ],
+    },
+);
+
+const busy = ref<'script' | 'voice' | 'plan' | 'render' | null>(null);
+const renderPercent = ref(0);
+const errorMessage = ref<string | null>(null);
+const jsonEditorOpen = ref(false);
+const jsonDraft = ref(JSON.stringify(plan.value, null, 2));
+
+const wordCount = computed(() => {
+    const trimmed = scriptText.value.trim();
+    return trimmed ? trimmed.split(/\s+/).length : 0;
+});
+const estimatedMinutes = computed(() => (wordCount.value / 127).toFixed(1));
+
+const motionVoicePresets = new Set(['Kore', 'Aoede', 'Leda', 'Zephyr', 'Charon', 'Orus', 'Puck', 'Fenrir']);
+const voices = computed(() => {
+    const all = catalogStore.catalog?.voices ?? [];
+    const recommended = all.filter((v) => motionVoicePresets.has(v.provider_voice));
+    const others = all.filter((v) => !motionVoicePresets.has(v.provider_voice));
+    return [...recommended, ...others];
+});
+
+// Canvas Preview State
+const canvasRef = ref<HTMLCanvasElement | null>(null);
+const audioElRef = ref<HTMLAudioElement | null>(null);
+const isPlaying = ref(false);
+const playheadMs = ref(0);
+let rafId = 0;
+let lastFrameTs = 0;
+
+const totalDurationMs = computed(() => {
+    const planMs = plan.value.scenes.reduce((sum, s) => sum + s.duration_ms, 0) || 5000;
+    return Math.max(planMs, audioDurationMs.value);
+});
+
+function formatMs(ms: number): string {
+    const sec = Math.floor(ms / 1000);
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+function drawPreviewFrame(): void {
+    const canvas = canvasRef.value;
+    if (!canvas) {
+        return;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+        return;
+    }
+
+    const w = orientation.value === '9:16' ? 360 : 640;
+    const h = orientation.value === '9:16' ? 640 : 360;
+    if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+    }
+
+    const scene =
+        plan.value.scenes.find((s) => playheadMs.value >= s.start_ms && playheadMs.value < s.start_ms + s.duration_ms) ??
+        plan.value.scenes[0];
+
+    if (!scene) {
+        return;
+    }
+
+    const localSec = Math.max(0, (playheadMs.value - scene.start_ms) / 1000);
+    const drawFn = getMotionRenderer(plan.value.style || rendererKey.value);
+    drawFn(ctx, localSec, scene, plan.value, w, h);
+
+    if (showSubtitle.value) {
+        const chunks = splitIntoSubtitleChunks(scene.subtitle || scene.narration, scene.duration_ms, scene.start_ms);
+        const chunk = chunks.find((c) => playheadMs.value >= c.startMs && playheadMs.value < c.endMs) ?? null;
+        if (chunk) {
+            const ratio = (playheadMs.value - chunk.startMs) / Math.max(1, chunk.endMs - chunk.startMs);
+            drawSubtitle(ctx, w, h, chunk, DEFAULT_SUBTITLE_STYLE, 'bottom', 'medium', ratio);
+        }
+    }
+}
+
+function tickPreview(ts: number): void {
+    if (!isPlaying.value) {
+        return;
+    }
+    if (lastFrameTs === 0) {
+        lastFrameTs = ts;
+    }
+    const delta = ts - lastFrameTs;
+    lastFrameTs = ts;
+    playheadMs.value += delta;
+
+    if (playheadMs.value >= totalDurationMs.value) {
+        playheadMs.value = 0;
+        isPlaying.value = false;
+        audioElRef.value?.pause();
+        if (audioElRef.value) {
+            audioElRef.value.currentTime = 0;
+        }
+        drawPreviewFrame();
+        return;
+    }
+
+    drawPreviewFrame();
+    rafId = requestAnimationFrame(tickPreview);
+}
+
+function togglePlay(): void {
+    if (isPlaying.value) {
+        isPlaying.value = false;
+        cancelAnimationFrame(rafId);
+        audioElRef.value?.pause();
+        return;
+    }
+
+    isPlaying.value = true;
+    lastFrameTs = 0;
+    if (audioElRef.value && audioUrl.value) {
+        audioElRef.value.currentTime = playheadMs.value / 1000;
+        audioElRef.value.play().catch(() => {});
+    }
+    rafId = requestAnimationFrame(tickPreview);
+}
+
+function resetPreview(): void {
+    isPlaying.value = false;
+    cancelAnimationFrame(rafId);
+    playheadMs.value = 0;
+    if (audioElRef.value) {
+        audioElRef.value.pause();
+        audioElRef.value.currentTime = 0;
+    }
+    drawPreviewFrame();
+}
+
+async function pollJob(jobUuid: string): Promise<Record<string, unknown> | null> {
+    for (let i = 0; i < 60; i++) {
+        const job = await api.getJob(jobUuid);
+        if (job.status === 'succeeded') {
+            return job.result;
+        }
+        if (job.status === 'failed') {
+            throw new Error(job.error_message || 'Proses AI gagal.');
+        }
+        await new Promise((r) => setTimeout(r, 1500));
+    }
+    throw new Error('Waktu tunggu job melebihi batas.');
+}
+
+async function handleGenerateScript(): Promise<void> {
+    busy.value = 'script';
+    errorMessage.value = null;
+    try {
+        const { job } = await api.generateMotionScript(props.project.uuid, idea.value, durationMinutes.value);
+        const res = await pollJob(job.uuid);
+        if (res && typeof res.narration === 'string') {
+            scriptText.value = res.narration;
+        }
+    } catch (err) {
+        errorMessage.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
+    } finally {
+        busy.value = null;
+    }
+}
+
+async function handleGenerateVoice(): Promise<void> {
+    if (!selectedVoiceId.value) {
+        return;
+    }
+    busy.value = 'voice';
+    errorMessage.value = null;
+    try {
+        const { job } = await api.generateMotionVoice(
+            props.project.uuid,
+            scriptText.value,
+            selectedVoiceId.value,
+            styleNote.value,
+        );
+        const res = await pollJob(job.uuid);
+        if (res) {
+            audioUrl.value = typeof res.audio_url === 'string' ? res.audio_url : null;
+            audioDurationMs.value = typeof res.duration_ms === 'number' ? res.duration_ms : 0;
+        }
+    } catch (err) {
+        errorMessage.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
+    } finally {
+        busy.value = null;
+    }
+}
+
+async function handleAudioUpload(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) {
+        return;
+    }
+    errorMessage.value = null;
+    try {
+        const objectUrl = URL.createObjectURL(file);
+        const audio = new Audio(objectUrl);
+        const durationMs = await new Promise<number>((resolve) => {
+            audio.addEventListener('loadedmetadata', () => resolve(Math.round((audio.duration || 5) * 1000)));
+            audio.addEventListener('error', () => resolve(5000));
+        });
+        URL.revokeObjectURL(objectUrl);
+
+        const res = await api.uploadMotionAudio(props.project.uuid, file, durationMs, scriptText.value);
+        audioUrl.value = res.audio_url;
+        audioDurationMs.value = res.duration_ms;
+    } catch (err) {
+        errorMessage.value = extractApiError(err).message;
+    }
+}
+
+async function handleGeneratePlan(): Promise<void> {
+    busy.value = 'plan';
+    errorMessage.value = null;
+    try {
+        const { job } = await api.generateMotionPlan(props.project.uuid, {
+            script_text: scriptText.value,
+            orientation: orientation.value,
+            show_subtitle: showSubtitle.value,
+            director_note: directorNote.value,
+        });
+        const res = await pollJob(job.uuid);
+        if (res && res.plan) {
+            plan.value = res.plan as MotionPlanData;
+            autoFixLog.value = Array.isArray(res.auto_fix_log) ? (res.auto_fix_log as string[]) : [];
+            jsonDraft.value = JSON.stringify(plan.value, null, 2);
+            resetPreview();
+        }
+    } catch (err) {
+        errorMessage.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
+    } finally {
+        busy.value = null;
+    }
+}
+
+async function handleSaveManualJson(): Promise<void> {
+    errorMessage.value = null;
+    try {
+        const parsed = JSON.parse(jsonDraft.value) as Record<string, unknown>;
+        const checked = validateAndFixMotionPlan(parsed, rendererKey.value, orientation.value);
+        const res = await api.saveMotionPlan(props.project.uuid, checked.plan as unknown as Record<string, unknown>);
+        plan.value = res.motion_plan.plan as unknown as MotionPlanData;
+        autoFixLog.value = res.motion_plan.auto_fix_log ?? checked.fixes;
+        jsonDraft.value = JSON.stringify(plan.value, null, 2);
+        jsonEditorOpen.value = false;
+        resetPreview();
+    } catch (err) {
+        errorMessage.value = err instanceof Error ? err.message : extractApiError(err).message;
+    }
+}
+
+async function handleRenderMp4(): Promise<void> {
+    busy.value = 'render';
+    renderPercent.value = 0;
+    errorMessage.value = null;
+    try {
+        const authRes = await api.authorizeRender(props.project.uuid);
+        if (!authRes.allowed || !authRes.authorize_token) {
+            throw new Error('Saldo kredit tidak mencukupi untuk render tambahan.');
+        }
+
+        const { renderMotionToMp4 } = await import('@/render/engine');
+        const blob = await renderMotionToMp4({
+            plan: plan.value,
+            audioUrl: audioUrl.value,
+            audioDurationMs: audioDurationMs.value,
+            showSubtitle: showSubtitle.value,
+            onProgress: (p) => {
+                renderPercent.value = p.percent;
+            },
+        });
+
+        const completeRes = await api.completeRender({
+            authorize_token: authRes.authorize_token,
+            output_aspect: orientation.value,
+            duration_ms: totalDurationMs.value,
+        });
+        freeLeft.value = completeRes.free_left;
+        authStore.updateBalance(completeRes.credit_balance);
+
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${props.project.title.replace(/[^a-z0-9-_]/gi, '_')}.mp4`;
+        a.click();
+        URL.revokeObjectURL(url);
+    } catch (err) {
+        errorMessage.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
+    } finally {
+        busy.value = null;
+    }
+}
+
+watch([orientation, showSubtitle], () => {
+    plan.value = { ...plan.value, orientation: orientation.value };
+    drawPreviewFrame();
+});
+
+onMounted(async () => {
+    await catalogStore.ensureLoaded();
+    if (!selectedVoiceId.value && voices.value.length > 0) {
+        const puck = voices.value.find((v) => v.provider_voice === 'Puck');
+        selectedVoiceId.value = puck?.id ?? voices.value[0].id;
+    }
+    drawPreviewFrame();
+});
+
+onBeforeUnmount(() => {
+    cancelAnimationFrame(rafId);
+});
+</script>
+
+<template>
+    <Head :title="t('motion.studio_title')" />
+    <AppLayout>
+        <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+                <Link href="/dashboard" class="text-xs text-amber-300 hover:underline">
+                    {{ t('motion.back_dashboard') }}
+                </Link>
+                <h1 class="mt-1 text-xl font-bold text-slate-100">
+                    {{ t('motion.studio_title') }} — {{ project.motion_style?.name ?? 'Stickman' }}
+                </h1>
+            </div>
+            <span class="rounded-full bg-slate-900 px-3 py-1 text-xs text-slate-300">
+                {{ t('motion.free_quota_left', { count: freeLeft }) }}
+            </span>
+        </div>
+
+        <div v-if="errorMessage" class="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+            {{ errorMessage }}
+        </div>
+
+        <div class="grid gap-6 lg:grid-cols-12">
+            <!-- Panel Kiri -->
+            <section class="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-5 lg:col-span-6">
+                <div class="flex gap-2">
+                    <button
+                        type="button"
+                        class="rounded-xl px-3.5 py-2 text-xs font-semibold"
+                        :class="mode === 'idea' ? 'bg-amber-400 text-slate-950' : 'border border-slate-700 text-slate-300'"
+                        @click="mode = 'idea'"
+                    >
+                        {{ t('motion.mode_idea') }}
+                    </button>
+                    <button
+                        type="button"
+                        class="rounded-xl px-3.5 py-2 text-xs font-semibold"
+                        :class="mode === 'own' ? 'bg-amber-400 text-slate-950' : 'border border-slate-700 text-slate-300'"
+                        @click="mode = 'own'"
+                    >
+                        {{ t('motion.mode_own') }}
+                    </button>
+                </div>
+
+                <div v-if="mode === 'idea'" class="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+                    <div>
+                        <label class="mb-1 block text-xs text-slate-400">{{ t('motion.idea_label') }}</label>
+                        <input
+                            v-model="idea"
+                            type="text"
+                            :placeholder="t('motion.idea_placeholder')"
+                            class="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+                        />
+                    </div>
+                    <div>
+                        <span class="mb-1 block text-xs text-slate-400">{{ t('motion.duration_label') }}</span>
+                        <div class="flex flex-wrap gap-2">
+                            <button
+                                v-for="opt in [0.5, 1, 2, 3]"
+                                :key="opt"
+                                type="button"
+                                class="rounded-lg px-3 py-1 text-xs font-medium"
+                                :class="
+                                    durationMinutes === opt
+                                        ? 'bg-amber-400 text-slate-950'
+                                        : 'border border-slate-700 text-slate-300'
+                                "
+                                @click="durationMinutes = opt"
+                            >
+                                {{ opt === 0.5 ? '±30 dtk' : `±${opt} mnt` }}
+                            </button>
+                        </div>
+                    </div>
+                    <button
+                        type="button"
+                        :disabled="busy !== null || !idea.trim()"
+                        class="rounded-lg bg-amber-400 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                        @click="handleGenerateScript"
+                    >
+                        {{ busy === 'script' ? t('motion.generating_script') : t('motion.generate_script') }}
+                    </button>
+                </div>
+
+                <div>
+                    <div class="mb-1 flex items-center justify-between text-xs">
+                        <label class="text-slate-400">{{ t('motion.script_label') }}</label>
+                        <span class="text-slate-400">
+                            {{ t('motion.word_counter', { words: wordCount, minutes: estimatedMinutes }) }}
+                        </span>
+                    </div>
+                    <textarea
+                        v-model="scriptText"
+                        rows="5"
+                        :placeholder="t('motion.script_placeholder')"
+                        class="w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-xs leading-relaxed text-slate-100"
+                    />
+                </div>
+
+                <div v-if="mode === 'idea'" class="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+                    <label class="block text-xs text-slate-400">{{ t('motion.voice_label') }}</label>
+                    <select
+                        v-model="selectedVoiceId"
+                        class="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+                    >
+                        <option v-for="v in voices" :key="v.id" :value="v.id">
+                            {{ v.display_name }} • {{ v.persona }} ({{ v.category }}){{ v.provider_voice === 'Puck' ? ' ★' : '' }}
+                        </option>
+                    </select>
+                    <input
+                        v-model="styleNote"
+                        type="text"
+                        :placeholder="t('motion.voice_style_note')"
+                        class="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100"
+                    />
+                    <button
+                        type="button"
+                        :disabled="busy !== null || !scriptText.trim()"
+                        class="rounded-lg border border-amber-400/40 bg-amber-400/15 px-4 py-2 text-xs font-semibold text-amber-300 hover:bg-amber-400/25 disabled:opacity-50"
+                        @click="handleGenerateVoice"
+                    >
+                        {{
+                            busy === 'voice'
+                                ? t('motion.generating_voice')
+                                : audioUrl
+                                  ? t('motion.regenerate_voice')
+                                  : t('motion.generate_voice')
+                        }}
+                    </button>
+                </div>
+
+                <div v-else class="rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+                    <label class="mb-2 block text-xs text-slate-400">{{ t('motion.upload_audio_label') }}</label>
+                    <input
+                        type="file"
+                        accept="audio/mpeg,audio/wav,audio/mp4,audio/x-m4a,audio/ogg"
+                        class="text-xs text-slate-300"
+                        @change="handleAudioUpload"
+                    />
+                </div>
+
+                <audio v-if="audioUrl" ref="audioElRef" :src="audioUrl" controls class="w-full" />
+
+                <div class="grid gap-3 sm:grid-cols-2">
+                    <div>
+                        <label class="mb-1 block text-xs text-slate-400">{{ t('motion.orientation_label') }}</label>
+                        <div class="flex gap-2">
+                            <button
+                                type="button"
+                                class="flex-1 rounded-lg py-1.5 text-xs font-semibold"
+                                :class="
+                                    orientation === '9:16'
+                                        ? 'bg-amber-400 text-slate-950'
+                                        : 'border border-slate-700 text-slate-300'
+                                "
+                                @click="orientation = '9:16'"
+                            >
+                                9:16
+                            </button>
+                            <button
+                                type="button"
+                                class="flex-1 rounded-lg py-1.5 text-xs font-semibold"
+                                :class="
+                                    orientation === '16:9'
+                                        ? 'bg-amber-400 text-slate-950'
+                                        : 'border border-slate-700 text-slate-300'
+                                "
+                                @click="orientation = '16:9'"
+                            >
+                                16:9
+                            </button>
+                        </div>
+                    </div>
+                    <label class="flex items-center gap-2 self-end rounded-lg border border-slate-800 px-3 py-2 text-xs text-slate-200">
+                        <input v-model="showSubtitle" type="checkbox" class="accent-amber-400" />
+                        <span>{{ t('motion.subtitle_label') }}</span>
+                    </label>
+                </div>
+
+                <div>
+                    <label class="mb-1 block text-xs text-slate-400">{{ t('motion.director_note_label') }}</label>
+                    <input
+                        v-model="directorNote"
+                        type="text"
+                        :placeholder="t('motion.director_note_placeholder')"
+                        class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                    />
+                </div>
+
+                <div class="flex flex-wrap items-center gap-3">
+                    <button
+                        type="button"
+                        :disabled="busy !== null || !scriptText.trim()"
+                        class="rounded-xl bg-amber-400 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                        @click="handleGeneratePlan"
+                    >
+                        {{ busy === 'plan' ? t('motion.generating_plan') : t('motion.generate_plan') }}
+                    </button>
+
+                    <button
+                        v-if="autoFixLog.length > 0"
+                        type="button"
+                        class="rounded-full bg-emerald-500/15 px-3 py-1 text-[11px] font-medium text-emerald-300"
+                        @click="showFixes = !showFixes"
+                    >
+                        {{ t('motion.autofix_badge', { count: autoFixLog.length }) }}
+                    </button>
+                </div>
+
+                <ul v-if="showFixes && autoFixLog.length > 0" class="list-inside list-disc rounded-lg bg-slate-950 p-3 text-[11px] text-slate-400">
+                    <li v-for="(fix, idx) in autoFixLog" :key="idx">{{ fix }}</li>
+                </ul>
+            </section>
+
+            <!-- Panel Kanan -->
+            <section class="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-5 lg:col-span-6">
+                <div class="flex items-center justify-between">
+                    <h2 class="text-sm font-bold text-slate-100">{{ t('motion.preview_title') }}</h2>
+                    <span class="font-mono text-xs text-slate-400">
+                        {{ formatMs(playheadMs) }} / {{ formatMs(totalDurationMs) }}
+                    </span>
+                </div>
+
+                <div class="flex justify-center rounded-xl border border-slate-800 bg-slate-950 p-3">
+                    <canvas
+                        ref="canvasRef"
+                        class="max-h-[420px] max-w-full rounded-lg border border-slate-800 shadow-lg"
+                    />
+                </div>
+
+                <input
+                    type="range"
+                    min="0"
+                    :max="totalDurationMs"
+                    :value="playheadMs"
+                    class="w-full accent-amber-400"
+                    @input="
+                        playheadMs = Number(($event.target as HTMLInputElement).value);
+                        drawPreviewFrame();
+                    "
+                />
+
+                <div class="flex flex-wrap gap-2">
+                    <button
+                        type="button"
+                        class="rounded-lg border border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
+                        @click="togglePlay"
+                    >
+                        {{ isPlaying ? t('motion.pause') : t('motion.play') }}
+                    </button>
+                    <button
+                        type="button"
+                        class="rounded-lg border border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
+                        @click="resetPreview"
+                    >
+                        {{ t('motion.reset') }}
+                    </button>
+                    <button
+                        type="button"
+                        :disabled="busy === 'render'"
+                        class="ml-auto rounded-lg bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                        @click="handleRenderMp4"
+                    >
+                        {{ busy === 'render' ? t('motion.rendering', { percent: renderPercent }) : t('motion.render_mp4') }}
+                    </button>
+                </div>
+
+                <div class="border-t border-slate-800 pt-4">
+                    <div class="flex items-center justify-between">
+                        <h3 class="text-xs font-semibold text-slate-300">
+                            {{ t('motion.scenes_count', { count: plan.scenes.length }) }}
+                        </h3>
+                        <button
+                            type="button"
+                            class="text-xs text-amber-300 hover:underline"
+                            @click="
+                                jsonDraft = JSON.stringify(plan, null, 2);
+                                jsonEditorOpen = !jsonEditorOpen;
+                            "
+                        >
+                            {{ t('motion.edit_json') }}
+                        </button>
+                    </div>
+
+                    <div v-if="jsonEditorOpen" class="mt-3 space-y-2">
+                        <textarea
+                            v-model="jsonDraft"
+                            rows="10"
+                            class="w-full rounded-xl border border-slate-700 bg-slate-950 p-3 font-mono text-[11px] text-emerald-300"
+                        />
+                        <button
+                            type="button"
+                            class="rounded-lg bg-amber-400 px-4 py-1.5 text-xs font-semibold text-slate-950"
+                            @click="handleSaveManualJson"
+                        >
+                            {{ t('motion.save_json') }}
+                        </button>
+                    </div>
+
+                    <ul v-else class="mt-2 max-h-56 space-y-1.5 overflow-y-auto">
+                        <li
+                            v-for="(scene, idx) in plan.scenes"
+                            :key="scene.id"
+                            class="cursor-pointer rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-2 text-xs hover:border-amber-400/40"
+                            @click="
+                                playheadMs = scene.start_ms;
+                                drawPreviewFrame();
+                            "
+                        >
+                            <div class="flex items-center justify-between font-semibold text-slate-200">
+                                <span>#{{ idx + 1 }} {{ scene.title_big || scene.id }}</span>
+                                <span class="font-mono text-[11px] text-slate-400">{{ (scene.duration_ms / 1000).toFixed(1) }}s</span>
+                            </div>
+                            <p class="mt-0.5 truncate text-[11px] text-slate-400">{{ scene.narration }}</p>
+                        </li>
+                    </ul>
+                </div>
+            </section>
+        </div>
+    </AppLayout>
+</template>

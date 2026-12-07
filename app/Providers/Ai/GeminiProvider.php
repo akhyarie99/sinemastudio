@@ -1,0 +1,363 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Providers\Ai;
+
+use App\Enums\AiModelKind;
+use App\Exceptions\ProviderKeyException;
+use App\Models\AiModel;
+use App\Models\UserApiKey;
+use App\Models\Voice;
+use App\Providers\Ai\Contracts\TextProvider;
+use App\Providers\Ai\Contracts\TtsProvider;
+use App\Providers\Ai\Dto\AudioResult;
+use App\Services\Studio\JsonSchemaValidator;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Http;
+
+final class GeminiProvider implements TextProvider, TtsProvider
+{
+    public function __construct(
+        private readonly JsonSchemaValidator $schemaValidator,
+    ) {
+    }
+
+    /**
+     * @param  array<string, mixed>  $schema
+     * @return array<string, mixed>
+     */
+    public function generateJson(string $system, string $user, array $schema, UserApiKey $key): array
+    {
+        $secret = $key->decryptedSecret();
+        $apiKey = trim($secret['api_key'] ?? '');
+        if ($apiKey === '') {
+            throw new ProviderKeyException('API key Gemini kosong.', 'KEY_INVALID');
+        }
+
+        $model = $this->resolveModel(AiModelKind::Text, 'gemini-2.5-flash');
+        $lastError = 'Respons AI tidak valid.';
+
+        // Try up to 2 times (initial + 1 automatic retry if JSON/schema is malformed).
+        for ($attempt = 0; $attempt < 2; $attempt++) {
+            $userPrompt = $attempt === 0
+                ? $user
+                : $user."\n\nPERINGATAN: Respons sebelumnya tidak sesuai JSON Schema. Kembalikan HANYA JSON valid sesuai schema.";
+
+            $text = $this->callTextApi($model, $apiKey, $system, $userPrompt, $schema);
+            $decoded = $this->decodeJson($text);
+
+            if ($decoded !== null) {
+                $validation = $this->schemaValidator->validate($decoded, $schema);
+                if ($validation['valid']) {
+                    return $decoded;
+                }
+                $lastError = implode('; ', $validation['errors']);
+            } else {
+                $lastError = 'Output AI bukan JSON yang valid.';
+            }
+        }
+
+        throw new ProviderKeyException(
+            'AI menghasilkan format data tidak sesuai. Silakan coba ulang.',
+            'AI_INVALID_JSON',
+            retryable: true,
+            statusCode: 502,
+        );
+    }
+
+    public function synthesize(string $text, Voice $voice, ?string $styleNote, string $langCode, UserApiKey $key): AudioResult
+    {
+        $secret = $key->decryptedSecret();
+        $apiKey = trim($secret['api_key'] ?? '');
+        if ($apiKey === '') {
+            throw new ProviderKeyException('API key Gemini kosong.', 'KEY_INVALID');
+        }
+
+        $model = $this->resolveModel(AiModelKind::Tts, 'gemini-2.5-flash-preview-tts');
+        $chunks = $this->splitTextIntoChunks($text, 900);
+        $styleInstruction = trim("Bacakan dengan gaya {$voice->style_prompt}. ".($styleNote ?? ''));
+
+        $pcmSegments = [];
+        foreach ($chunks as $chunk) {
+            $prompt = "{$styleInstruction} (Bahasa: {$langCode}):\n\n{$chunk}";
+            $pcmSegments[] = $this->callTtsApi($model, $apiKey, $voice->provider_voice, $prompt);
+        }
+
+        $combinedPcm = $this->concatPcmWithCrossfade($pcmSegments, 24000, 30);
+        $wavBytes = $this->wrapPcmInWav($combinedPcm, 24000, 1, 16);
+        $durationMs = max(1000, (int) round(strlen($combinedPcm) / (24000 * 2) * 1000));
+
+        return new AudioResult(
+            bytes: $wavBytes,
+            mime: 'audio/wav',
+            durationMs: $durationMs,
+            extension: 'wav',
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $schema
+     */
+    private function callTextApi(string $model, string $apiKey, string $system, string $user, array $schema): string
+    {
+        $baseUrl = rtrim((string) config('studio.providers.gemini_base_url'), '/');
+
+        try {
+            // TODO(verify): Konfirmasi dukungan responseSchema penuh pada versi endpoint Gemini produksi.
+            $response = Http::timeout(60)->post("{$baseUrl}/models/{$model}:generateContent?key={$apiKey}", [
+                'systemInstruction' => [
+                    'parts' => [['text' => $system]],
+                ],
+                'contents' => [
+                    ['role' => 'user', 'parts' => [['text' => $user]]],
+                ],
+                'generationConfig' => [
+                    'responseMimeType' => 'application/json',
+                    'responseSchema' => $this->stripUnsupportedSchemaKeywords($schema),
+                    'temperature' => 0.7,
+                ],
+            ]);
+        } catch (ConnectionException) {
+            throw new ProviderKeyException(
+                'Koneksi ke Google Gemini terputus. Silakan coba lagi.',
+                'PROVIDER_UNREACHABLE',
+                retryable: true,
+                statusCode: 503,
+            );
+        }
+
+        $this->throwIfError($response->status(), $response->json());
+
+        /** @var string $rawText */
+        $rawText = (string) ($response->json('candidates.0.content.parts.0.text') ?? '');
+
+        return $rawText;
+    }
+
+    private function callTtsApi(string $model, string $apiKey, string $voiceName, string $prompt): string
+    {
+        $baseUrl = rtrim((string) config('studio.providers.gemini_base_url'), '/');
+
+        try {
+            $response = Http::timeout(90)->post("{$baseUrl}/models/{$model}:generateContent?key={$apiKey}", [
+                'contents' => [
+                    ['role' => 'user', 'parts' => [['text' => $prompt]]],
+                ],
+                'generationConfig' => [
+                    'responseModalities' => ['AUDIO'],
+                    'speechConfig' => [
+                        'voiceConfig' => [
+                            'prebuiltVoiceConfig' => [
+                                'voiceName' => $voiceName,
+                            ],
+                        ],
+                    ],
+                ],
+            ]);
+        } catch (ConnectionException) {
+            throw new ProviderKeyException(
+                'Koneksi ke Gemini TTS terputus. Silakan coba lagi.',
+                'PROVIDER_UNREACHABLE',
+                retryable: true,
+                statusCode: 503,
+            );
+        }
+
+        $this->throwIfError($response->status(), $response->json());
+
+        $inlineData = $response->json('candidates.0.content.parts.0.inlineData');
+        $b64 = is_array($inlineData) ? (string) ($inlineData['data'] ?? '') : '';
+        $mime = is_array($inlineData) ? (string) ($inlineData['mimeType'] ?? 'audio/L16') : 'audio/L16';
+
+        $decoded = base64_decode($b64, true);
+        if ($decoded === false || $decoded === '') {
+            throw new ProviderKeyException(
+                'Provider TTS tidak mengembalikan data audio.',
+                'AI_EMPTY_AUDIO',
+                retryable: true,
+                statusCode: 502,
+            );
+        }
+
+        // If Gemini returned an already-wrapped RIFF/WAV file, strip 44-byte header to unify PCM mixing.
+        if (str_contains(strtolower($mime), 'wav') && str_starts_with($decoded, 'RIFF') && strlen($decoded) > 44) {
+            return substr($decoded, 44);
+        }
+
+        return $decoded;
+    }
+
+    private function throwIfError(int $status, mixed $body): void
+    {
+        if ($status < 400) {
+            return;
+        }
+
+        $statusStr = is_array($body) ? strtoupper((string) ($body['error']['status'] ?? '')) : '';
+
+        if ($status === 429 || $statusStr === 'RESOURCE_EXHAUSTED') {
+            throw new ProviderKeyException(
+                'Kuota API key Gemini habis, mencoba key berikutnya…',
+                'KEY_QUOTA',
+                retryable: true,
+                statusCode: 429,
+            );
+        }
+
+        if (in_array($status, [400, 401, 403], true)) {
+            throw new ProviderKeyException(
+                'API key Gemini tidak valid atau akses ditolak.',
+                'KEY_INVALID',
+                retryable: false,
+                statusCode: 422,
+            );
+        }
+
+        throw new ProviderKeyException(
+            'Layanan Google Gemini sedang mengalami gangguan sementara.',
+            'PROVIDER_ERROR',
+            retryable: true,
+            statusCode: 502,
+        );
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function decodeJson(string $text): ?array
+    {
+        $clean = trim($text);
+        if (str_starts_with($clean, '```')) {
+            $clean = (string) preg_replace('/^```(?:json)?\s*|\s*```$/i', '', $clean);
+        }
+
+        $decoded = json_decode($clean, true);
+
+        return is_array($decoded) ? $decoded : null;
+    }
+
+    /**
+     * @param  array<string, mixed>  $schema
+     * @return array<string, mixed>
+     */
+    private function stripUnsupportedSchemaKeywords(array $schema): array
+    {
+        unset($schema['$schema'], $schema['additionalProperties'], $schema['minItems'], $schema['maxItems']);
+
+        foreach ($schema as $key => $value) {
+            if (is_array($value)) {
+                $schema[$key] = $this->stripUnsupportedSchemaKeywords($value);
+            }
+        }
+
+        return $schema;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function splitTextIntoChunks(string $text, int $maxWords): array
+    {
+        $sentences = preg_split('/(?<=[.!?])\s+/', trim($text)) ?: [$text];
+        $chunks = [];
+        $current = '';
+        $wordCount = 0;
+
+        foreach ($sentences as $sentence) {
+            $sentenceWords = str_word_count($sentence);
+            if ($wordCount > 0 && ($wordCount + $sentenceWords) > $maxWords) {
+                $chunks[] = trim($current);
+                $current = $sentence;
+                $wordCount = $sentenceWords;
+            } else {
+                $current = trim($current.' '.$sentence);
+                $wordCount += $sentenceWords;
+            }
+        }
+
+        if (trim($current) !== '') {
+            $chunks[] = trim($current);
+        }
+
+        return $chunks !== [] ? $chunks : [$text];
+    }
+
+    /**
+     * Concatenate 16-bit mono PCM chunks with a short linear crossfade.
+     *
+     * @param  list<string>  $segments
+     */
+    private function concatPcmWithCrossfade(array $segments, int $sampleRate, int $crossfadeMs): string
+    {
+        if (count($segments) === 1) {
+            return $segments[0];
+        }
+
+        $fadeSamples = (int) round($sampleRate * ($crossfadeMs / 1000));
+        $fadeBytes = $fadeSamples * 2;
+        $output = $segments[0];
+
+        $count = count($segments);
+        for ($i = 1; $i < $count; $i++) {
+            $next = $segments[$i];
+            if (strlen($output) >= $fadeBytes && strlen($next) >= $fadeBytes) {
+                $tail = substr($output, -$fadeBytes);
+                $head = substr($next, 0, $fadeBytes);
+                $mixed = '';
+
+                for ($s = 0; $s < $fadeSamples; $s++) {
+                    $alpha = $s / max(1, $fadeSamples - 1);
+                    /** @var array{1: int} $u1 */
+                    $u1 = unpack('s', substr($tail, $s * 2, 2));
+                    /** @var array{1: int} $u2 */
+                    $u2 = unpack('s', substr($head, $s * 2, 2));
+                    $sample = (int) round(($u1[1] * (1.0 - $alpha)) + ($u2[1] * $alpha));
+                    $sample = max(-32768, min(32767, $sample));
+                    $mixed .= pack('s', $sample);
+                }
+
+                $output = substr($output, 0, -$fadeBytes).$mixed.substr($next, $fadeBytes);
+            } else {
+                $output .= $next;
+            }
+        }
+
+        return $output;
+    }
+
+    private function wrapPcmInWav(string $pcmBytes, int $sampleRate, int $channels, int $bitsPerSample): string
+    {
+        $dataSize = strlen($pcmBytes);
+        $byteRate = (int) ($sampleRate * $channels * ($bitsPerSample / 8));
+        $blockAlign = (int) ($channels * ($bitsPerSample / 8));
+
+        $header = 'RIFF'
+            .pack('V', 36 + $dataSize)
+            .'WAVE'
+            .'fmt '
+            .pack('V', 16)
+            .pack('v', 1)
+            .pack('v', $channels)
+            .pack('V', $sampleRate)
+            .pack('V', $byteRate)
+            .pack('v', $blockAlign)
+            .pack('v', $bitsPerSample)
+            .'data'
+            .pack('V', $dataSize);
+
+        return $header.$pcmBytes;
+    }
+
+    private function resolveModel(AiModelKind $kind, string $fallback): string
+    {
+        $model = AiModel::query()
+            ->where('kind', $kind)
+            ->where('provider', 'gemini')
+            ->where('is_default', true)
+            ->where('is_active', true)
+            ->first();
+
+        return $model ? $model->provider_model : $fallback;
+    }
+}

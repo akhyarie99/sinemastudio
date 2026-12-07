@@ -1,0 +1,345 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\Motion;
+
+use App\Services\Studio\JsonSchemaValidator;
+
+final class MotionPlanSanitizer
+{
+    public const PRESET_BACKGROUNDS = [
+        'ruang_tamu',
+        'kantor',
+        'jalan_kota',
+        'taman',
+        'kelas',
+        'papan_tulis',
+        'gua_purba',
+        'hutan',
+        'peta_perkamen',
+        'langit_malam',
+        'studio_minimal',
+    ];
+
+    public const PRESET_EXPRESSIONS = ['datar', 'senang', 'sedih', 'kaget', 'marah', 'bingung', 'serius'];
+
+    public const PRESET_ACTIONS = ['berdiri', 'berjalan', 'melambai', 'menunjuk', 'duduk', 'berpikir', 'berlari'];
+
+    public function __construct(
+        private readonly JsonSchemaValidator $validator,
+    ) {
+    }
+
+    /**
+     * JSON Schema v1 used both for AI structured output and server-side validation.
+     *
+     * @return array<string, mixed>
+     */
+    public static function schema(): array
+    {
+        return [
+            'type' => 'object',
+            'required' => ['version', 'style', 'orientation', 'fps', 'scenes'],
+            'properties' => [
+                'version' => ['type' => 'integer'],
+                'style' => ['type' => 'string'],
+                'orientation' => ['type' => 'string', 'enum' => ['9:16', '16:9']],
+                'fps' => ['type' => 'integer'],
+                'palette' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'bg' => ['type' => 'string'],
+                        'accent' => ['type' => 'string'],
+                        'ink' => ['type' => 'string'],
+                    ],
+                ],
+                'scenes' => [
+                    'type' => 'array',
+                    'minItems' => 1,
+                    'items' => [
+                        'type' => 'object',
+                        'required' => ['id', 'duration_ms', 'narration', 'background'],
+                        'properties' => [
+                            'id' => ['type' => 'string'],
+                            'start_ms' => ['type' => 'integer'],
+                            'duration_ms' => ['type' => 'integer'],
+                            'title_big' => ['type' => 'string'],
+                            'title_small' => ['type' => 'string'],
+                            'narration' => ['type' => 'string'],
+                            'subtitle' => ['type' => 'string'],
+                            'background' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'preset' => ['type' => 'string'],
+                                    'variant' => ['type' => 'integer'],
+                                ],
+                            ],
+                            'actors' => [
+                                'type' => 'array',
+                                'items' => [
+                                    'type' => 'object',
+                                    'properties' => [
+                                        'id' => ['type' => 'string'],
+                                        'type' => ['type' => 'string'],
+                                        'variant' => ['type' => 'string'],
+                                        'pos' => ['type' => 'array', 'items' => ['type' => 'number']],
+                                        'scale' => ['type' => 'number'],
+                                        'expression' => ['type' => 'string'],
+                                        'action' => ['type' => 'string'],
+                                        'props' => ['type' => 'array', 'items' => ['type' => 'string']],
+                                    ],
+                                ],
+                            ],
+                            'objects' => [
+                                'type' => 'array',
+                                'items' => [
+                                    'type' => 'object',
+                                    'properties' => [
+                                        'type' => ['type' => 'string'],
+                                        'pos' => ['type' => 'array', 'items' => ['type' => 'number']],
+                                    ],
+                                ],
+                            ],
+                            'camera' => [
+                                'type' => 'object',
+                                'properties' => [
+                                    'move' => ['type' => 'string'],
+                                ],
+                            ],
+                            'transition_in' => ['type' => 'string'],
+                        ],
+                    ],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * Sanitize, clamp, strip unknown fields, and align timings to audio duration.
+     *
+     * @param  array<string, mixed>  $raw
+     * @return array{plan: array<string, mixed>, fixes: list<string>}
+     */
+    public function sanitize(
+        array $raw,
+        string $styleRenderer,
+        string $orientation = '9:16',
+        ?int $audioDurationMs = null,
+    ): array {
+        $fixes = [];
+
+        $allowedRoot = ['version', 'style', 'orientation', 'fps', 'palette', 'scenes'];
+        foreach (array_keys($raw) as $key) {
+            if (! in_array($key, $allowedRoot, true)) {
+                $fixes[] = "Properti asing '{$key}' dihapus";
+            }
+        }
+
+        $paletteRaw = is_array($raw['palette'] ?? null) ? $raw['palette'] : [];
+        $palette = [
+            'bg' => $this->hexColor($paletteRaw['bg'] ?? null, '#FFF1D6'),
+            'accent' => $this->hexColor($paletteRaw['accent'] ?? null, '#F59E0B'),
+            'ink' => $this->hexColor($paletteRaw['ink'] ?? null, '#1B1B1B'),
+        ];
+
+        $fps = (int) ($raw['fps'] ?? 30);
+        if ($fps !== 30) {
+            $fixes[] = "FPS disesuaikan dari {$fps} ke 30";
+            $fps = 30;
+        }
+
+        $orient = in_array($raw['orientation'] ?? '', ['9:16', '16:9'], true)
+            ? (string) $raw['orientation']
+            : $orientation;
+
+        $rawScenes = is_array($raw['scenes'] ?? null) ? $raw['scenes'] : [];
+        if ($rawScenes === []) {
+            $rawScenes = [[
+                'id' => 's1',
+                'duration_ms' => 5000,
+                'title_big' => 'MULAI CERITA',
+                'narration' => 'Cerita dimulai di sini.',
+                'subtitle' => 'Cerita dimulai di sini.',
+                'background' => ['preset' => 'studio_minimal', 'variant' => 1],
+            ]];
+            $fixes[] = 'Menambahkan 1 adegan default karena daftar adegan kosong';
+        }
+
+        $minMs = (int) config('studio.motion.scene_min_ms', 3000);
+        $maxMs = (int) config('studio.motion.scene_max_ms', 7000);
+        $scenes = [];
+        $cursorMs = 0;
+
+        foreach (array_values($rawScenes) as $index => $scene) {
+            if (! is_array($scene)) {
+                continue;
+            }
+
+            $sceneId = is_string($scene['id'] ?? null) && $scene['id'] !== '' ? $scene['id'] : 's'.($index + 1);
+            $durationMs = (int) ($scene['duration_ms'] ?? 5000);
+            if ($durationMs < $minMs || $durationMs > $maxMs) {
+                $clamped = max($minMs, min($maxMs, $durationMs));
+                $fixes[] = "Durasi {$sceneId} disesuaikan dari {$durationMs}ms ke {$clamped}ms";
+                $durationMs = $clamped;
+            }
+
+            $narration = trim((string) ($scene['narration'] ?? ''));
+            $subtitle = trim((string) ($scene['subtitle'] ?? $narration));
+            $titleBig = trim((string) ($scene['title_big'] ?? ''));
+            $words = preg_split('/\s+/', $titleBig, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+            if (count($words) > 6) {
+                $titleBig = implode(' ', array_slice($words, 0, 6));
+                $fixes[] = "Judul besar {$sceneId} dipotong menjadi maksimal 6 kata";
+            }
+
+            $bgRaw = is_array($scene['background'] ?? null) ? $scene['background'] : [];
+            $preset = (string) ($bgRaw['preset'] ?? 'studio_minimal');
+            if (! in_array($preset, self::PRESET_BACKGROUNDS, true)) {
+                $fixes[] = "Preset latar '{$preset}' diganti ke studio_minimal";
+                $preset = 'studio_minimal';
+            }
+
+            $actors = [];
+            $rawActors = is_array($scene['actors'] ?? null) ? $scene['actors'] : [];
+            if (count($rawActors) > 3) {
+                $rawActors = array_slice($rawActors, 0, 3);
+                $fixes[] = "Jumlah aktor {$sceneId} dibatasi maksimal 3";
+            }
+            foreach (array_values($rawActors) as $aIdx => $actor) {
+                if (! is_array($actor)) {
+                    continue;
+                }
+                $pos = is_array($actor['pos'] ?? null) ? $actor['pos'] : [0.5, 0.78];
+                $px = max(0.08, min(0.92, (float) ($pos[0] ?? 0.5)));
+                $py = max(0.2, min(0.95, (float) ($pos[1] ?? 0.78)));
+                $scale = max(0.3, min(2.2, (float) ($actor['scale'] ?? 1.0)));
+
+                $expr = (string) ($actor['expression'] ?? 'datar');
+                if (! in_array($expr, self::PRESET_EXPRESSIONS, true)) {
+                    $expr = 'datar';
+                }
+
+                $action = (string) ($actor['action'] ?? 'berdiri');
+                if (! in_array($action, self::PRESET_ACTIONS, true)) {
+                    $action = 'berdiri';
+                }
+
+                $actors[] = [
+                    'id' => is_string($actor['id'] ?? null) ? $actor['id'] : 'a'.($aIdx + 1),
+                    'type' => is_string($actor['type'] ?? null) ? $actor['type'] : $styleRenderer,
+                    'variant' => is_string($actor['variant'] ?? null) ? $actor['variant'] : 'dewasa',
+                    'pos' => [round($px, 3), round($py, 3)],
+                    'scale' => round($scale, 2),
+                    'expression' => $expr,
+                    'action' => $action,
+                    'props' => is_array($actor['props'] ?? null) ? array_values(array_map('strval', $actor['props'])) : [],
+                ];
+            }
+
+            $objects = [];
+            $rawObjects = is_array($scene['objects'] ?? null) ? array_slice($scene['objects'], 0, 6) : [];
+            foreach ($rawObjects as $obj) {
+                if (! is_array($obj)) {
+                    continue;
+                }
+                $opos = is_array($obj['pos'] ?? null) ? $obj['pos'] : [0.2, 0.8];
+                $objects[] = [
+                    'type' => (string) ($obj['type'] ?? 'ikon'),
+                    'pos' => [
+                        round(max(0.05, min(0.95, (float) ($opos[0] ?? 0.2))), 3),
+                        round(max(0.1, min(0.95, (float) ($opos[1] ?? 0.8))), 3),
+                    ],
+                ];
+            }
+
+            $cameraRaw = is_array($scene['camera'] ?? null) ? $scene['camera'] : [];
+
+            $scenes[] = [
+                'id' => $sceneId,
+                'start_ms' => $cursorMs,
+                'duration_ms' => $durationMs,
+                'title_big' => $titleBig,
+                'title_small' => trim((string) ($scene['title_small'] ?? '')),
+                'narration' => $narration,
+                'subtitle' => $subtitle,
+                'background' => [
+                    'preset' => $preset,
+                    'variant' => max(1, min(3, (int) ($bgRaw['variant'] ?? 1))),
+                ],
+                'actors' => $actors,
+                'objects' => $objects,
+                'camera' => ['move' => (string) ($cameraRaw['move'] ?? 'zoom_in_pelan')],
+                'transition_in' => in_array($scene['transition_in'] ?? '', ['fade', 'cut', 'slide'], true)
+                    ? (string) $scene['transition_in']
+                    : 'fade',
+            ];
+
+            $cursorMs += $durationMs;
+        }
+
+        if ($audioDurationMs !== null && $audioDurationMs > 0 && $scenes !== []) {
+            $scenes = $this->alignScenesToAudio($scenes, $audioDurationMs);
+            $fixes[] = "Waktu adegan diselaraskan proporsional ke durasi audio ({$audioDurationMs}ms)";
+        }
+
+        $plan = [
+            'version' => 1,
+            'style' => $styleRenderer,
+            'orientation' => $orient,
+            'fps' => $fps,
+            'palette' => $palette,
+            'scenes' => $scenes,
+        ];
+
+        $check = $this->validator->validate($plan, self::schema());
+        if (! $check['valid']) {
+            $fixes = array_merge($fixes, $check['errors']);
+        }
+
+        return [
+            'plan' => $plan,
+            'fixes' => $fixes,
+        ];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $scenes
+     * @return list<array<string, mixed>>
+     */
+    public function alignScenesToAudio(array $scenes, int $audioDurationMs): array
+    {
+        $weights = [];
+        $totalWeight = 0;
+
+        foreach ($scenes as $scene) {
+            $words = max(1, str_word_count((string) ($scene['narration'] ?? '')));
+            $weights[] = $words;
+            $totalWeight += $words;
+        }
+
+        $cursor = 0;
+        $lastIndex = count($scenes) - 1;
+
+        foreach ($scenes as $i => $scene) {
+            $duration = $i === $lastIndex
+                ? max(1000, $audioDurationMs - $cursor)
+                : max(1000, (int) round($audioDurationMs * ($weights[$i] / max(1, $totalWeight))));
+
+            $scenes[$i]['start_ms'] = $cursor;
+            $scenes[$i]['duration_ms'] = $duration;
+            $cursor += $duration;
+        }
+
+        return $scenes;
+    }
+
+    private function hexColor(mixed $value, string $fallback): string
+    {
+        if (is_string($value) && preg_match('/^#[0-9A-Fa-f]{6}$/', trim($value)) === 1) {
+            return strtoupper(trim($value));
+        }
+
+        return $fallback;
+    }
+}

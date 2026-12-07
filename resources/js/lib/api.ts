@@ -91,4 +91,93 @@ export const api = {
         const { data } = await http.patch('/api/preferences/locale', { locale });
         return data;
     },
+
+    async createProject(payload: Record<string, unknown>): Promise<{ project: { uuid: string; type: string; title: string } }> {
+        const { data } = await http.post('/api/projects', payload);
+        return data;
+    },
+
+    async generateMotionScript(projectUuid: string, idea: string, durationMinutes: number): Promise<{ job: { uuid: string } }> {
+        const { data } = await http.post(`/api/projects/${projectUuid}/motion/script`, {
+            idea,
+            duration_minutes: durationMinutes,
+        });
+        return data;
+    },
+
+    async generateMotionVoice(
+        projectUuid: string,
+        scriptText: string,
+        voiceId: number,
+        styleNote?: string,
+    ): Promise<{ job: { uuid: string } }> {
+        const { data } = await http.post(`/api/projects/${projectUuid}/motion/voice`, {
+            script_text: scriptText,
+            voice_id: voiceId,
+            style_note: styleNote || null,
+        });
+        return data;
+    },
+
+    async uploadMotionAudio(
+        projectUuid: string,
+        file: File,
+        durationMs: number,
+        scriptText?: string,
+    ): Promise<{ asset_uuid: string; audio_url: string; duration_ms: number }> {
+        const form = new FormData();
+        form.append('audio', file);
+        form.append('duration_ms', String(Math.round(durationMs)));
+        if (scriptText) {
+            form.append('script_text', scriptText);
+        }
+        const { data } = await http.post(`/api/projects/${projectUuid}/motion/upload-audio`, form);
+        return data;
+    },
+
+    async generateMotionPlan(
+        projectUuid: string,
+        payload: { script_text: string; orientation: '9:16' | '16:9'; show_subtitle: boolean; director_note?: string },
+    ): Promise<{ job: { uuid: string } }> {
+        const { data } = await http.post(`/api/projects/${projectUuid}/motion/plan`, payload);
+        return data;
+    },
+
+    async saveMotionPlan(
+        projectUuid: string,
+        plan: Record<string, unknown>,
+    ): Promise<{ message: string; motion_plan: { plan: Record<string, unknown>; auto_fix_log: string[] } }> {
+        const { data } = await http.put(`/api/projects/${projectUuid}/motion/plan`, { plan });
+        return data;
+    },
+
+    async getJob(jobUuid: string): Promise<{
+        uuid: string;
+        status: string;
+        result: Record<string, unknown> | null;
+        error_message: string | null;
+    }> {
+        const { data } = await http.get(`/api/jobs/${jobUuid}`);
+        return data;
+    },
+
+    async authorizeRender(projectUuid: string): Promise<{
+        allowed: boolean;
+        free_left: number;
+        cost: number;
+        authorize_token: string | null;
+        reason: string | null;
+    }> {
+        const { data } = await http.post('/api/render/authorize', { project_uuid: projectUuid });
+        return data;
+    },
+
+    async completeRender(payload: {
+        authorize_token: string;
+        output_aspect: string;
+        duration_ms: number;
+    }): Promise<{ credit_balance: number; free_left: number }> {
+        const { data } = await http.post('/api/render/complete', payload);
+        return data;
+    },
 };

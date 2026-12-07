@@ -1,0 +1,52 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http\Controllers;
+
+use App\Models\Asset;
+use App\Services\Studio\AssetService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Storage;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+
+final class AssetController extends Controller
+{
+    public function __construct(
+        private readonly AssetService $assetService,
+    ) {
+    }
+
+    public function url(Asset $asset): JsonResponse
+    {
+        Gate::authorize('view', $asset);
+
+        return response()->json([
+            'uuid' => $asset->uuid,
+            'url' => $this->assetService->signedUrl($asset),
+            'mime' => $asset->mime,
+            'duration_ms' => $asset->duration_ms,
+        ]);
+    }
+
+    public function download(Request $request, Asset $asset): StreamedResponse
+    {
+        if (! $request->hasValidSignature()) {
+            abort(403);
+        }
+
+        Gate::authorize('view', $asset);
+
+        $disk = Storage::disk($asset->disk);
+        if (! $disk->exists($asset->path)) {
+            abort(404);
+        }
+
+        return $disk->response($asset->path, basename($asset->path), [
+            'Content-Type' => $asset->mime,
+            'Cache-Control' => 'private, max-age=300',
+        ]);
+    }
+}
