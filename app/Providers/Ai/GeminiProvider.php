@@ -86,7 +86,6 @@ final class GeminiProvider implements TextProvider, TtsProvider
         $model = $this->resolveModel(AiModelKind::Tts, 'gemini-3.8-flash-tts');
         // Keep ~40-55s per chunk (135 words / 950 chars) so 5-10 min scripts stay fast without exhausting free RPM/RPD.
         $chunks = $this->splitTextIntoChunks($text, 135, 950);
-        $styleInstruction = trim("Bacakan dengan gaya {$voice->style_prompt}. ".($styleNote ?? ''));
         $totalChunks = count($chunks);
 
         $pcmSegments = [];
@@ -98,8 +97,8 @@ final class GeminiProvider implements TextProvider, TtsProvider
                 // Gentle spacing between chunks helps prevent free-tier Gemini TTS RPM bursts.
                 usleep(2_000_000);
             }
-            $prompt = "{$styleInstruction} (Bahasa: {$langCode}):\n\n{$chunk}";
-            $pcmSegments[] = $this->callTtsApi($model, $apiKey, $voice->provider_voice, $prompt);
+            // Gemini 3.8 TTS speaks the prompt literally and rejects systemInstruction; pass pure narration text only.
+            $pcmSegments[] = $this->callTtsApi($model, $apiKey, $voice->provider_voice, trim($chunk));
         }
 
         $combinedPcm = $this->concatPcmWithCrossfade($pcmSegments, 24000, 30);

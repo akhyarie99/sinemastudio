@@ -116,6 +116,9 @@ it('splits 5-minute narration scripts (~650 words) into multiple compact TTS chu
             $modalities = $body['generationConfig']['responseModalities'] ?? [];
             if (in_array('AUDIO', $modalities, true)) {
                 $ttsChunkCount++;
+                $sentText = (string) ($body['contents'][0]['parts'][0]['text'] ?? '');
+                expect($sentText)->not->toContain('Bacakan dengan gaya')
+                    ->and($sentText)->not->toContain('(Bahasa:');
                 $pcm = str_repeat("\x00\x01", 24000);
 
                 return Http::response([
