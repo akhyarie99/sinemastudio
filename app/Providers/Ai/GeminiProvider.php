@@ -66,8 +66,17 @@ final class GeminiProvider implements TextProvider, TtsProvider
         );
     }
 
-    public function synthesize(string $text, Voice $voice, ?string $styleNote, string $langCode, UserApiKey $key): AudioResult
-    {
+    /**
+     * @param  (callable(int, int): void)|null  $onProgress
+     */
+    public function synthesize(
+        string $text,
+        Voice $voice,
+        ?string $styleNote,
+        string $langCode,
+        UserApiKey $key,
+        ?callable $onProgress = null,
+    ): AudioResult {
         $secret = $key->decryptedSecret();
         $apiKey = trim($secret['api_key'] ?? '');
         if ($apiKey === '') {
@@ -75,12 +84,20 @@ final class GeminiProvider implements TextProvider, TtsProvider
         }
 
         $model = $this->resolveModel(AiModelKind::Tts, 'gemini-2.5-flash-preview-tts');
-        // Keep each TTS chunk compact (~30-40s of speech) so Gemini TTS does not time out on 5-10 min scripts.
-        $chunks = $this->splitTextIntoChunks($text, 90, 650);
+        // Keep ~40-55s per chunk (135 words / 950 chars) so 5-10 min scripts stay fast without exhausting free RPM/RPD.
+        $chunks = $this->splitTextIntoChunks($text, 135, 950);
         $styleInstruction = trim("Bacakan dengan gaya {$voice->style_prompt}. ".($styleNote ?? ''));
+        $totalChunks = count($chunks);
 
         $pcmSegments = [];
-        foreach ($chunks as $chunk) {
+        foreach ($chunks as $idx => $chunk) {
+            if ($onProgress !== null) {
+                $onProgress($idx + 1, $totalChunks);
+            }
+            if ($idx > 0 && ! app()->runningUnitTests()) {
+                // Gentle spacing between chunks helps prevent free-tier Gemini TTS RPM bursts.
+                usleep(2_000_000);
+            }
             $prompt = "{$styleInstruction} (Bahasa: {$langCode}):\n\n{$chunk}";
             $pcmSegments[] = $this->callTtsApi($model, $apiKey, $voice->provider_voice, $prompt);
         }
@@ -177,13 +194,14 @@ final class GeminiProvider implements TextProvider, TtsProvider
     private function callTtsApi(string $model, string $apiKey, string $voiceName, string $prompt): string
     {
         $baseUrl = rtrim((string) config('studio.providers.gemini_base_url'), '/');
+        // Stay on Flash TTS (Pro TTS has much tighter free daily/RPM limits and triggers 429 prematurely).
         $candidates = array_values(array_unique([
             $model,
             'gemini-2.5-flash-preview-tts',
-            'gemini-2.5-pro-preview-tts',
         ]));
 
         $response = null;
+        $retriedRpm = false;
 
         foreach ($candidates as $candidateModel) {
             for ($attempt = 0; $attempt < 3; $attempt++) {
@@ -214,6 +232,14 @@ final class GeminiProvider implements TextProvider, TtsProvider
 
                 if ($response->successful()) {
                     break 2;
+                }
+
+                if ($response->status() === 429 && ! $retriedRpm && ! app()->runningUnitTests()) {
+                    $retriedRpm = true;
+                    // Free-tier TTS enforces strict RPM limits; wait briefly once before failing the key.
+                    sleep(22);
+
+                    continue;
                 }
 
                 if (! in_array($response->status(), [404, 500, 502, 503, 504], true)) {

@@ -45,6 +45,7 @@ const styleNote = ref(props.project.voice_style_note ?? '');
 const audioUrl = ref<string | null>(props.audio_url);
 const audioDurationMs = ref<number>(props.audio_duration_ms ?? 0);
 const busy = ref<'script' | 'audio' | 'download' | 'visualizer' | null>(null);
+const audioProgressText = ref<string | null>(null);
 const errorMessage = ref<string | null>(null);
 
 const languages = computed(() => catalogStore.catalog?.languages ?? []);
@@ -73,8 +74,12 @@ function formatDurationMs(ms: number): string {
 }
 
 async function pollJob(uuid: string): Promise<Record<string, unknown> | null> {
-    for (let i = 0; i < 180; i++) {
+    // Allow up to 15 minutes (600 x 1.5s) for multi-chunk 10-minute TTS audio synthesis.
+    for (let i = 0; i < 600; i++) {
         const job = await api.getJob(uuid);
+        if (job.status === 'running' && job.result && typeof job.result.progress_text === 'string') {
+            audioProgressText.value = job.result.progress_text;
+        }
         if (job.status === 'succeeded') {
             return job.result;
         }
@@ -121,6 +126,7 @@ async function handleGenerateAudio(): Promise<void> {
         return;
     }
     busy.value = 'audio';
+    audioProgressText.value = null;
     errorMessage.value = null;
     try {
         const { job } = await api.generateVoiceAudio(
@@ -140,6 +146,7 @@ async function handleGenerateAudio(): Promise<void> {
         errorMessage.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
     } finally {
         busy.value = null;
+        audioProgressText.value = null;
     }
 }
 
@@ -210,8 +217,11 @@ onMounted(async () => {
             </span>
         </div>
 
-        <div v-if="errorMessage" class="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
-            {{ errorMessage }}
+        <div v-if="errorMessage" class="mb-4 space-y-1 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+            <p>{{ errorMessage }}</p>
+            <p v-if="errorMessage.toLowerCase().includes('kuota')" class="text-[11px] text-amber-200/90">
+                Tip: Tambahkan API key Gemini cadangan (hingga 10 key di tombol <strong>APIKey Google</strong>) agar rotasi otomatis berjalan lancar untuk naskah 5–10 menit, atau coba durasi lebih singkat (1–3 menit) bila limit harian/menit Google key tunggal sedang penuh.
+            </p>
         </div>
 
         <div class="grid gap-6 lg:grid-cols-12">
@@ -376,7 +386,7 @@ onMounted(async () => {
                     >
                         {{
                             busy === 'audio'
-                                ? t('voice_studio.generating_audio')
+                                ? audioProgressText || t('voice_studio.generating_audio')
                                 : audioUrl
                                   ? t('voice_studio.regenerate_audio')
                                   : t('voice_studio.generate_audio')

@@ -65,7 +65,21 @@ final class GenerateVoiceAudioJob implements ShouldQueue
                 function (UserApiKey $key) use ($ttsProvider, $scriptText, $voice, $styleNote, $project, $job) {
                     $job->forceFill(['api_key_id' => $key->id])->save();
 
-                    return $ttsProvider->synthesize($scriptText, $voice, $styleNote, $project->language_code, $key);
+                    return $ttsProvider->synthesize(
+                        $scriptText,
+                        $voice,
+                        $styleNote,
+                        $project->language_code,
+                        $key,
+                        function (int $current, int $total) use ($job): void {
+                            $pct = (int) round(($current / max(1, $total)) * 100);
+                            $job->forceFill([
+                                'result' => [
+                                    'progress_text' => "Menyintesis bagian {$current} dari {$total} ({$pct}%)...",
+                                ],
+                            ])->save();
+                        },
+                    );
                 },
             );
 

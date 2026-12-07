@@ -10,5 +10,15 @@ use App\Providers\Ai\Dto\AudioResult;
 
 interface TtsProvider
 {
-    public function synthesize(string $text, Voice $voice, ?string $styleNote, string $langCode, UserApiKey $key): AudioResult;
+    /**
+     * @param  (callable(int, int): void)|null  $onProgress
+     */
+    public function synthesize(
+        string $text,
+        Voice $voice,
+        ?string $styleNote,
+        string $langCode,
+        UserApiKey $key,
+        ?callable $onProgress = null,
+    ): AudioResult;
 }

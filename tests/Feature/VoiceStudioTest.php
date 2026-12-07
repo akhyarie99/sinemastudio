@@ -162,5 +162,5 @@ it('splits 5-minute narration scripts (~650 words) into multiple compact TTS chu
         ->assertOk()
         ->assertJsonPath('status', 'succeeded');
 
-    expect($ttsChunkCount)->toBeGreaterThanOrEqual(7);
+    expect($ttsChunkCount)->toBeGreaterThanOrEqual(5);
 });
