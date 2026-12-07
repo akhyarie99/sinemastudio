@@ -35,7 +35,7 @@ final class GeminiProvider implements TextProvider, TtsProvider
             throw new ProviderKeyException('API key Gemini kosong.', 'KEY_INVALID');
         }
 
-        $model = $this->resolveModel(AiModelKind::Text, 'gemini-3-flash-preview');
+        $model = $this->resolveModel(AiModelKind::Text, 'gemini-3.1-flash-lite');
         $lastError = 'Respons AI tidak valid.';
 
         // Try up to 2 times (initial + 1 automatic retry if JSON/schema is malformed).
@@ -104,18 +104,19 @@ final class GeminiProvider implements TextProvider, TtsProvider
         $baseUrl = rtrim((string) config('studio.providers.gemini_base_url'), '/');
         $candidates = array_values(array_unique([
             $model,
-            'gemini-3-flash-preview',
             'gemini-3.1-flash-lite',
+            'gemini-3-flash-preview',
             'gemini-flash-latest',
         ]));
 
         $lastStatus = 502;
         $lastBody = null;
+        $hadConnectionError = false;
 
         foreach ($candidates as $candidateModel) {
             try {
                 // TODO(verify): Konfirmasi dukungan responseSchema penuh pada versi endpoint Gemini produksi.
-                $response = Http::timeout(60)->post("{$baseUrl}/models/{$candidateModel}:generateContent?key={$apiKey}", [
+                $response = Http::timeout(45)->post("{$baseUrl}/models/{$candidateModel}:generateContent?key={$apiKey}", [
                     'systemInstruction' => [
                         'parts' => [['text' => $system]],
                     ],
@@ -129,13 +130,12 @@ final class GeminiProvider implements TextProvider, TtsProvider
                     ],
                 ]);
             } catch (ConnectionException) {
-                throw new ProviderKeyException(
-                    'Koneksi ke Google Gemini terputus. Silakan coba lagi.',
-                    'PROVIDER_UNREACHABLE',
-                    retryable: true,
-                    statusCode: 503,
-                );
+                $hadConnectionError = true;
+
+                continue;
             }
+
+            $hadConnectionError = false;
 
             if ($response->successful()) {
                 /** @var string $rawText */
@@ -153,6 +153,15 @@ final class GeminiProvider implements TextProvider, TtsProvider
             }
 
             break;
+        }
+
+        if ($hadConnectionError) {
+            throw new ProviderKeyException(
+                'Koneksi ke Google Gemini terputus. Silakan coba lagi.',
+                'PROVIDER_UNREACHABLE',
+                retryable: true,
+                statusCode: 503,
+            );
         }
 
         $this->throwIfError($lastStatus, $lastBody);
