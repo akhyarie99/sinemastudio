@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Admin;
 
 use App\Enums\CreditReason;
+use App\Enums\UserRole;
 use App\Http\Controllers\Controller;
+use App\Mail\AdminDiagnosticMail;
 use App\Models\AiModel;
 use App\Models\Announcement;
 use App\Models\Faq;
@@ -15,17 +17,23 @@ use App\Models\SiteSetting;
 use App\Models\TopupOrder;
 use App\Models\User;
 use App\Services\Credits\CreditService;
+use App\Services\WaResponderService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 use Laravel\Pennant\Feature;
+use Throwable;
 
 final class AdminController extends Controller
 {
     public function __construct(
         private readonly CreditService $creditService,
+        private readonly WaResponderService $waResponder,
     ) {
     }
 
@@ -37,7 +45,8 @@ final class AdminController extends Controller
         if ($search !== '') {
             $usersQuery->where(function ($q) use ($search): void {
                 $q->where('name', 'like', "%{$search}%")
-                    ->orWhere('email', 'like', "%{$search}%");
+                    ->orWhere('email', 'like', "%{$search}%")
+                    ->orWhere('phone_wa', 'like', "%{$search}%");
             });
         }
 
@@ -48,7 +57,7 @@ final class AdminController extends Controller
                 'paid_topups_idr' => (int) TopupOrder::query()->where('status', 'paid')->sum('amount_idr'),
                 'provider_errors_count' => GenerationJob::query()->whereIn('status', ['failed', 'refunded'])->count(),
             ],
-            'users' => $usersQuery->limit(50)->get(['id', 'uuid', 'name', 'email', 'role', 'credit_balance', 'is_banned', 'banned_reason', 'created_at']),
+            'users' => $usersQuery->limit(50)->get(['id', 'uuid', 'name', 'email', 'phone_wa', 'role', 'credit_balance', 'is_banned', 'banned_reason', 'created_at']),
             'orders' => TopupOrder::query()->with('user:id,name,email')->latest('id')->limit(30)->get(),
             'projects' => Project::query()->with('user:id,name,email')->latest('id')->limit(30)->get(['id', 'uuid', 'user_id', 'type', 'title', 'status', 'progress_pct', 'created_at']),
             'provider_errors' => GenerationJob::query()->with('user:id,email')->whereIn('status', ['failed', 'refunded'])->latest('id')->limit(30)->get(['id', 'uuid', 'user_id', 'type', 'provider', 'model_slug', 'status', 'error_code', 'error_message', 'created_at']),
@@ -56,7 +65,97 @@ final class AdminController extends Controller
             'faqs' => Faq::query()->orderBy('sort')->get(),
             'announcements' => Announcement::query()->orderByDesc('version')->get(),
             'pro_enabled' => Feature::active('pro-generation'),
+            'gateway_status' => [
+                'mail_host' => (string) config('mail.mailers.smtp.host', ''),
+                'mail_from' => (string) config('mail.from.address', ''),
+                'resend_configured' => ! empty(config('services.resend.key')) || ! empty(config('mail.mailers.smtp.password')),
+                'wa_base_url' => (string) config('services.wa_responder.base_url', 'https://crm.waresponder.com/api/v1'),
+                'wa_configured' => ! empty(config('services.wa_responder.token')),
+                'wa_admin_phone' => (string) config('services.wa_responder.admin_phone', ''),
+            ],
         ]);
+    }
+
+    public function updateUser(Request $request, User $user): JsonResponse
+    {
+        /** @var array{name: string, email: string, phone_wa?: string|null, role: string, credit_balance?: int} $validated */
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:120'],
+            'email' => ['required', 'email', 'max:190', Rule::unique('users', 'email')->ignore($user->id)],
+            'phone_wa' => ['nullable', 'string', 'max:25'],
+            'role' => ['required', Rule::in(['user', 'admin'])],
+            'credit_balance' => ['sometimes', 'integer', 'min:0', 'max:1000000'],
+        ]);
+
+        /** @var User $actor */
+        $actor = $request->user();
+        if ($user->id === $actor->id && $validated['role'] !== UserRole::Admin->value) {
+            return response()->json([
+                'message' => 'Anda tidak dapat menurunkan peran akun admin yang sedang Anda gunakan.',
+            ], 422);
+        }
+
+        $rawPhone = isset($validated['phone_wa']) ? trim($validated['phone_wa']) : '';
+        $normalizedPhone = $rawPhone !== '' ? WaResponderService::normalizePhoneNumber($rawPhone) : null;
+        if ($rawPhone !== '' && strlen((string) $normalizedPhone) < 10) {
+            return response()->json([
+                'message' => 'Format nomor WhatsApp tidak valid.',
+            ], 422);
+        }
+
+        DB::transaction(function () use ($user, $validated, $normalizedPhone, $actor): void {
+            $user->forceFill([
+                'name' => trim($validated['name']),
+                'email' => strtolower(trim($validated['email'])),
+                'phone_wa' => $normalizedPhone !== '' ? $normalizedPhone : null,
+                'role' => UserRole::from($validated['role']),
+            ])->save();
+
+            if (array_key_exists('credit_balance', $validated)) {
+                $targetBalance = (int) $validated['credit_balance'];
+                $delta = $targetBalance - $user->credit_balance;
+                if ($delta !== 0) {
+                    $this->creditService->adjust(
+                        user: $user,
+                        delta: $delta,
+                        reason: CreditReason::AdminAdjust,
+                        actor: $actor,
+                        note: 'Edit profil & saldo oleh admin',
+                    );
+                }
+            }
+        });
+
+        return response()->json(['user' => $user->fresh()]);
+    }
+
+    public function destroyUser(Request $request, User $user): JsonResponse
+    {
+        /** @var User $actor */
+        $actor = $request->user();
+
+        if ($user->id === $actor->id) {
+            return response()->json([
+                'message' => 'Tidak dapat menghapus akun admin yang sedang Anda gunakan.',
+            ], 422);
+        }
+
+        if ($user->isAdmin() && User::query()->where('role', UserRole::Admin->value)->count() <= 1) {
+            return response()->json([
+                'message' => 'Tidak dapat menghapus satu-satunya akun Admin tersisa.',
+            ], 422);
+        }
+
+        DB::transaction(function () use ($user): void {
+            DB::table('sessions')->where('user_id', $user->id)->delete();
+            $user->apiKeys()->delete();
+            $user->assets()->delete();
+            $user->projects()->withTrashed()->forceDelete();
+            $user->preferences()->delete();
+            $user->delete();
+        });
+
+        return response()->json(['message' => 'Pengguna berhasil dihapus.']);
     }
 
     public function toggleBan(Request $request, User $user): JsonResponse
@@ -157,5 +256,62 @@ final class AdminController extends Controller
         Feature::flushCache();
 
         return response()->json(['enabled' => (bool) $validated['enabled']]);
+    }
+
+    public function waDeviceStatus(): JsonResponse
+    {
+        return response()->json($this->waResponder->getDeviceStatus());
+    }
+
+    public function testEmail(Request $request): JsonResponse
+    {
+        /** @var array{email: string, subject?: string|null, message?: string|null} $validated */
+        $validated = $request->validate([
+            'email' => ['required', 'email', 'max:190'],
+            'subject' => ['nullable', 'string', 'max:180'],
+            'message' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $subject = trim((string) ($validated['subject'] ?? '')) ?: 'Uji Coba Email Gateway (Resend) — Sinema Studio';
+        $body = trim((string) ($validated['message'] ?? ''))
+            ?: "Halo,\n\nIni adalah pesan uji coba dari Panel Admin Sinema Studio untuk memastikan pengiriman email melalui Resend berjalan normal.\n\nSalam,\nTim Sinema Studio";
+
+        try {
+            Mail::to($validated['email'])->send(new AdminDiagnosticMail($subject, $body));
+
+            return response()->json([
+                'message' => "Email uji coba berhasil dikirim ke {$validated['email']} via Resend.",
+            ]);
+        } catch (Throwable $e) {
+            return response()->json([
+                'message' => 'Gagal mengirim email: '.$e->getMessage(),
+            ], 502);
+        }
+    }
+
+    public function testWa(Request $request): JsonResponse
+    {
+        /** @var array{phone: string, message?: string|null} $validated */
+        $validated = $request->validate([
+            'phone' => ['required', 'string', 'min:9', 'max:25'],
+            'message' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $message = trim((string) ($validated['message'] ?? ''))
+            ?: "*Uji Coba WhatsApp Gateway — Sinema Studio*\n\nKoneksi gateway crm.waresponder.com telah aktif dan siap mengirim notifikasi otomatis.";
+
+        $res = $this->waResponder->sendMessage($validated['phone'], $message);
+        if (! $res['success']) {
+            return response()->json([
+                'message' => 'Gagal mengirim WhatsApp: '.($res['error'] ?? 'Kesalahan gateway'),
+            ], 502);
+        }
+
+        return response()->json([
+            'message' => ! empty($res['simulated'])
+                ? 'Simulasi WA berhasil (WA_RESPONDER_TOKEN belum diisi).'
+                : "Pesan WhatsApp uji coba berhasil dikirim ke {$validated['phone']}.",
+            'result' => $res,
+        ]);
     }
 }

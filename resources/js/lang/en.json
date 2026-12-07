@@ -33,6 +33,12 @@
     "live_support": "Live Support"
   },
   "dashboard": {
+    "phone_wa_title": "Complete Your WhatsApp Number (Optional)",
+    "phone_wa_desc": "Add an active WhatsApp number (e.g. 08123456789) to receive account notifications & fast support.",
+    "phone_wa_placeholder": "0812xxxxxxxx",
+    "phone_wa_save": "Save WhatsApp",
+    "phone_wa_saving": "Saving…",
+    "phone_wa_saved": "WhatsApp number saved and welcome notification sent.",
     "title": "Studio Dashboard",
     "tab_video_ai": "AI Video Content",
     "tab_motion": "Motion Content",
@@ -384,6 +390,14 @@
     "users_tab": "Users",
     "orders_tab": "Transactions",
     "errors_tab": "Provider Logs",
-    "catalog_tab": "Models & Announcements"
+    "catalog_tab": "Models & Announcements",
+    "gateway_tab": "Email & WA Gateway",
+    "search_users": "Search name, email, or WhatsApp…",
+    "edit_user_title": "Edit User Account",
+    "edit_user_btn": "Edit",
+    "delete_user_btn": "Delete",
+    "confirm_delete_user": "Permanently delete account {email} along with its projects and API keys?",
+    "save_changes": "Save Changes",
+    "cancel": "Cancel"
   }
 }

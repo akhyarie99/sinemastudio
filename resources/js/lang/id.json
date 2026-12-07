@@ -33,6 +33,12 @@
     "live_support": "Live Support"
   },
   "dashboard": {
+    "phone_wa_title": "Lengkapi Nomor WhatsApp Anda (Opsional)",
+    "phone_wa_desc": "Masukkan nomor WhatsApp aktif (contoh: 08123456789) untuk menerima notifikasi akun & bantuan cepat.",
+    "phone_wa_placeholder": "0812xxxxxxxx",
+    "phone_wa_save": "Simpan WA",
+    "phone_wa_saving": "Menyimpan…",
+    "phone_wa_saved": "Nomor WhatsApp tersimpan dan notifikasi sambutan telah dikirim.",
     "title": "Dashboard Studio",
     "tab_video_ai": "Konten Video AI",
     "tab_motion": "Konten Motion",
@@ -384,6 +390,14 @@
     "users_tab": "Pengguna",
     "orders_tab": "Transaksi",
     "errors_tab": "Log Provider",
-    "catalog_tab": "Model & Pengumuman"
+    "catalog_tab": "Model & Pengumuman",
+    "gateway_tab": "Gateway Email & WA",
+    "search_users": "Cari nama, email, atau WA…",
+    "edit_user_title": "Edit Data Pengguna",
+    "edit_user_btn": "Edit",
+    "delete_user_btn": "Hapus",
+    "confirm_delete_user": "Yakin ingin menghapus permanen akun {email} beserta proyek dan API key-nya?",
+    "save_changes": "Simpan Perubahan",
+    "cancel": "Batal"
   }
 }

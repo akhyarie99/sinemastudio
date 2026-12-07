@@ -336,6 +336,17 @@ export const api = {
         await http.post(`/admin/users/${userId}/ban`, { is_banned: isBanned, banned_reason: reason });
     },
 
+    async adminUpdateUser(
+        userId: number,
+        payload: { name: string; email: string; phone_wa?: string | null; role: 'user' | 'admin'; credit_balance?: number },
+    ): Promise<void> {
+        await http.put(`/admin/users/${userId}`, payload);
+    },
+
+    async adminDeleteUser(userId: number): Promise<void> {
+        await http.delete(`/admin/users/${userId}`);
+    },
+
     async adminAdjustCredits(userId: number, delta: number, note?: string): Promise<void> {
         await http.post(`/admin/users/${userId}/credits`, { delta, note });
     },
@@ -350,5 +361,25 @@ export const api = {
 
     async adminToggleProFlag(enabled: boolean): Promise<void> {
         await http.post('/admin/feature-flag', { enabled });
+    },
+
+    async adminWaStatus(): Promise<{ success: boolean; connected?: boolean; simulated?: boolean; error?: string | null }> {
+        const { data } = await http.get('/admin/gateway/wa-status');
+        return data;
+    },
+
+    async adminTestEmail(payload: { email: string; subject?: string; message?: string }): Promise<{ message: string }> {
+        const { data } = await http.post('/admin/gateway/test-email', payload);
+        return data;
+    },
+
+    async adminTestWa(payload: { phone: string; message?: string }): Promise<{ message: string }> {
+        const { data } = await http.post('/admin/gateway/test-wa', payload);
+        return data;
+    },
+
+    async updatePhoneWa(phoneWa: string): Promise<{ phone_wa: string; message: string }> {
+        const { data } = await http.post('/api/account/phone-wa', { phone_wa: phoneWa });
+        return data;
     },
 };

@@ -19,6 +19,7 @@ use Illuminate\Support\Str;
  * @property string|null $google_id
  * @property string $name
  * @property string $email
+ * @property string|null $phone_wa
  * @property string|null $avatar_url
  * @property UserRole $role
  * @property int $credit_balance
@@ -43,6 +44,7 @@ class User extends Authenticatable
         'google_id',
         'name',
         'email',
+        'phone_wa',
         'avatar_url',
         'role',
         'credit_balance',

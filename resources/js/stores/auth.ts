@@ -32,6 +32,15 @@ export const useAuthStore = defineStore('auth', () => {
         }
     }
 
+    function updatePhoneWa(phoneWa: string): void {
+        if (user.value) {
+            user.value = {
+                ...user.value,
+                phone_wa: phoneWa,
+            };
+        }
+    }
+
     async function setLocale(locale: 'id' | 'en'): Promise<void> {
         i18n.global.locale.value = locale;
         if (user.value) {
@@ -58,6 +67,7 @@ export const useAuthStore = defineStore('auth', () => {
         syncFromInertia,
         updateKeyCounts,
         updateBalance,
+        updatePhoneWa,
         setLocale,
         dismissAnnouncement,
     };

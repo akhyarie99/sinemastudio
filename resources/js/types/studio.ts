@@ -4,6 +4,7 @@ export interface AuthUser {
     uuid: string;
     name: string;
     email: string;
+    phone_wa?: string | null;
     avatar_url: string | null;
     role: 'user' | 'admin';
     credit_balance: number;

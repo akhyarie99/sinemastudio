@@ -22,6 +22,13 @@ return [
         'key' => env('RESEND_API_KEY'),
     ],
 
+    'wa_responder' => [
+        'base_url' => env('WA_RESPONDER_BASE_URL', 'https://crm.waresponder.com/api/v1'),
+        'token' => env('WA_RESPONDER_TOKEN'),
+        'admin_phone' => env('WA_RESPONDER_ADMIN_PHONE'),
+        'admin_email' => env('ADMIN_ALERT_EMAIL'),
+    ],
+
     'ses' => [
         'key' => env('AWS_ACCESS_KEY_ID'),
         'secret' => env('AWS_SECRET_ACCESS_KEY'),

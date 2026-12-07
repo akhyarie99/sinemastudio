@@ -6,6 +6,8 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Models\UserPreference;
+use App\Services\Notification\RegistrationNotificationService;
+use App\Services\WaResponderService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -46,6 +48,37 @@ final class PreferenceController extends Controller
 
         return response()->json([
             'locale' => $user->locale,
+        ]);
+    }
+
+    public function updatePhoneWa(
+        Request $request,
+        RegistrationNotificationService $notificationService,
+    ): JsonResponse {
+        /** @var array{phone_wa: string} $validated */
+        $validated = $request->validate([
+            'phone_wa' => ['required', 'string', 'min:9', 'max:25'],
+        ]);
+
+        $normalized = WaResponderService::normalizePhoneNumber($validated['phone_wa']);
+        if (strlen($normalized) < 10) {
+            return response()->json([
+                'message' => 'Format nomor WhatsApp tidak valid. Gunakan awalan 08 atau 628.',
+            ], 422);
+        }
+
+        /** @var User $user */
+        $user = $request->user();
+        $wasEmpty = empty($user->phone_wa);
+        $user->forceFill(['phone_wa' => $normalized])->save();
+
+        if ($wasEmpty) {
+            $notificationService->notifyPhoneRegistered($user);
+        }
+
+        return response()->json([
+            'phone_wa' => $user->phone_wa,
+            'message' => 'Nomor WhatsApp berhasil disimpan.',
         ]);
     }
 }

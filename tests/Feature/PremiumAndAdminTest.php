@@ -139,3 +139,56 @@ it('enforces admin role on admin panel and allows credit adjustment and ban cont
 
     expect($target->fresh()->is_banned)->toBeTrue();
 });
+
+it('allows admin to edit user profile, adjust balance, delete user safely, and test email/wa gateways', function () {
+    $this->seed(DatabaseSeeder::class);
+    \Illuminate\Support\Facades\Mail::fake();
+    config([
+        'services.wa_responder.base_url' => 'https://crm.waresponder.com/api/v1',
+        'services.wa_responder.token' => 'test-wa-token',
+    ]);
+    Http::fake([
+        'https://crm.waresponder.com/api/v1/*' => Http::response(['success' => true], 200),
+    ]);
+
+    $admin = User::factory()->admin()->create();
+    $target = User::factory()->create(['credit_balance' => 10, 'email' => 'lama@contoh.test']);
+    Project::query()->create(['user_id' => $target->id, 'type' => 'motion', 'title' => 'P Target']);
+
+    // Edit user + normalize phone + update balance with ledger consistency
+    $this->actingAs($admin)
+        ->putJson("/admin/users/{$target->id}", [
+            'name' => 'Nama Baru',
+            'email' => 'baru@contoh.test',
+            'phone_wa' => '085612345678',
+            'role' => 'user',
+            'credit_balance' => 35,
+        ])
+        ->assertOk()
+        ->assertJsonPath('user.name', 'Nama Baru')
+        ->assertJsonPath('user.phone_wa', '6285612345678')
+        ->assertJsonPath('user.credit_balance', 35);
+
+    expect(CreditLedger::query()->where('user_id', $target->id)->sum('delta'))->toBe(25);
+
+    // Self-delete is blocked
+    $this->actingAs($admin)
+        ->deleteJson("/admin/users/{$admin->id}")
+        ->assertStatus(422);
+
+    // Delete target user cleanly
+    $this->actingAs($admin)
+        ->deleteJson("/admin/users/{$target->id}")
+        ->assertOk();
+    expect(User::query()->find($target->id))->toBeNull();
+
+    // Test Resend & WA Responder admin diagnostics
+    $this->actingAs($admin)
+        ->postJson('/admin/gateway/test-email', ['email' => 'uji@gmail.com'])
+        ->assertOk();
+    \Illuminate\Support\Facades\Mail::assertSentCount(1);
+
+    $this->actingAs($admin)
+        ->postJson('/admin/gateway/test-wa', ['phone' => '08123456789'])
+        ->assertOk();
+});

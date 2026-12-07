@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Models\UserPreference;
 use App\Services\Auth\DeviceSessionService;
 use App\Services\Credits\CreditService;
+use App\Services\Notification\RegistrationNotificationService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -27,6 +28,7 @@ final class GoogleAuthController extends Controller
     public function __construct(
         private readonly CreditService $creditService,
         private readonly DeviceSessionService $deviceSessionService,
+        private readonly RegistrationNotificationService $registrationNotification,
     ) {
     }
 
@@ -53,7 +55,8 @@ final class GoogleAuthController extends Controller
             return redirect()->route('home')->with('error', 'Akun Google tidak memiliki alamat email yang valid.');
         }
 
-        $user = DB::transaction(function () use ($googleUser, $email, $googleId, $request): User {
+        $isNewUser = false;
+        $user = DB::transaction(function () use ($googleUser, $email, $googleId, $request, &$isNewUser): User {
             $existing = User::query()
                 ->where('google_id', $googleId)
                 ->orWhere('email', $email)
@@ -73,6 +76,7 @@ final class GoogleAuthController extends Controller
                 return $existing;
             }
 
+            $isNewUser = true;
             $created = User::query()->create([
                 'uuid' => (string) Str::uuid(),
                 'google_id' => $googleId,
@@ -102,6 +106,10 @@ final class GoogleAuthController extends Controller
         Auth::login($user, true);
         $request->session()->regenerate();
         $this->deviceSessionService->register($user, $request->session()->getId());
+
+        if ($isNewUser) {
+            $this->registrationNotification->notifyNewRegistration($user);
+        }
 
         return redirect()->intended(route('dashboard'));
     }

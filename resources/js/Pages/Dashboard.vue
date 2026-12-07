@@ -29,6 +29,26 @@ const chosenAngleIndex = ref<number>(0);
 const durations = [1, 3, 5, 8, 10, 15, 20, 30];
 
 const creatingMotion = ref(false);
+const phoneWaInput = ref('');
+const savingPhoneWa = ref(false);
+const phoneWaSaved = ref(false);
+
+async function handleSavePhoneWa(): Promise<void> {
+    if (!phoneWaInput.value.trim()) {
+        return;
+    }
+    savingPhoneWa.value = true;
+    errorMsg.value = null;
+    try {
+        const res = await api.updatePhoneWa(phoneWaInput.value.trim());
+        authStore.updatePhoneWa(res.phone_wa);
+        phoneWaSaved.value = true;
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message;
+    } finally {
+        savingPhoneWa.value = false;
+    }
+}
 
 const studioConfig = computed(
     () => (page.props.studio as { free_renders_per_day?: number } | undefined) ?? { free_renders_per_day: 2 },
@@ -197,6 +217,38 @@ onMounted(() => {
                 </div>
             </div>
         </section>
+
+        <div
+            v-if="authStore.user && !authStore.user.phone_wa && !phoneWaSaved"
+            class="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-xs"
+        >
+            <div>
+                <p class="font-bold text-emerald-300">{{ t('dashboard.phone_wa_title') }}</p>
+                <p class="mt-0.5 text-slate-300">{{ t('dashboard.phone_wa_desc') }}</p>
+            </div>
+            <form class="flex items-center gap-2" @submit.prevent="handleSavePhoneWa">
+                <input
+                    v-model="phoneWaInput"
+                    type="tel"
+                    :placeholder="t('dashboard.phone_wa_placeholder')"
+                    class="w-44 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 focus:border-emerald-400 focus:outline-none"
+                />
+                <button
+                    type="submit"
+                    :disabled="savingPhoneWa || !phoneWaInput.trim()"
+                    class="rounded-lg bg-emerald-400 px-3.5 py-1.5 font-semibold text-slate-950 hover:bg-emerald-300 disabled:opacity-50"
+                >
+                    {{ savingPhoneWa ? t('dashboard.phone_wa_saving') : t('dashboard.phone_wa_save') }}
+                </button>
+            </form>
+        </div>
+
+        <div
+            v-else-if="phoneWaSaved"
+            class="mb-5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-300"
+        >
+            {{ t('dashboard.phone_wa_saved') }}
+        </div>
 
         <div class="mb-6 flex gap-2 border-b border-slate-800 pb-3">
             <button

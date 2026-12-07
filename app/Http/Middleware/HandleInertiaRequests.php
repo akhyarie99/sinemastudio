@@ -45,6 +45,7 @@ class HandleInertiaRequests extends Middleware
                     'uuid' => $user->uuid,
                     'name' => $user->name,
                     'email' => $user->email,
+                    'phone_wa' => $user->phone_wa,
                     'avatar_url' => $user->avatar_url,
                     'role' => $user->role->value,
                     'credit_balance' => $user->credit_balance,

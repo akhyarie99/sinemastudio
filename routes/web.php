@@ -86,12 +86,17 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
 
     Route::middleware('admin')->prefix('admin')->group(function (): void {
         Route::get('/', [AdminController::class, 'index'])->name('admin.index');
+        Route::put('/users/{user}', [AdminController::class, 'updateUser'])->name('admin.users.update');
+        Route::delete('/users/{user}', [AdminController::class, 'destroyUser'])->name('admin.users.destroy');
         Route::post('/users/{user}/ban', [AdminController::class, 'toggleBan'])->name('admin.users.ban');
         Route::post('/users/{user}/credits', [AdminController::class, 'adjustCredits'])->name('admin.users.credits');
         Route::post('/models/{aiModel}/toggle', [AdminController::class, 'toggleModel'])->name('admin.models.toggle');
         Route::post('/announcements', [AdminController::class, 'createAnnouncement'])->name('admin.announcements.store');
         Route::post('/settings', [AdminController::class, 'updateSetting'])->name('admin.settings.update');
         Route::post('/feature-flag', [AdminController::class, 'toggleFeatureFlag'])->name('admin.feature_flag');
+        Route::get('/gateway/wa-status', [AdminController::class, 'waDeviceStatus'])->name('admin.gateway.wa_status');
+        Route::post('/gateway/test-email', [AdminController::class, 'testEmail'])->name('admin.gateway.test_email');
+        Route::post('/gateway/test-wa', [AdminController::class, 'testWa'])->name('admin.gateway.test_wa');
     });
 
     Route::middleware('throttle:api')->prefix('api')->group(function (): void {
@@ -178,6 +183,7 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
         Route::get('/assets/{asset}/download', [AssetController::class, 'download'])->name('api.assets.download');
 
         Route::get('/account/export', [PrivacyController::class, 'exportData'])->name('api.account.export');
+        Route::post('/account/phone-wa', [PreferenceController::class, 'updatePhoneWa'])->name('api.account.phone_wa');
         Route::delete('/account', [PrivacyController::class, 'deleteAccount'])->name('api.account.delete');
     });
 });
