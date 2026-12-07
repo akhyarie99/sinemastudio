@@ -219,7 +219,7 @@ onMounted(() => {
         </section>
 
         <div
-            v-if="authStore.user && !authStore.user.phone_wa && !phoneWaSaved"
+            v-if="authStore.user && authStore.user.role === 'admin' && !authStore.user.phone_wa && !phoneWaSaved"
             class="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-xs"
         >
             <div>

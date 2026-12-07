@@ -32,11 +32,12 @@ export const useAuthStore = defineStore('auth', () => {
         }
     }
 
-    function updatePhoneWa(phoneWa: string): void {
+    function updatePhoneWa(phoneWa: string, name?: string): void {
         if (user.value) {
             user.value = {
                 ...user.value,
                 phone_wa: phoneWa,
+                ...(name ? { name } : {}),
             };
         }
     }

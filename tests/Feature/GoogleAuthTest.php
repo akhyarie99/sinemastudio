@@ -176,11 +176,16 @@ it('sends welcome email and admin WA alert on first Google signup, and sends WA 
 
     $user = User::query()->where('email', 'pendaftar@gmail.com')->firstOrFail();
     $this->actingAs($user)
-        ->postJson('/api/account/phone-wa', ['phone_wa' => '081234567890'])
+        ->postJson('/api/account/phone-wa', [
+            'name' => 'Kreator Terkonfirmasi',
+            'phone_wa' => '081234567890',
+        ])
         ->assertOk()
-        ->assertJsonPath('phone_wa', '6281234567890');
+        ->assertJsonPath('phone_wa', '6281234567890')
+        ->assertJsonPath('name', 'Kreator Terkonfirmasi');
 
-    expect($user->fresh()->phone_wa)->toBe('6281234567890');
+    expect($user->fresh()->phone_wa)->toBe('6281234567890')
+        ->and($user->fresh()->name)->toBe('Kreator Terkonfirmasi');
     \Illuminate\Support\Facades\Http::assertSent(function ($request) {
         return str_contains($request->url(), 'crm.waresponder.com/api/v1/messages/send')
             && $request['phone'] === '6281234567890';

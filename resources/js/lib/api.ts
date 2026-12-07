@@ -378,8 +378,11 @@ export const api = {
         return data;
     },
 
-    async updatePhoneWa(phoneWa: string): Promise<{ phone_wa: string; message: string }> {
-        const { data } = await http.post('/api/account/phone-wa', { phone_wa: phoneWa });
+    async updatePhoneWa(phoneWa: string, name?: string): Promise<{ phone_wa: string; name: string; message: string }> {
+        const { data } = await http.post('/api/account/phone-wa', {
+            phone_wa: phoneWa,
+            ...(name ? { name } : {}),
+        });
         return data;
     },
 };

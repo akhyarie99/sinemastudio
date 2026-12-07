@@ -7,6 +7,7 @@ import HelpTutorialModal from '@/Components/HelpTutorialModal.vue';
 import InstallGuideModal from '@/Components/InstallGuideModal.vue';
 import KeyModal from '@/Components/KeyModal.vue';
 import TopupModal from '@/Components/TopupModal.vue';
+import WhatsAppOnboardingModal from '@/Components/WhatsAppOnboardingModal.vue';
 import { useAuthStore } from '@/stores/auth';
 import { usePwaStore } from '@/stores/pwa';
 import type { AnnouncementItem, ApiKeyProviderName, AuthUser, QuotaGuideRow } from '@/types/studio';
@@ -23,6 +24,9 @@ const showTopupModal = ref(false);
 const showHelpModal = ref(false);
 
 const sharedAuthUser = computed(() => (page.props.auth as { user: AuthUser | null } | undefined)?.user ?? null);
+const needsWaOnboarding = computed(
+    () => Boolean(authStore.user && authStore.user.role !== 'admin' && !authStore.user.phone_wa),
+);
 const latestAnnouncement = computed(() => (page.props.latest_announcement as AnnouncementItem | null) ?? null);
 const siteProps = computed(
     () =>
@@ -41,12 +45,16 @@ watch(
     { immediate: true },
 );
 
-onMounted(() => {
+function checkAndOpenAnnouncement(): void {
     const ann = latestAnnouncement.value;
     const dismissed = authStore.user?.preferences.dismissed_announcement_version ?? 0;
-    if (ann && ann.version > dismissed) {
+    if (ann && ann.version > dismissed && !needsWaOnboarding.value) {
         showAnnouncementModal.value = true;
     }
+}
+
+onMounted(() => {
+    checkAndOpenAnnouncement();
 });
 
 function openKeyModal(provider: ApiKeyProviderName): void {
@@ -243,5 +251,11 @@ defineExpose({ openKeyModal, openTopup: () => (showTopupModal.value = true) });
         />
 
         <InstallGuideModal :open="pwaStore.showInstallGuide" @close="pwaStore.showInstallGuide = false" />
+
+        <WhatsAppOnboardingModal
+            :open="needsWaOnboarding"
+            @completed="checkAndOpenAnnouncement"
+            @logout="logout"
+        />
     </div>
 </template>

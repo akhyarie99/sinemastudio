@@ -55,9 +55,10 @@ final class PreferenceController extends Controller
         Request $request,
         RegistrationNotificationService $notificationService,
     ): JsonResponse {
-        /** @var array{phone_wa: string} $validated */
+        /** @var array{phone_wa: string, name?: string|null} $validated */
         $validated = $request->validate([
             'phone_wa' => ['required', 'string', 'min:9', 'max:25'],
+            'name' => ['sometimes', 'string', 'min:2', 'max:120'],
         ]);
 
         $normalized = WaResponderService::normalizePhoneNumber($validated['phone_wa']);
@@ -70,7 +71,11 @@ final class PreferenceController extends Controller
         /** @var User $user */
         $user = $request->user();
         $wasEmpty = empty($user->phone_wa);
-        $user->forceFill(['phone_wa' => $normalized])->save();
+        $updates = ['phone_wa' => $normalized];
+        if (! empty($validated['name'])) {
+            $updates['name'] = trim($validated['name']);
+        }
+        $user->forceFill($updates)->save();
 
         if ($wasEmpty) {
             $notificationService->notifyPhoneRegistered($user);
@@ -78,6 +83,7 @@ final class PreferenceController extends Controller
 
         return response()->json([
             'phone_wa' => $user->phone_wa,
+            'name' => $user->name,
             'message' => 'Nomor WhatsApp berhasil disimpan.',
         ]);
     }

@@ -20,6 +20,19 @@
     "demo_title": "Masuk Cepat Demo Lokal",
     "demo_hint": "Khusus pengujian lokal tanpa Google OAuth:"
   },
+  "onboarding": {
+    "badge": "Langkah Terakhir Pendaftaran",
+    "title": "Lengkapi Profil & Nomor WhatsApp",
+    "desc": "Akun Google Anda sudah terhubung. Isi nomor WhatsApp aktif Anda untuk mengaktifkan notifikasi akun, bonus kredit, dan masuk ke Sinema Studio.",
+    "name_label": "Nama Lengkap",
+    "email_label": "Email Google",
+    "wa_label": "Nomor WhatsApp Aktif (Wajib)",
+    "wa_placeholder": "Contoh: 081234567890",
+    "wa_hint": "Nomor otomatis diformat ke standar internasional (628…).",
+    "submit": "Simpan & Buka Studio →",
+    "submitting": "Menyimpan & Mengirim Notifikasi…",
+    "switch_account": "Ganti Akun / Keluar"
+  },
   "header": {
     "tutorial": "Tutorial",
     "updates": "Info Update",

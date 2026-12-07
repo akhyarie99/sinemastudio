@@ -20,6 +20,19 @@
     "demo_title": "Quick Local Demo Sign-In",
     "demo_hint": "Local testing only (no Google OAuth needed):"
   },
+  "onboarding": {
+    "badge": "Final Registration Step",
+    "title": "Complete Profile & WhatsApp Number",
+    "desc": "Your Google account is connected. Enter your active WhatsApp number to receive account alerts, credit bonuses, and unlock Sinema Studio.",
+    "name_label": "Full Name",
+    "email_label": "Google Email",
+    "wa_label": "Active WhatsApp Number (Required)",
+    "wa_placeholder": "e.g. 081234567890",
+    "wa_hint": "Numbers are automatically formatted to international standard (628…).",
+    "submit": "Save & Open Studio →",
+    "submitting": "Saving & Sending Welcome Alert…",
+    "switch_account": "Switch Account / Log Out"
+  },
   "header": {
     "tutorial": "Tutorial",
     "updates": "Updates",
