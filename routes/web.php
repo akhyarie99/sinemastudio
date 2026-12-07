@@ -50,8 +50,38 @@ Route::get('/', function (Request $request) {
             ->all();
     }
 
+    $visualStyles = \App\Models\VisualStyle::query()
+        ->where('is_active', true)
+        ->orderBy('sort')
+        ->get(['slug', 'name', 'icon', 'description'])
+        ->toArray();
+
+    $motionStyles = \App\Models\MotionStyle::query()
+        ->where('is_active', true)
+        ->orderBy('sort')
+        ->get(['slug', 'name', 'tagline', 'description', 'renderer'])
+        ->toArray();
+
+    $creditPackages = \App\Models\CreditPackage::query()
+        ->where('is_active', true)
+        ->orderBy('sort')
+        ->get(['slug', 'name', 'credits', 'price_idr', 'badge', 'perks'])
+        ->toArray();
+
+    $faqs = \App\Models\Faq::query()
+        ->where('is_active', true)
+        ->orderBy('sort')
+        ->get(['id', 'topic', 'question', 'answer_md'])
+        ->toArray();
+
     return Inertia::render('Home', [
         'demoAccounts' => $demoAccounts,
+        'visualStyles' => $visualStyles,
+        'motionStyles' => $motionStyles,
+        'creditPackages' => $creditPackages,
+        'faqs' => $faqs,
+        'languagesCount' => \App\Models\Language::query()->where('is_active', true)->count(),
+        'nichesCount' => \App\Models\Niche::query()->where('is_active', true)->count(),
     ]);
 })->name('home');
 
