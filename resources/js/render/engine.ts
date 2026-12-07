@@ -24,29 +24,260 @@ export interface RenderProgress {
     percent: number;
 }
 
+const AVC_CODEC_CANDIDATES = [
+    'avc1.4d002a', // Main Profile Level 4.2
+    'avc1.42002a', // Baseline Profile Level 4.2
+    'avc1.420028', // Baseline Profile Level 4.0
+    'avc1.640028', // High Profile Level 4.0
+    'avc1.42001f', // Baseline Profile Level 3.1
+];
+
+async function findSupportedVideoConfig(
+    width: number,
+    height: number,
+    bitrate: number,
+    fps: number,
+    hardwareAcceleration: HardwareAcceleration = 'no-preference',
+): Promise<VideoEncoderConfig | null> {
+    if (typeof VideoEncoder === 'undefined') {
+        return null;
+    }
+
+    const evenW = width & ~1;
+    const evenH = height & ~1;
+
+    for (const codec of AVC_CODEC_CANDIDATES) {
+        const config: VideoEncoderConfig = {
+            codec,
+            width: evenW,
+            height: evenH,
+            bitrate,
+            framerate: fps,
+            hardwareAcceleration,
+            avc: { format: 'avc' },
+        };
+
+        try {
+            const check = await VideoEncoder.isConfigSupported(config);
+            if (check.supported) {
+                return check.config ?? config;
+            }
+        } catch {
+            // Try next candidate.
+        }
+    }
+
+    return null;
+}
+
 export async function isWebCodecsSupported(width = 720, height = 1280): Promise<boolean> {
     if (typeof VideoEncoder === 'undefined' || typeof AudioEncoder === 'undefined') {
         return false;
     }
 
     try {
-        const vCheck = await VideoEncoder.isConfigSupported({
-            codec: 'avc1.42001f',
-            width,
-            height,
-            bitrate: 4_000_000,
-            framerate: 30,
-        });
+        const videoConfig =
+            (await findSupportedVideoConfig(width, height, 4_000_000, 30, 'no-preference')) ??
+            (await findSupportedVideoConfig(width, height, 4_000_000, 30, 'prefer-software'));
         const aCheck = await AudioEncoder.isConfigSupported({
             codec: 'mp4a.40.2',
             numberOfChannels: 2,
             sampleRate: 44100,
             bitrate: 128_000,
         });
-        return Boolean(vCheck.supported && aCheck.supported);
+        return Boolean(videoConfig && aCheck.supported);
     } catch {
         return false;
     }
+}
+
+interface Mp4EncodePassOptions {
+    width: number;
+    height: number;
+    bitrate: number;
+    fps: number;
+    totalFrames: number;
+    audioBuffer: AudioBuffer;
+    signal?: AbortSignal;
+    onProgress?: (p: RenderProgress) => void;
+    renderFrame: (ctx: CanvasRenderingContext2D, frameIdx: number, width: number, height: number) => Promise<void> | void;
+}
+
+async function encodeSinglePassToMp4(
+    options: Mp4EncodePassOptions,
+    videoConfig: VideoEncoderConfig,
+): Promise<Blob> {
+    const evenW = options.width & ~1;
+    const evenH = options.height & ~1;
+    const target = new ArrayBufferTarget();
+    const muxer = new Muxer({
+        target,
+        video: { codec: 'avc', width: evenW, height: evenH },
+        audio: { codec: 'aac', numberOfChannels: 2, sampleRate: 44100 },
+        fastStart: 'in-memory',
+    });
+
+    let fatalError: Error | null = null;
+    let hasVideoDecoderConfig = false;
+    let videoChunksCount = 0;
+
+    const videoEncoder = new VideoEncoder({
+        output: (chunk, meta) => {
+            const safeMeta = meta
+                ? {
+                      ...meta,
+                      decoderConfig: meta.decoderConfig
+                          ? {
+                                ...meta.decoderConfig,
+                                colorSpace: meta.decoderConfig.colorSpace ?? undefined,
+                            }
+                          : undefined,
+                  }
+                : undefined;
+
+            if (safeMeta?.decoderConfig) {
+                hasVideoDecoderConfig = true;
+            }
+            videoChunksCount++;
+            muxer.addVideoChunk(chunk, safeMeta);
+        },
+        error: (err) => {
+            fatalError = err instanceof Error ? err : new Error(String(err));
+        },
+    });
+
+    const audioEncoder = new AudioEncoder({
+        output: (chunk, meta) => {
+            muxer.addAudioChunk(chunk, meta);
+        },
+        error: (err) => {
+            fatalError = err instanceof Error ? err : new Error(String(err));
+        },
+    });
+
+    try {
+        videoEncoder.configure(videoConfig);
+        audioEncoder.configure({
+            codec: 'mp4a.40.2',
+            numberOfChannels: 2,
+            sampleRate: 44100,
+            bitrate: 128_000,
+        });
+
+        await encodeAudioBuffer(audioEncoder, options.audioBuffer, () => fatalError);
+
+        const canvas = document.createElement('canvas');
+        canvas.width = evenW;
+        canvas.height = evenH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+            throw new Error('Tidak dapat menginisialisasi Canvas 2D.');
+        }
+
+        for (let frameIdx = 0; frameIdx < options.totalFrames; frameIdx++) {
+            if (options.signal?.aborted) {
+                throw new Error('Render dibatalkan.');
+            }
+            if (fatalError) {
+                throw fatalError;
+            }
+
+            await options.renderFrame(ctx, frameIdx, evenW, evenH);
+
+            // Prevent GPU/software encoder queue overflow on multi-minute renders.
+            while (videoEncoder.encodeQueueSize > 6) {
+                if (fatalError) {
+                    throw fatalError;
+                }
+                await new Promise((r) => setTimeout(r, 4));
+            }
+
+            const timestampUs = Math.round((frameIdx / options.fps) * 1_000_000);
+            const frame = new VideoFrame(canvas, { timestamp: timestampUs });
+            try {
+                videoEncoder.encode(frame, { keyFrame: frameIdx % (options.fps * 2) === 0 });
+            } finally {
+                frame.close();
+            }
+
+            if (frameIdx % 15 === 0) {
+                const pct = 10 + Math.round((frameIdx / options.totalFrames) * 85);
+                options.onProgress?.({ phase: 'video', percent: pct });
+                await new Promise((r) => setTimeout(r, 0));
+            }
+        }
+
+        if (fatalError) {
+            throw fatalError;
+        }
+
+        options.onProgress?.({ phase: 'muxing', percent: 96 });
+        await videoEncoder.flush();
+        await audioEncoder.flush();
+
+        if (fatalError) {
+            throw fatalError;
+        }
+        if (!hasVideoDecoderConfig || videoChunksCount === 0) {
+            throw new Error('Encoder video tidak menghasilkan konfigurasi frame keyframe.');
+        }
+
+        muxer.finalize();
+        options.onProgress?.({ phase: 'done', percent: 100 });
+        return new Blob([target.buffer], { type: 'video/mp4' });
+    } finally {
+        try {
+            if (videoEncoder.state !== 'closed') {
+                videoEncoder.close();
+            }
+        } catch {
+            // Ignore cleanup errors.
+        }
+        try {
+            if (audioEncoder.state !== 'closed') {
+                audioEncoder.close();
+            }
+        } catch {
+            // Ignore cleanup errors.
+        }
+    }
+}
+
+async function encodeWithHardwareAndSoftwareFallback(options: Mp4EncodePassOptions): Promise<Blob> {
+    const primaryConfig = await findSupportedVideoConfig(
+        options.width,
+        options.height,
+        options.bitrate,
+        options.fps,
+        'no-preference',
+    );
+    const softwareConfig = await findSupportedVideoConfig(
+        options.width,
+        options.height,
+        options.bitrate,
+        options.fps,
+        'prefer-software',
+    );
+
+    if (primaryConfig) {
+        try {
+            return await encodeSinglePassToMp4(options, primaryConfig);
+        } catch (err) {
+            if (options.signal?.aborted || !softwareConfig) {
+                throw err;
+            }
+            // Retry with Chromium's software H.264 encoder when GPU/MediaFoundation drops decoderConfig.
+            return await encodeSinglePassToMp4(options, softwareConfig);
+        }
+    }
+
+    if (!softwareConfig) {
+        throw new Error(
+            'Browser Anda belum mendukung WebCodecs H.264/AAC untuk render MP4. Gunakan Chrome/Edge terbaru.',
+        );
+    }
+
+    return await encodeSinglePassToMp4(options, softwareConfig);
 }
 
 export interface MotionRenderOptions {
@@ -97,54 +328,6 @@ export async function renderMotionToMp4(options: MotionRenderOptions): Promise<B
             sampleRate: 44100,
         });
 
-        const target = new ArrayBufferTarget();
-        const muxer = new Muxer({
-            target,
-            video: { codec: 'avc', width, height },
-            audio: { codec: 'aac', numberOfChannels: 2, sampleRate: 44100 },
-            fastStart: 'in-memory',
-        });
-
-        const videoEncoder = new VideoEncoder({
-            output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
-            error: (err) => {
-                throw err;
-            },
-        });
-
-        videoEncoder.configure({
-            codec: 'avc1.42001f',
-            width,
-            height,
-            bitrate: 4_000_000,
-            framerate: fps,
-        });
-
-        const audioEncoder = new AudioEncoder({
-            output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
-            error: (err) => {
-                throw err;
-            },
-        });
-
-        audioEncoder.configure({
-            codec: 'mp4a.40.2',
-            numberOfChannels: 2,
-            sampleRate: 44100,
-            bitrate: 128_000,
-        });
-
-        // Encode audio in 1024-sample frames
-        await encodeAudioBuffer(audioEncoder, audioBuffer);
-
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-            throw new Error('Tidak dapat menginisialisasi Canvas 2D.');
-        }
-
         const renderer = getMotionRenderer(plan.style);
         const subChunks = options.showSubtitle
             ? plan.scenes.flatMap((scene) =>
@@ -153,52 +336,43 @@ export async function renderMotionToMp4(options: MotionRenderOptions): Promise<B
             : [];
         const subStyle = options.subtitleStyle ?? DEFAULT_SUBTITLE_STYLE;
 
-        for (let frameIdx = 0; frameIdx < totalFrames; frameIdx++) {
-            if (options.signal?.aborted) {
-                throw new Error('Render dibatalkan.');
-            }
+        return await encodeWithHardwareAndSoftwareFallback({
+            width,
+            height,
+            bitrate: 4_000_000,
+            fps,
+            totalFrames,
+            audioBuffer,
+            signal: options.signal,
+            onProgress: options.onProgress,
+            renderFrame: (ctx, frameIdx, w, h) => {
+                const timeMs = (frameIdx / fps) * 1000;
+                const scene =
+                    plan.scenes.find((s) => timeMs >= s.start_ms && timeMs < s.start_ms + s.duration_ms) ??
+                    plan.scenes[plan.scenes.length - 1];
 
-            const timeMs = (frameIdx / fps) * 1000;
-            const scene =
-                plan.scenes.find((s) => timeMs >= s.start_ms && timeMs < s.start_ms + s.duration_ms) ??
-                plan.scenes[plan.scenes.length - 1];
+                const localSec = Math.max(0, (timeMs - scene.start_ms) / 1000);
+                renderer(ctx, localSec, scene, plan, w, h);
 
-            const localSec = Math.max(0, (timeMs - scene.start_ms) / 1000);
-            renderer(ctx, localSec, scene, plan, width, height);
-
-            if (options.showSubtitle) {
-                const activeChunk = subChunks.find((c) => timeMs >= c.startMs && timeMs < c.endMs) ?? null;
-                if (activeChunk) {
-                    const ratio = (timeMs - activeChunk.startMs) / Math.max(1, activeChunk.endMs - activeChunk.startMs);
-                    drawSubtitle(ctx, width, height, activeChunk, subStyle, 'bottom', 'medium', ratio);
+                if (options.showSubtitle) {
+                    const activeChunk = subChunks.find((c) => timeMs >= c.startMs && timeMs < c.endMs) ?? null;
+                    if (activeChunk) {
+                        const ratio = (timeMs - activeChunk.startMs) / Math.max(1, activeChunk.endMs - activeChunk.startMs);
+                        drawSubtitle(ctx, w, h, activeChunk, subStyle, 'bottom', 'medium', ratio);
+                    }
                 }
-            }
-
-            const timestampUs = Math.round((frameIdx / fps) * 1_000_000);
-            const frame = new VideoFrame(canvas, { timestamp: timestampUs });
-            videoEncoder.encode(frame, { keyFrame: frameIdx % (fps * 2) === 0 });
-            frame.close();
-
-            if (frameIdx % 15 === 0) {
-                const pct = 10 + Math.round((frameIdx / totalFrames) * 85);
-                options.onProgress?.({ phase: 'video', percent: pct });
-                await new Promise((r) => setTimeout(r, 0));
-            }
-        }
-
-        options.onProgress?.({ phase: 'muxing', percent: 96 });
-        await videoEncoder.flush();
-        await audioEncoder.flush();
-        muxer.finalize();
-
-        options.onProgress?.({ phase: 'done', percent: 100 });
-        return new Blob([target.buffer], { type: 'video/mp4' });
+            },
+        });
     } finally {
         await wakeLock?.release().catch(() => {});
     }
 }
 
-export async function encodeAudioBuffer(encoder: AudioEncoder, buffer: AudioBuffer): Promise<void> {
+export async function encodeAudioBuffer(
+    encoder: AudioEncoder,
+    buffer: AudioBuffer,
+    getFatalError?: () => Error | null,
+): Promise<void> {
     const sampleRate = buffer.sampleRate;
     const channels = buffer.numberOfChannels;
     const length = buffer.length;
@@ -208,6 +382,18 @@ export async function encodeAudioBuffer(encoder: AudioEncoder, buffer: AudioBuff
     const ch1 = channels > 1 ? buffer.getChannelData(1) : ch0;
 
     for (let offset = 0; offset < length; offset += chunkSize) {
+        const fatal = getFatalError?.();
+        if (fatal) {
+            throw fatal;
+        }
+        while (encoder.encodeQueueSize > 16) {
+            const err = getFatalError?.();
+            if (err) {
+                throw err;
+            }
+            await new Promise((r) => setTimeout(r, 2));
+        }
+
         const frames = Math.min(chunkSize, length - offset);
         const planar = new Float32Array(frames * 2);
         planar.set(ch0.subarray(offset, offset + frames), 0);
@@ -221,8 +407,11 @@ export async function encodeAudioBuffer(encoder: AudioEncoder, buffer: AudioBuff
             timestamp: Math.round((offset / sampleRate) * 1_000_000),
             data: planar,
         });
-        encoder.encode(audioData);
-        audioData.close();
+        try {
+            encoder.encode(audioData);
+        } finally {
+            audioData.close();
+        }
     }
 }
 
@@ -288,39 +477,6 @@ export async function renderTimelineToMp4(options: TimelineRenderOptions): Promi
             sampleRate: 44100,
         });
 
-        const target = new ArrayBufferTarget();
-        const muxer = new Muxer({
-            target,
-            video: { codec: 'avc', width, height },
-            audio: { codec: 'aac', numberOfChannels: 2, sampleRate: 44100 },
-            fastStart: 'in-memory',
-        });
-
-        const videoEncoder = new VideoEncoder({
-            output: (chunk, meta) => muxer.addVideoChunk(chunk, meta),
-            error: (err) => {
-                throw err;
-            },
-        });
-        videoEncoder.configure({ codec: 'avc1.42001f', width, height, bitrate, framerate: fps });
-
-        const audioEncoder = new AudioEncoder({
-            output: (chunk, meta) => muxer.addAudioChunk(chunk, meta),
-            error: (err) => {
-                throw err;
-            },
-        });
-        audioEncoder.configure({ codec: 'mp4a.40.2', numberOfChannels: 2, sampleRate: 44100, bitrate: 128_000 });
-        await encodeAudioBuffer(audioEncoder, audioBuffer);
-
-        const canvas = document.createElement('canvas');
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-            throw new Error('Tidak dapat menginisialisasi Canvas 2D.');
-        }
-
         const subChunks = options.settings.subtitleEnabled
             ? options.scenes.flatMap((sc) => {
                   const firstClip = built.clips.find((c) => c.sceneId === sc.id);
@@ -330,7 +486,6 @@ export async function renderTimelineToMp4(options: TimelineRenderOptions): Promi
               })
             : [];
 
-        // Preload assets sequentially (look-ahead 2 clips) and dispose finished ImageBitmaps to save RAM.
         const loadedIds = new Set<number>();
         const ensureLoaded = async (idx: number): Promise<void> => {
             const clip = built.clips[idx];
@@ -346,48 +501,37 @@ export async function renderTimelineToMp4(options: TimelineRenderOptions): Promi
             }
         };
 
-        for (let frameIdx = 0; frameIdx < totalFrames; frameIdx++) {
-            if (options.signal?.aborted) {
-                throw new Error('Render dibatalkan.');
-            }
+        return await encodeWithHardwareAndSoftwareFallback({
+            width,
+            height,
+            bitrate,
+            fps,
+            totalFrames,
+            audioBuffer,
+            signal: options.signal,
+            onProgress: options.onProgress,
+            renderFrame: async (ctx, frameIdx, w, h) => {
+                const timeMs = (frameIdx / fps) * 1000;
+                const clipIndex = Math.max(
+                    0,
+                    built.clips.findIndex((c) => timeMs >= c.startMs && timeMs < c.endMs),
+                );
 
-            const timeMs = (frameIdx / fps) * 1000;
-            const clipIndex = Math.max(
-                0,
-                built.clips.findIndex((c) => timeMs >= c.startMs && timeMs < c.endMs),
-            );
+                await ensureLoaded(clipIndex);
+                await ensureLoaded(clipIndex + 1);
 
-            await ensureLoaded(clipIndex);
-            await ensureLoaded(clipIndex + 1);
-
-            if (clipIndex >= 2) {
-                const oldClip = built.clips[clipIndex - 2];
-                const oldBmp = media.images.get(oldClip.shotId);
-                if (oldBmp && 'close' in oldBmp) {
-                    oldBmp.close();
-                    media.images.delete(oldClip.shotId);
+                if (clipIndex >= 2) {
+                    const oldClip = built.clips[clipIndex - 2];
+                    const oldBmp = media.images.get(oldClip.shotId);
+                    if (oldBmp && 'close' in oldBmp) {
+                        oldBmp.close();
+                        media.images.delete(oldClip.shotId);
+                    }
                 }
-            }
 
-            drawTimelineFrame(ctx, timeMs, built.clips, subChunks, media, options.settings, width, height);
-
-            const frame = new VideoFrame(canvas, { timestamp: Math.round((frameIdx / fps) * 1_000_000) });
-            videoEncoder.encode(frame, { keyFrame: frameIdx % (fps * 2) === 0 });
-            frame.close();
-
-            if (frameIdx % 15 === 0) {
-                options.onProgress?.({ phase: 'video', percent: 10 + Math.round((frameIdx / totalFrames) * 85) });
-                await new Promise((r) => setTimeout(r, 0));
-            }
-        }
-
-        options.onProgress?.({ phase: 'muxing', percent: 96 });
-        await videoEncoder.flush();
-        await audioEncoder.flush();
-        muxer.finalize();
-
-        options.onProgress?.({ phase: 'done', percent: 100 });
-        return new Blob([target.buffer], { type: 'video/mp4' });
+                drawTimelineFrame(ctx, timeMs, built.clips, subChunks, media, options.settings, w, h);
+            },
+        });
     } finally {
         for (const bmp of media.images.values()) {
             if ('close' in bmp) {
