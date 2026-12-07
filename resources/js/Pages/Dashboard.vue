@@ -13,7 +13,7 @@ const { t } = useI18n();
 const authStore = useAuthStore();
 const catalogStore = useCatalogStore();
 
-const activeTab = ref<'video' | 'motion'>('video');
+const activeTab = ref<'video' | 'motion' | 'voice'>('video');
 const nicheQuery = ref('');
 const selectedNiche = ref<NicheItem | null>(null);
 const topic = ref('');
@@ -29,6 +29,10 @@ const chosenAngleIndex = ref<number>(0);
 const durations = [1, 3, 5, 8, 10, 15, 20, 30];
 
 const creatingMotion = ref(false);
+const creatingVoice = ref(false);
+const voiceTopic = ref('');
+const voiceDuration = ref<number>(3);
+const voiceLanguage = ref('id');
 const phoneWaInput = ref('');
 const savingPhoneWa = ref(false);
 const phoneWaSaved = ref(false);
@@ -154,6 +158,28 @@ async function startMotionProject(styleSlug: string): Promise<void> {
     }
 }
 
+async function startVoiceProject(): Promise<void> {
+    if (creatingVoice.value) {
+        return;
+    }
+    creatingVoice.value = true;
+    errorMsg.value = null;
+    try {
+        const parsedMinutes = Math.max(0.5, Math.min(15, Number(voiceDuration.value) || 3));
+        const res = await api.createProject({
+            type: 'voice',
+            topic: voiceTopic.value.trim() || undefined,
+            language_code: voiceLanguage.value,
+            duration_minutes: parsedMinutes,
+        });
+        router.visit(`/voice/${res.project.uuid}`);
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
+    } finally {
+        creatingVoice.value = false;
+    }
+}
+
 onMounted(() => {
     catalogStore.ensureLoaded();
 });
@@ -274,6 +300,18 @@ onMounted(() => {
                 @click="activeTab = 'motion'"
             >
                 {{ t('dashboard.tab_motion') }}
+            </button>
+            <button
+                type="button"
+                class="rounded-xl px-4 py-2 text-sm font-semibold transition"
+                :class="
+                    activeTab === 'voice'
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                "
+                @click="activeTab = 'voice'"
+            >
+                {{ t('dashboard.tab_voice') }}
             </button>
         </div>
 
@@ -433,7 +471,7 @@ onMounted(() => {
         </section>
 
         <!-- TAB MOTION -->
-        <section v-else class="space-y-4">
+        <section v-else-if="activeTab === 'motion'" class="space-y-4">
             <p class="text-sm text-slate-300">{{ t('dashboard.motion_intro') }}</p>
             <div class="rounded-xl border border-amber-400/20 bg-amber-400/5 px-4 py-2.5 text-xs text-amber-200">
                 {{ t('dashboard.phase_notice_motion') }}
@@ -463,6 +501,94 @@ onMounted(() => {
                         {{ t('dashboard.start_motion_btn') }}
                     </button>
                 </article>
+            </div>
+        </section>
+
+        <!-- TAB STUDIO VO (KHUSUS SUARA) -->
+        <section v-else class="space-y-5">
+            <div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                        <h2 class="text-base font-bold text-slate-100">{{ t('dashboard.voice_card_title') }}</h2>
+                        <p class="mt-1 text-xs leading-relaxed text-slate-400">
+                            {{ t('dashboard.voice_intro') }}
+                        </p>
+                    </div>
+                    <span class="rounded-full bg-emerald-500/15 px-3 py-1 text-[11px] font-semibold text-emerald-300">
+                        {{ t('dashboard.voice_free_badge') }}
+                    </span>
+                </div>
+
+                <div class="mt-5 grid gap-4 md:grid-cols-12">
+                    <div class="md:col-span-6">
+                        <label class="mb-1.5 block text-xs font-semibold text-slate-300">
+                            {{ t('dashboard.voice_topic_label') }}
+                        </label>
+                        <input
+                            v-model="voiceTopic"
+                            type="text"
+                            maxlength="300"
+                            :placeholder="t('dashboard.voice_topic_placeholder')"
+                            class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-xs text-slate-100 placeholder:text-slate-500"
+                        />
+                    </div>
+                    <div class="md:col-span-3">
+                        <label class="mb-1.5 block text-xs font-semibold text-slate-300">
+                            {{ t('dashboard.voice_duration_label') }}
+                        </label>
+                        <div class="flex items-center gap-2">
+                            <input
+                                v-model.number="voiceDuration"
+                                type="number"
+                                min="0.5"
+                                max="15"
+                                step="0.5"
+                                class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-xs text-slate-100"
+                            />
+                            <span class="text-xs text-slate-400">{{ t('voice_studio.minutes_short') }}</span>
+                        </div>
+                    </div>
+                    <div class="md:col-span-3">
+                        <label class="mb-1.5 block text-xs font-semibold text-slate-300">
+                            {{ t('video_ai.language_label') }}
+                        </label>
+                        <select
+                            v-model="voiceLanguage"
+                            class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-xs text-slate-100"
+                        >
+                            <option v-for="lang in languages" :key="lang.code" :value="lang.code">
+                                {{ lang.native_name }} ({{ lang.name }})
+                            </option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="mt-4 flex flex-wrap items-center justify-between gap-3">
+                    <div class="flex flex-wrap gap-1.5">
+                        <button
+                            v-for="m in [1, 2, 3, 5, 7, 10]"
+                            :key="m"
+                            type="button"
+                            class="rounded-lg border px-2.5 py-1 text-xs font-medium transition"
+                            :class="
+                                Number(voiceDuration) === m
+                                    ? 'border-amber-400 bg-amber-400/15 text-amber-300'
+                                    : 'border-slate-700 text-slate-300 hover:border-slate-500'
+                            "
+                            @click="voiceDuration = m"
+                        >
+                            {{ t('voice_studio.duration_unit', { min: m }) }}
+                        </button>
+                    </div>
+                    <button
+                        type="button"
+                        :disabled="creatingVoice"
+                        class="rounded-xl bg-amber-400 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                        @click="startVoiceProject"
+                    >
+                        {{ creatingVoice ? t('app.loading') : t('dashboard.start_voice_btn') }}
+                    </button>
+                </div>
             </div>
         </section>
 

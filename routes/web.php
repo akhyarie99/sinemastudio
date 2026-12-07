@@ -21,6 +21,7 @@ use App\Http\Controllers\Scene\SceneController;
 use App\Http\Controllers\Shot\ShotController;
 use App\Http\Controllers\Topup\MidtransWebhookController;
 use App\Http\Controllers\Topup\TopupController;
+use App\Http\Controllers\Voice\VoiceStudioController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
@@ -110,6 +111,7 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
     })->name('dashboard');
 
     Route::get('/motion/{project}', [MotionController::class, 'show'])->name('motion.show');
+    Route::get('/voice/{project}', [VoiceStudioController::class, 'show'])->name('voice.show');
     Route::get('/projects', [ProjectController::class, 'page'])->name('projects.page');
     Route::get('/projects/{project}/storyboard', [VideoAiController::class, 'storyboard'])->name('projects.storyboard');
     Route::get('/projects/{project}/merger', [MergerController::class, 'show'])->name('projects.merger');
@@ -172,6 +174,11 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
                 ->name('api.motion.voice');
             Route::post('/projects/{project}/motion/plan', [MotionController::class, 'generatePlan'])
                 ->name('api.motion.plan.generate');
+
+            Route::post('/projects/{project}/voice/script', [VoiceStudioController::class, 'generateScript'])
+                ->name('api.voice.script');
+            Route::post('/projects/{project}/voice/audio', [VoiceStudioController::class, 'generateAudio'])
+                ->name('api.voice.audio');
         });
 
         Route::post('/projects/{project}/character-dna', [VideoAiController::class, 'saveCharacterDna'])

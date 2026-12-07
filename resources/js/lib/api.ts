@@ -126,6 +126,28 @@ export const api = {
         return data;
     },
 
+    async generateVoiceScript(
+        projectUuid: string,
+        payload: { idea: string; duration_minutes: number; language_code?: string; tone?: string },
+    ): Promise<{ job: { uuid: string } }> {
+        const { data } = await http.post(`/api/projects/${projectUuid}/voice/script`, payload);
+        return data;
+    },
+
+    async generateVoiceAudio(
+        projectUuid: string,
+        scriptText: string,
+        voiceId: number,
+        styleNote?: string,
+    ): Promise<{ job: { uuid: string } }> {
+        const { data } = await http.post(`/api/projects/${projectUuid}/voice/audio`, {
+            script_text: scriptText,
+            voice_id: voiceId,
+            style_note: styleNote || null,
+        });
+        return data;
+    },
+
     async uploadMotionAudio(
         projectUuid: string,
         file: File,

@@ -65,7 +65,7 @@ final class ProjectController extends Controller
     {
         /** @var array{type: string, title?: string|null, niche_slug?: string|null, motion_style_slug?: string|null, topic?: string|null, language_code?: string|null, duration_minutes?: float|null, aspect_ratio?: string|null} $validated */
         $validated = $request->validate([
-            'type' => ['required', Rule::in(['video', 'motion'])],
+            'type' => ['required', Rule::in(['video', 'motion', 'voice'])],
             'title' => ['nullable', 'string', 'max:200'],
             'niche_slug' => ['nullable', 'string', 'max:60'],
             'motion_style_slug' => ['nullable', 'string', 'max:60'],
@@ -87,12 +87,21 @@ final class ProjectController extends Controller
             : ($type === ProjectType::Motion ? MotionStyle::query()->where('slug', 'stickman')->first() : null);
 
         $defaultStyle = VisualStyle::query()->where('slug', 'sinematik-realistis')->first();
-        $defaultVoice = Voice::query()->where('slug', $type === ProjectType::Motion ? 'dimas' : 'bima')->first();
+        $defaultVoice = Voice::query()->where('slug', match ($type) {
+            ProjectType::Motion => 'dimas',
+            ProjectType::Voice => 'nadia',
+            default => 'bima',
+        })->first();
 
         $topic = trim((string) ($validated['topic'] ?? ''));
         $title = trim((string) ($validated['title'] ?? ''));
         if ($title === '') {
-            $title = $topic !== '' ? Str::limit($topic, 80, '') : ($type === ProjectType::Motion ? 'Proyek Motion Baru' : 'Proyek Video Baru');
+            $fallbackTitle = match ($type) {
+                ProjectType::Motion => 'Proyek Motion Baru',
+                ProjectType::Voice => 'Proyek Studio VO Baru',
+                default => 'Proyek Video Baru',
+            };
+            $title = $topic !== '' ? Str::limit($topic, 80, '') : $fallbackTitle;
         }
 
         $project = Project::query()->create([
@@ -103,7 +112,11 @@ final class ProjectController extends Controller
             'motion_style_id' => $motionStyle?->id,
             'topic' => $topic !== '' ? $topic : null,
             'language_code' => $validated['language_code'] ?? 'id',
-            'duration_minutes' => (float) ($validated['duration_minutes'] ?? ($type === ProjectType::Motion ? 1.0 : 5.0)),
+            'duration_minutes' => (float) ($validated['duration_minutes'] ?? match ($type) {
+                ProjectType::Motion => 1.0,
+                ProjectType::Voice => 3.0,
+                default => 5.0,
+            }),
             'visual_style_id' => $defaultStyle?->id,
             'voice_id' => $defaultVoice?->id,
             'aspect_ratio' => $validated['aspect_ratio'] ?? ($type === ProjectType::Motion ? '9:16' : '16:9'),
@@ -242,7 +255,7 @@ final class ProjectController extends Controller
             'data' => ['required', 'array'],
             'data.project' => ['required', 'array'],
             'data.project.title' => ['required', 'string', 'max:200'],
-            'data.project.type' => ['required', Rule::in(['video', 'motion'])],
+            'data.project.type' => ['required', Rule::in(['video', 'motion', 'voice'])],
         ]);
 
         /** @var User $user */

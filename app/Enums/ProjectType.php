@@ -8,4 +8,5 @@ enum ProjectType: string
 {
     case Video = 'video';
     case Motion = 'motion';
+    case Voice = 'voice';
 }

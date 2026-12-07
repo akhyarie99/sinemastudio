@@ -7,7 +7,7 @@ import { api, extractApiError } from '@/lib/api';
 
 interface ProjectRow {
     uuid: string;
-    type: 'video' | 'motion';
+    type: 'video' | 'motion' | 'voice';
     title: string;
     duration_minutes: number;
     progress_pct: number;
@@ -31,7 +31,13 @@ const limitGb = computed(() => (props.storage_limit_bytes / (1024 * 1024 * 1024)
 const storagePct = computed(() => Math.min(100, Math.round((props.storage_used_bytes / Math.max(1, props.storage_limit_bytes)) * 100)));
 
 function projectUrl(p: ProjectRow): string {
-    return p.type === 'motion' ? `/motion/${p.uuid}` : `/projects/${p.uuid}/storyboard`;
+    if (p.type === 'motion') {
+        return `/motion/${p.uuid}`;
+    }
+    if (p.type === 'voice') {
+        return `/voice/${p.uuid}`;
+    }
+    return `/projects/${p.uuid}/storyboard`;
 }
 
 async function handleDuplicate(uuid: string): Promise<void> {

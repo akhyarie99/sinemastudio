@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import { api, extractApiError } from '@/lib/api';
+import { downloadFileFromUrl, safeFilename } from '@/lib/download';
 import { getMotionRenderer } from '@/render/motion/renderers';
 import {
     DEFAULT_KINETIC_CONFIG,
@@ -66,6 +67,25 @@ const syncOffsetMs = ref<number>(props.project.render_settings?.sync_offset_ms ?
 
 const audioUrl = ref<string | null>(props.audio_url);
 const audioDurationMs = ref<number>(props.project.motion_plan?.audio_duration_ms ?? 0);
+const downloadingAudio = ref(false);
+
+async function handleDownloadMotionWav(): Promise<void> {
+    if (!audioUrl.value || downloadingAudio.value) {
+        return;
+    }
+    downloadingAudio.value = true;
+    errorMessage.value = null;
+    try {
+        await downloadFileFromUrl(
+            audioUrl.value,
+            `${safeFilename(props.project.title || 'motion_vo', 'motion_vo')}.wav`,
+        );
+    } catch (err) {
+        errorMessage.value = err instanceof Error ? err.message : t('voice_studio.download_error');
+    } finally {
+        downloadingAudio.value = false;
+    }
+}
 const autoFixLog = ref<string[]>(props.project.motion_plan?.auto_fix_log ?? []);
 const showFixes = ref(false);
 const freeLeft = ref(props.free_renders_left);
@@ -761,7 +781,17 @@ onBeforeUnmount(() => {
                     />
                 </div>
 
-                <audio v-if="audioUrl" ref="audioElRef" :src="audioUrl" controls class="w-full" />
+                <div v-if="audioUrl" class="flex flex-wrap items-center gap-2">
+                    <audio ref="audioElRef" :src="audioUrl" controls class="min-w-0 flex-1" />
+                    <button
+                        type="button"
+                        :disabled="downloadingAudio"
+                        class="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
+                        @click="handleDownloadMotionWav"
+                    >
+                        {{ downloadingAudio ? t('voice_studio.downloading') : t('motion.download_wav') }}
+                    </button>
+                </div>
 
                 <div class="grid gap-3 sm:grid-cols-2">
                     <div>

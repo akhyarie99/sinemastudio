@@ -62,6 +62,12 @@ return [
         'scene_max_ms' => 7000,
     ],
 
+    'voice' => [
+        'max_duration_minutes' => 15,
+        'words_per_minute' => 130,
+        'max_script_chars' => 15000,
+    ],
+
     'providers' => [
         'gemini_base_url' => env('GEMINI_BASE_URL', 'https://generativelanguage.googleapis.com/v1beta'),
         'cloudflare_base_url' => env('CLOUDFLARE_BASE_URL', 'https://api.cloudflare.com/client/v4'),
