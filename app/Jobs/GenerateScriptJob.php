@@ -182,6 +182,7 @@ final class GenerateScriptJob implements ShouldQueue
                         $shotData = is_array($shots[$shIdx] ?? null) ? $shots[$shIdx] : [];
                         $prompt = (string) ($shotData['visual_prompt'] ?? $scene->title.' visual shot '.($shIdx + 1));
 
+                        $cameraPool = ['zoom_in', 'pan_right', 'zoom_out', 'pan_left', 'tilt_up', 'tilt_down'];
                         Shot::query()->create([
                             'scene_id' => $scene->id,
                             'position' => $shIdx + 1,
@@ -190,7 +191,7 @@ final class GenerateScriptJob implements ShouldQueue
                             'video_prompt' => $prompt,
                             'image_status' => 'empty',
                             'video_status' => 'empty',
-                            'camera_effect' => 'zoom_in',
+                            'camera_effect' => $cameraPool[($scene->position * 4 + $shIdx) % count($cameraPool)],
                             'overlay_effect' => 'none',
                         ]);
                     }

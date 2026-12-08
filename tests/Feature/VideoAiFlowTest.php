@@ -204,4 +204,22 @@ it('executes Video AI core flow: angles -> 10m script (16 scenes x 4 shots) -> D
 
     // Storyboard page renders
     $this->actingAs($user)->get("/projects/{$uuid}/storyboard")->assertOk();
+
+    // Random camera effects vary across shots without uniform repetition
+    $camRes = $this->actingAs($user)
+        ->postJson("/api/projects/{$uuid}/apply-camera-all", ['camera_effect' => 'random'])
+        ->assertOk();
+    $shotEffects = (array) $camRes->json('shot_effects');
+    expect(count($shotEffects))->toBe(64)
+        ->and(count(array_unique(array_values($shotEffects))))->toBeGreaterThan(1);
+
+    // Downloading voice asset directly includes scene & project narration title in Content-Disposition
+    $voiceAsset = $scene->fresh()->voiceAsset;
+    expect($voiceAsset)->not->toBeNull();
+    $signedVoiceUrl = URL::temporarySignedRoute('api.assets.download', now()->addMinutes(5), ['asset' => $voiceAsset->uuid]);
+    $dlRes = $this->actingAs($user)->get($signedVoiceUrl)->assertOk();
+    $disp = (string) $dlRes->headers->get('Content-Disposition');
+    expect($disp)->toContain('Adegan_1_')
+        ->and($disp)->toContain('.wav')
+        ->and($disp)->not->toContain('download.wav');
 });

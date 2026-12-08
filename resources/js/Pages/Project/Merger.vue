@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import { api, extractApiError } from '@/lib/api';
+import { downloadFileFromUrl, safeFilename } from '@/lib/download';
 import { DEFAULT_SUBTITLE_STYLE, splitIntoSubtitleChunks } from '@/render/subtitles';
 import { buildTimeline, type MergerSceneInput } from '@/render/timeline';
 import {
@@ -319,13 +320,30 @@ async function updateClipEffects(shotId: number, cameraEffect: string, overlayEf
 }
 
 async function handleApplyCameraAll(): Promise<void> {
-    await api.applyCameraAll(props.project.uuid, globalCameraEffect.value);
+    const res = await api.applyCameraAll(props.project.uuid, globalCameraEffect.value);
     for (const sc of scenes.value) {
         for (const sh of sc.shots) {
-            sh.camera_effect = globalCameraEffect.value;
+            sh.camera_effect = res.shot_effects?.[String(sh.id)] ?? globalCameraEffect.value;
         }
     }
     drawFrame();
+}
+
+const downloadingSceneVoId = ref<number | null>(null);
+async function handleDownloadSceneVoice(sc: MergerSceneInput): Promise<void> {
+    if (!sc.voice_url || downloadingSceneVoId.value !== null) {
+        return;
+    }
+    downloadingSceneVoId.value = sc.id;
+    errorMessage.value = null;
+    try {
+        const label = safeFilename(`${props.project.title}_Adegan_${sc.position}_${sc.title}`, `adegan_${sc.position}_vo`);
+        await downloadFileFromUrl(sc.voice_url, `${label}.wav`);
+    } catch (err) {
+        errorMessage.value = err instanceof Error ? err.message : t('voice_studio.download_error');
+    } finally {
+        downloadingSceneVoId.value = null;
+    }
 }
 
 async function handleBgmUpload(event: Event): Promise<void> {
@@ -719,6 +737,7 @@ onBeforeUnmount(() => {
                 </h2>
                 <div class="flex items-center gap-2 text-xs">
                     <select v-model="globalCameraEffect" class="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100">
+                        <option value="random">Acak (Random Bervariasi)</option>
                         <option v-for="eff in cameraEffects" :key="eff.slug" :value="eff.slug">{{ eff.name }}</option>
                     </select>
                     <button
@@ -735,10 +754,21 @@ onBeforeUnmount(() => {
                 <div v-for="sc in scenes" :key="sc.id" class="rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs">
                     <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
                         <span class="font-semibold text-amber-300">Adegan #{{ sc.position }} — {{ sc.title }}</span>
-                        <label class="cursor-pointer rounded-md border border-slate-700 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-slate-800">
-                            {{ t('merger.upload_voice') }}
-                            <input type="file" accept="audio/*" class="hidden" @change="handleSceneVoiceUpload(sc.id, $event)" />
-                        </label>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <button
+                                v-if="sc.voice_url"
+                                type="button"
+                                :disabled="downloadingSceneVoId === sc.id"
+                                class="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
+                                @click="handleDownloadSceneVoice(sc)"
+                            >
+                                {{ downloadingSceneVoId === sc.id ? 'Mengunduh...' : 'Download VO (.wav)' }}
+                            </button>
+                            <label class="cursor-pointer rounded-md border border-slate-700 px-2.5 py-1 text-[11px] text-slate-300 hover:bg-slate-800">
+                                {{ t('merger.upload_voice') }}
+                                <input type="file" accept="audio/*" class="hidden" @change="handleSceneVoiceUpload(sc.id, $event)" />
+                            </label>
+                        </div>
                     </div>
                     <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
                         <div v-for="sh in sc.shots" :key="sh.id" class="space-y-1.5 rounded-lg border border-slate-800 bg-slate-900 p-2.5">

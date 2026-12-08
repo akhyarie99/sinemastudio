@@ -373,8 +373,15 @@ export const api = {
         return data;
     },
 
-    async applyCameraAll(projectUuid: string, cameraEffect: string): Promise<void> {
-        await http.post(`/api/projects/${projectUuid}/apply-camera-all`, { camera_effect: cameraEffect });
+    async applyCameraAll(
+        projectUuid: string,
+        cameraEffect: string,
+    ): Promise<{ message?: string; shot_effects?: Record<string, string> }> {
+        const { data } = await http.post<{ message?: string; shot_effects?: Record<string, string> }>(
+            `/api/projects/${projectUuid}/apply-camera-all`,
+            { camera_effect: cameraEffect },
+        );
+        return data;
     },
 
     async generateShotVideo(

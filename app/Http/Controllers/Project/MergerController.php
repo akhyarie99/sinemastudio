@@ -183,7 +183,41 @@ final class MergerController extends Controller
             'camera_effect' => ['required', 'string', 'max:40'],
         ]);
 
-        $sceneIds = $project->scenes()->pluck('id');
+        $sceneIds = $project->scenes()->orderBy('position')->pluck('id');
+
+        if ($validated['camera_effect'] === 'random') {
+            $pool = \App\Models\CameraEffect::query()
+                ->where('slug', '!=', 'static')
+                ->pluck('slug')
+                ->all();
+            if ($pool === []) {
+                $pool = ['zoom_in', 'zoom_out', 'pan_left', 'pan_right', 'tilt_up', 'tilt_up_fast', 'tilt_down'];
+            }
+
+            $shots = Shot::query()
+                ->whereIn('scene_id', $sceneIds)
+                ->orderBy('scene_id')
+                ->orderBy('position')
+                ->get();
+
+            $shotEffects = [];
+            $prevEffect = null;
+            foreach ($shots as $shot) {
+                $candidates = count($pool) > 1
+                    ? array_values(array_filter($pool, fn (string $e): bool => $e !== $prevEffect))
+                    : $pool;
+                $picked = $candidates[array_rand($candidates)];
+                $shot->forceFill(['camera_effect' => $picked])->save();
+                $shotEffects[$shot->id] = $picked;
+                $prevEffect = $picked;
+            }
+
+            return response()->json([
+                'message' => 'Efek kamera acak bervariasi diterapkan ke semua klip.',
+                'shot_effects' => $shotEffects,
+            ]);
+        }
+
         Shot::query()->whereIn('scene_id', $sceneIds)->update([
             'camera_effect' => $validated['camera_effect'],
         ]);

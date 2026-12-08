@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import { api, extractApiError } from '@/lib/api';
+import { downloadFileFromUrl, safeFilename } from '@/lib/download';
 import { useCatalogStore } from '@/stores/catalog';
 import type { BatchItem, SceneItem, ShotItem } from '@/types/studio';
 
@@ -45,6 +46,23 @@ const batchAspect = ref<string>(props.project.aspect_ratio || '16:9');
 const batch = ref<BatchItem | null>(props.active_batch);
 const errorMessage = ref<string | null>(null);
 const copiedKey = ref<string | null>(null);
+const downloadingVoiceSceneId = ref<number | null>(null);
+
+async function handleDownloadSceneVo(scene: SceneItem): Promise<void> {
+    if (!scene.voice_url || downloadingVoiceSceneId.value !== null) {
+        return;
+    }
+    downloadingVoiceSceneId.value = scene.id;
+    errorMessage.value = null;
+    try {
+        const label = safeFilename(`${props.project.title}_Adegan_${scene.position}_${scene.title}`, `adegan_${scene.position}_vo`);
+        await downloadFileFromUrl(scene.voice_url, `${label}.wav`);
+    } catch (err) {
+        errorMessage.value = err instanceof Error ? err.message : t('voice_studio.download_error');
+    } finally {
+        downloadingVoiceSceneId.value = null;
+    }
+}
 
 // Character DNA state
 const dnaOpen = ref(false);
@@ -577,6 +595,15 @@ onBeforeUnmount(() => {
                                 {{ t('video_ai.scene_vo_gen') }}
                             </button>
                             <audio v-if="scene.voice_url" :src="scene.voice_url" preload="metadata" controls class="w-full" />
+                            <button
+                                v-if="scene.voice_url"
+                                type="button"
+                                :disabled="downloadingVoiceSceneId === scene.id"
+                                class="w-full rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
+                                @click="handleDownloadSceneVo(scene)"
+                            >
+                                {{ downloadingVoiceSceneId === scene.id ? t('voice_studio.downloading') : 'Download VO (.wav)' }}
+                            </button>
                             <p v-if="scene.last_error" class="text-[11px] text-rose-300">{{ scene.last_error }}</p>
                         </div>
                     </div>
