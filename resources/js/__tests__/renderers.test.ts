@@ -337,5 +337,8 @@ describe('motion renderer registry', () => {
 
         expect(resolveBgmMood('auto', legacyPlan.scenes[0].narration)).toBe('mystery');
         expect(buildMotionSfxEvents(legacyPlan).length).toBeGreaterThan(0);
+
+        const { DEFAULT_SUBTITLE_STYLE } = await import('@/render/subtitles');
+        expect(DEFAULT_SUBTITLE_STYLE.box).toBeNull();
     });
 });

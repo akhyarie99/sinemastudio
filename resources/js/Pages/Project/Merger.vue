@@ -41,7 +41,10 @@ const bgmUrl = ref<string | null>(props.custom_bgm_url);
 const bgmVolume = ref<number>(0.35);
 const logoUrl = ref<string | null>(props.watermark_logo_url);
 
-const selectedSubtitleSlug = ref('klasik-emas');
+const selectedSubtitleSlug = ref('minimal-putih');
+const subtitlePlainNoBox = ref(true);
+const subtitleTextColor = ref('#FFFFFF');
+const subtitleHighlightColor = ref('#FACC15');
 const globalCameraEffect = ref('zoom_in');
 const hidePlayer = ref(false);
 const muted = ref(false);
@@ -70,11 +73,36 @@ const overlayEffects = computed(() => catalogStore.catalog?.overlay_effects ?? [
 const colorFilters = computed(() => catalogStore.catalog?.color_filters ?? []);
 const bgmTracks = computed(() => catalogStore.catalog?.bgm_tracks ?? []);
 
-watch(selectedSubtitleSlug, (slug) => {
-    const found = subtitleStyles.value.find((s) => s.slug === slug);
+function applyResolvedSubtitleStyle(): void {
+    const found = subtitleStyles.value.find((s) => s.slug === selectedSubtitleSlug.value);
+    const base = found ? found.canvas : DEFAULT_SUBTITLE_STYLE;
+    const plain = subtitlePlainNoBox.value;
+    settings.subtitleStyle = {
+        ...base,
+        fill: subtitleTextColor.value || base.fill,
+        highlightWord: subtitleHighlightColor.value || base.highlightWord,
+        stroke: plain ? base.stroke || '#0F172A' : base.stroke,
+        shadow: plain ? base.shadow || 'rgba(0,0,0,0.92)' : base.shadow,
+        box: plain ? null : base.box ?? null,
+    };
+}
+
+function applyQuickSubtitleColors(fill: string, highlight: string): void {
+    subtitleTextColor.value = fill;
+    subtitleHighlightColor.value = highlight;
+}
+
+watch(selectedSubtitleSlug, () => {
+    const found = subtitleStyles.value.find((s) => s.slug === selectedSubtitleSlug.value);
     if (found) {
-        settings.subtitleStyle = found.canvas;
+        subtitleTextColor.value = found.canvas.fill || '#FFFFFF';
+        subtitleHighlightColor.value = found.canvas.highlightWord || '#FACC15';
     }
+    applyResolvedSubtitleStyle();
+});
+
+watch([subtitlePlainNoBox, subtitleTextColor, subtitleHighlightColor], () => {
+    applyResolvedSubtitleStyle();
 });
 
 const timeline = computed(() => buildTimeline(scenes.value));
@@ -409,8 +437,9 @@ async function handleRender(): Promise<void> {
 }
 
 watch(
-    () => [settings.aspect, settings.fitMode, settings.colorFilter, settings.vignette, settings.subtitleEnabled, settings.watermarkType],
+    () => settings,
     () => drawFrame(),
+    { deep: true },
 );
 
 watch([muted, bgmVolume, bgmUrl], () => {
@@ -430,6 +459,7 @@ watch(
 
 onMounted(async () => {
     await catalogStore.ensureLoaded();
+    applyResolvedSubtitleStyle();
     preloadPreviewImages();
     preloadPreviewAudio();
     drawFrame();
@@ -496,11 +526,17 @@ onBeforeUnmount(() => {
                     </div>
                 </div>
 
-                <div class="space-y-2 rounded-xl border border-slate-800 bg-slate-950/50 p-3">
-                    <label class="flex items-center gap-2 font-semibold text-slate-200">
-                        <input v-model="settings.subtitleEnabled" type="checkbox" class="accent-amber-400" />
-                        <span>{{ t('merger.subtitle_on') }}</span>
-                    </label>
+                <div class="space-y-2.5 rounded-xl border border-slate-800 bg-slate-950/50 p-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <label class="flex items-center gap-2 font-semibold text-slate-200">
+                            <input v-model="settings.subtitleEnabled" type="checkbox" class="accent-amber-400" />
+                            <span>{{ t('merger.subtitle_on') }}</span>
+                        </label>
+                        <label class="flex items-center gap-1.5 text-slate-300">
+                            <input v-model="subtitlePlainNoBox" type="checkbox" class="accent-amber-400" />
+                            <span>Polos tanpa kotak</span>
+                        </label>
+                    </div>
                     <div class="grid grid-cols-3 gap-2">
                         <select v-model="selectedSubtitleSlug" class="col-span-3 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100">
                             <option v-for="st in subtitleStyles" :key="st.slug" :value="st.slug">{{ st.name }}</option>
@@ -515,6 +551,34 @@ onBeforeUnmount(() => {
                             <option value="center">Tengah</option>
                             <option value="top">Atas</option>
                         </select>
+                    </div>
+                    <div v-if="settings.subtitleEnabled" class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/80 pt-2">
+                        <div class="flex items-center gap-3">
+                            <label class="flex items-center gap-1.5 text-slate-300">
+                                <span>Warna Teks</span>
+                                <input v-model="subtitleTextColor" type="color" class="h-6 w-8 cursor-pointer rounded border border-slate-700 bg-transparent" />
+                            </label>
+                            <label class="flex items-center gap-1.5 text-slate-300">
+                                <span>Sorotan</span>
+                                <input v-model="subtitleHighlightColor" type="color" class="h-6 w-8 cursor-pointer rounded border border-slate-700 bg-transparent" />
+                            </label>
+                        </div>
+                        <div class="flex items-center gap-1">
+                            <button
+                                v-for="preset in [
+                                    { label: 'Putih', fill: '#FFFFFF', hl: '#FACC15' },
+                                    { label: 'Kuning', fill: '#FDE047', hl: '#FFFFFF' },
+                                    { label: 'Cyan', fill: '#67E8F9', hl: '#FACC15' },
+                                    { label: 'Hijau', fill: '#86EFAC', hl: '#FFFFFF' },
+                                ]"
+                                :key="preset.label"
+                                type="button"
+                                class="rounded border border-slate-700 bg-slate-900 px-1.5 py-0.5 text-[11px] text-slate-200 hover:border-amber-400"
+                                @click="applyQuickSubtitleColors(preset.fill, preset.hl)"
+                            >
+                                {{ preset.label }}
+                            </button>
+                        </div>
                     </div>
                 </div>
 

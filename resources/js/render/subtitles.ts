@@ -25,17 +25,11 @@ export interface SubtitleCanvasStyle {
 export const DEFAULT_SUBTITLE_STYLE: SubtitleCanvasStyle = {
     font: 'Plus Jakarta Sans',
     weight: '800',
-    fill: '#F8FAFC',
+    fill: '#FFFFFF',
     stroke: '#0F172A',
     highlightWord: '#FACC15',
-    box: {
-        color: 'rgba(15,23,42,0.88)',
-        border: 'rgba(250, 204, 21, 0.55)',
-        accentLeft: '#FACC15',
-        radius: 14,
-        padding: 12,
-    },
-    shadow: 'rgba(0,0,0,0.65)',
+    box: null,
+    shadow: 'rgba(0,0,0,0.92)',
 };
 
 export function splitIntoSubtitleChunks(
@@ -222,7 +216,8 @@ export function drawSubtitle(
                 ctx.fillStyle = isActive && style.highlightWord ? style.highlightWord : style.fill;
                 if (style.stroke) {
                     ctx.strokeStyle = style.stroke;
-                    ctx.lineWidth = Math.max(2, fontSize * 0.12);
+                    ctx.lineWidth = Math.max(3, fontSize * 0.16);
+                    ctx.lineJoin = 'round';
                     ctx.strokeText(text, xCursor, y);
                 }
                 ctx.fillText(text, xCursor, y);
@@ -232,7 +227,8 @@ export function drawSubtitle(
         } else {
             if (style.stroke) {
                 ctx.strokeStyle = style.stroke;
-                ctx.lineWidth = Math.max(2, fontSize * 0.12);
+                ctx.lineWidth = Math.max(3, fontSize * 0.16);
+                ctx.lineJoin = 'round';
                 ctx.strokeText(line, centerX, y);
             }
             ctx.fillStyle = style.fill;

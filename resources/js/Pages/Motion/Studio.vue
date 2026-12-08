@@ -19,7 +19,7 @@ import {
 } from '@/render/motion/renderers/types';
 import { validateAndFixMotionPlan } from '@/render/motion/validator';
 import type { MotionBgmMood } from '@/render/motion/audioFx';
-import { DEFAULT_SUBTITLE_STYLE, drawSubtitle, splitIntoSubtitleChunks } from '@/render/subtitles';
+import { DEFAULT_SUBTITLE_STYLE, drawSubtitle, splitIntoSubtitleChunks, type SubtitleCanvasStyle } from '@/render/subtitles';
 import { useAuthStore } from '@/stores/auth';
 import { useCatalogStore } from '@/stores/catalog';
 
@@ -32,6 +32,8 @@ interface ProjectProp {
     render_settings: {
         motion_script?: string;
         show_subtitle?: boolean;
+        subtitle_color?: string;
+        subtitle_highlight?: string;
         director_note?: string;
         sync_offset_ms?: number;
         bgm_mood?: MotionBgmMood;
@@ -65,6 +67,20 @@ const selectedVoiceId = ref<number | null>(props.project.voice_id);
 const styleNote = ref(props.project.voice_style_note ?? '');
 const orientation = ref<'9:16' | '16:9'>(props.project.aspect_ratio === '16:9' ? '16:9' : '9:16');
 const showSubtitle = ref<boolean>(props.project.render_settings?.show_subtitle ?? true);
+const subtitleTextColor = ref<string>(props.project.render_settings?.subtitle_color ?? DEFAULT_SUBTITLE_STYLE.fill);
+const subtitleHighlightColor = ref<string>(
+    props.project.render_settings?.subtitle_highlight ?? DEFAULT_SUBTITLE_STYLE.highlightWord ?? '#FACC15',
+);
+const activeSubtitleStyle = computed<SubtitleCanvasStyle>(() => ({
+    ...DEFAULT_SUBTITLE_STYLE,
+    fill: subtitleTextColor.value,
+    highlightWord: subtitleHighlightColor.value,
+    box: null,
+}));
+function applySubtitleColors(fill: string, highlight: string): void {
+    subtitleTextColor.value = fill;
+    subtitleHighlightColor.value = highlight;
+}
 const directorNote = ref(props.project.render_settings?.director_note ?? '');
 const syncOffsetMs = ref<number>(props.project.render_settings?.sync_offset_ms ?? 0);
 const bgmMood = ref<MotionBgmMood>(props.project.render_settings?.bgm_mood ?? 'auto');
@@ -319,7 +335,7 @@ function drawPreviewFrame(): void {
         const chunk = chunks.find((c) => effectiveMs >= c.startMs && effectiveMs < c.endMs) ?? null;
         if (chunk) {
             const ratio = (effectiveMs - chunk.startMs) / Math.max(1, chunk.endMs - chunk.startMs);
-            drawSubtitle(ctx, w, h, chunk, DEFAULT_SUBTITLE_STYLE, 'bottom', 'medium', ratio);
+            drawSubtitle(ctx, w, h, chunk, activeSubtitleStyle.value, 'bottom', 'medium', ratio);
         }
     }
 }
@@ -528,6 +544,7 @@ async function handleRenderMp4(): Promise<void> {
             audioDurationMs: audioDurationMs.value,
             syncOffsetMs: syncOffsetMs.value,
             showSubtitle: showSubtitle.value,
+            subtitleStyle: activeSubtitleStyle.value,
             kineticConfig: rendererKey.value === 'kinetic' ? kineticConfig.value : undefined,
             stickmanConfig: isStickmanStyle.value ? stickmanConfig.value : undefined,
             bgmMood: bgmMood.value,
@@ -559,12 +576,12 @@ async function handleRenderMp4(): Promise<void> {
     }
 }
 
-watch([orientation, showSubtitle, syncOffsetMs], () => {
+watch([orientation, showSubtitle, syncOffsetMs, subtitleTextColor, subtitleHighlightColor], () => {
     plan.value = { ...plan.value, orientation: orientation.value };
     drawPreviewFrame();
 });
 
-watch([syncOffsetMs, bgmMood, enableSfx], () => {
+watch([syncOffsetMs, bgmMood, enableSfx, subtitleTextColor, subtitleHighlightColor, showSubtitle], () => {
     if (saveKineticTimer) {
         clearTimeout(saveKineticTimer);
     }
@@ -575,6 +592,8 @@ watch([syncOffsetMs, bgmMood, enableSfx], () => {
                     ...(props.project.render_settings ?? {}),
                     motion_script: scriptText.value,
                     show_subtitle: showSubtitle.value,
+                    subtitle_color: subtitleTextColor.value,
+                    subtitle_highlight: subtitleHighlightColor.value,
                     director_note: directorNote.value,
                     sync_offset_ms: syncOffsetMs.value,
                     bgm_mood: bgmMood.value,
@@ -859,8 +878,48 @@ onBeforeUnmount(() => {
                     </div>
                     <label class="flex items-center gap-2 self-end rounded-lg border border-slate-800 px-3 py-2 text-xs text-slate-200">
                         <input v-model="showSubtitle" type="checkbox" class="accent-amber-400" />
-                        <span>{{ t('motion.subtitle_label') }}</span>
+                        <span>{{ t('motion.subtitle_label') }} (Polos tanpa kotak)</span>
                     </label>
+                </div>
+
+                <div
+                    v-if="showSubtitle"
+                    class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/60 px-3 py-2.5 text-xs"
+                >
+                    <div class="flex flex-wrap items-center gap-3">
+                        <label class="flex items-center gap-2 text-slate-300">
+                            <span>Warna Teks</span>
+                            <input
+                                v-model="subtitleTextColor"
+                                type="color"
+                                class="h-6 w-8 cursor-pointer rounded border border-slate-700 bg-transparent"
+                            />
+                        </label>
+                        <label class="flex items-center gap-2 text-slate-300">
+                            <span>Sorotan Kata</span>
+                            <input
+                                v-model="subtitleHighlightColor"
+                                type="color"
+                                class="h-6 w-8 cursor-pointer rounded border border-slate-700 bg-transparent"
+                            />
+                        </label>
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                        <button
+                            v-for="preset in [
+                                { label: 'Putih', fill: '#FFFFFF', hl: '#FACC15' },
+                                { label: 'Kuning', fill: '#FDE047', hl: '#FFFFFF' },
+                                { label: 'Cyan', fill: '#67E8F9', hl: '#FACC15' },
+                                { label: 'Hijau', fill: '#86EFAC', hl: '#FFFFFF' },
+                            ]"
+                            :key="preset.label"
+                            type="button"
+                            class="rounded-md border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-200 hover:border-amber-400"
+                            @click="applySubtitleColors(preset.fill, preset.hl)"
+                        >
+                            {{ preset.label }}
+                        </button>
+                    </div>
                 </div>
 
                 <div>
