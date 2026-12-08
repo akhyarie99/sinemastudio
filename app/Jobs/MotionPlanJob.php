@@ -86,10 +86,12 @@ final class MotionPlanJob implements ShouldQueue
             : '(6) Fokuskan pada dinamika visual & camera.move [zoom_in_pelan, zoom_out, pan_kiri, pan_kanan] sesuai narasi.';
 
             $system = "Sutradara animasi gaya \"{$styleName}\". {$directorPrompt} "
-                ."Ubah naskah menjadi scene JSON v1. Aturan WAJIB: "
+                ."Ubah naskah menjadi scene JSON v1 yang sinematik & bervariasi per adegan. Aturan WAJIB: "
                 ."(1) Pertahankan kata-kata naskah PERSIS sama kata-per-kata (verbatim) pada field narration — JANGAN mengubah, menambah, atau meringkas satu kata pun, cukup pecah per kalimat/frasa alami antar adegan; "
-                ."(2) Tiap adegan sekitar 3000–7000 ms; (3) maksimal 2 aktor/adegan; (4) judul besar maksimal 6 kata pada adegan pembuka/klimaks; "
-                ."(5) pakai HANYA preset latar: [{$presets}] dengan background.variant 1, 2, atau 3 yang berganti sesuai suasana; "
+                ."(2) Tiap adegan sekitar 3000–7000 ms; (3) maksimal 2 aktor/adegan; (4) judul besar maksimal 6 kata pada adegan pembuka/klimaks saja (kosongkan di adegan lain agar layar lega); "
+                ."(5) pakai HANYA preset latar: [{$presets}] dengan background.variant 1, 2, atau 3 yang berganti mengikuti emosi cerita; "
+                ."(6) Blocking & kamera WAJIB bervariasi tiap adegan: pos aktor di lantai [0.28..0.72, 0.76..0.79] berganti sisi kiri/tengah/kanan (jangan di sudut yg sama terus), scale 0.95 (wide) s.d. 1.28 (close-up), action & expression dinamis, camera.move bergantian [zoom_in_pelan, zoom_out, pan_kiri, pan_kanan, follow_actor, handheld], transition_in bergantian [fade, slide, cut]; "
+                ."(7) Pilih warna palette hex (bg, accent, ink) yang unik & sesuai suasana cerita ini (mis. misteri gelap, ceria hangat, sejarah sepia, atau edukasi cerah). "
                 ."{$characterRule} "
                 ."Orientasi: {$orientation}. Catatan sutradara: {$directorNote}";
 

@@ -1,9 +1,12 @@
 import {
+    actorUnitSize,
     clamp,
     computeCameraFrame,
     drawMotionFaceFeatures,
+    groundStageY,
     resolveMotionActors,
     resolveSceneObjects,
+    resolveStoryPalette,
     type ResolvedActorState,
 } from '@/render/motion/renderers/shared';
 import { drawSceneObject } from '@/render/motion/renderers/stickman';
@@ -30,14 +33,14 @@ function drawWhiteboardCharacter(
     const sceneDurSec = Math.max(2.5, (scene.duration_ms || 5000) / 1000);
     const sceneProgress = clamp(t / sceneDurSec, 0, 1);
 
-    const unit = Math.min(w, h) * (h > w ? 0.135 : 0.11) * (isChild ? 0.84 : 1) * clamp(actor.scale || 1, 0.6, 1.7);
-    let cx = clamp(actor.pos[0] ?? 0.45, 0.18, 0.82) * w;
+    const unit = actorUnitSize(w, h, actor.scale, Boolean(isChild), 0.168, 0.12);
+    let cx = clamp(actor.pos[0] ?? 0.45, 0.2, 0.8) * w;
     if (action === 'berjalan' || action === 'berlari') {
         const span = w * 0.24;
         cx = clamp(cx - dirSign * span * 0.4 + dirSign * span * sceneProgress, w * 0.2, w * 0.8);
     }
 
-    const baseY = Math.min(clamp(actor.pos[1] ?? 0.77, 0.38, 0.82) * h, floorY);
+    const baseY = groundStageY(actor.pos[1], floorY, h);
     const walkPhase = t * (action === 'berlari' ? 11 : 6.5);
     const bounce =
         action === 'berjalan' || action === 'berlari'
@@ -178,16 +181,17 @@ export const drawWhiteboardScene: MotionDrawFn = (ctx, t, scene, plan, w, h) => 
     ctx.restore();
 
     const drawProgress = clamp(t / 0.75, 0, 1);
+    const storyPal = resolveStoryPalette(plan);
     const palette: MotionPalette = {
         bg: '#F8FAFC',
-        ink: plan.palette?.ink || '#0F172A',
-        accent: plan.palette?.accent || '#DC2626',
+        ink: storyPal.ink || '#0F172A',
+        accent: storyPal.accent || '#DC2626',
     };
     const floorY = h * 0.77;
-    const { camZoom, camPanX, camPanY, sceneIdx } = computeCameraFrame(scene, plan, t, w, h, 0.6);
+    const { camZoom, camPanX, camPanY, transX, sceneIdx } = computeCameraFrame(scene, plan, t, w, h, 0.7);
 
     ctx.save();
-    ctx.translate(w / 2 + camPanX, h / 2 + camPanY);
+    ctx.translate(w / 2 + camPanX + transX, h / 2 + camPanY);
     ctx.scale(camZoom, camZoom);
     ctx.translate(-w / 2, -h / 2);
 

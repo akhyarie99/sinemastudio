@@ -24,10 +24,17 @@ export interface SubtitleCanvasStyle {
 
 export const DEFAULT_SUBTITLE_STYLE: SubtitleCanvasStyle = {
     font: 'Plus Jakarta Sans',
-    weight: '700',
-    fill: '#FACC15',
+    weight: '800',
+    fill: '#F8FAFC',
     stroke: '#0F172A',
-    box: { color: 'rgba(15,23,42,0.88)', border: '#D97706', radius: 14, padding: 12 },
+    highlightWord: '#FACC15',
+    box: {
+        color: 'rgba(15,23,42,0.88)',
+        border: 'rgba(250, 204, 21, 0.55)',
+        accentLeft: '#FACC15',
+        radius: 14,
+        padding: 12,
+    },
     shadow: 'rgba(0,0,0,0.65)',
 };
 

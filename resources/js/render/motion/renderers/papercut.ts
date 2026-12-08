@@ -1,10 +1,14 @@
 import {
+    actorUnitSize,
     clamp,
     computeCameraFrame,
     drawEllipsePath,
     drawMotionFaceFeatures,
+    drawStoryAtmosphere,
+    groundStageY,
     resolveMotionActors,
     resolveSceneObjects,
+    resolveStoryPalette,
     type ResolvedActorState,
 } from '@/render/motion/renderers/shared';
 import { drawSceneObject } from '@/render/motion/renderers/stickman';
@@ -29,14 +33,14 @@ function drawPaperCutActor(
     const sceneDurSec = Math.max(2.5, (scene.duration_ms || 5000) / 1000);
     const progress = clamp(qTime / sceneDurSec, 0, 1);
 
-    const unit = Math.min(w, h) * (h > w ? 0.14 : 0.115) * (isChild ? 0.84 : 1) * clamp(actor.scale || 1, 0.55, 1.8);
-    let cx = clamp(actor.pos[0] ?? 0.5, 0.18, 0.82) * w;
+    const unit = actorUnitSize(w, h, actor.scale, Boolean(isChild), 0.172, 0.122);
+    let cx = clamp(actor.pos[0] ?? 0.5, 0.2, 0.8) * w;
     if (action === 'berjalan' || action === 'berlari') {
-        const span = w * (action === 'berlari' ? 0.36 : 0.24);
+        const span = w * (action === 'berlari' ? 0.34 : 0.22);
         cx = clamp(cx - dirSign * span * 0.45 + dirSign * span * progress, w * 0.2, w * 0.8);
     }
 
-    const cy = Math.min(clamp(actor.pos[1] ?? 0.77, 0.38, 0.82) * h, floorY);
+    const cy = groundStageY(actor.pos[1], floorY, h);
     const phase = qTime * (action === 'berlari' ? 10 : 6);
     const bob =
         action === 'berjalan' || action === 'berlari'
@@ -140,18 +144,14 @@ function drawPaperCutActor(
 export const drawPaperCutScene: MotionDrawFn = (ctx, t, scene, plan, w, h) => {
     // Quantize time to 12 fps for authentic stop-motion paper-cut feel
     const qTime = Math.floor(t * 12) / 12;
-    const palette: MotionPalette = {
-        bg: plan.palette?.bg || '#E0F2FE',
-        accent: plan.palette?.accent || '#F59E0B',
-        ink: plan.palette?.ink || '#1E293B',
-    };
+    const palette = resolveStoryPalette(plan);
 
-    const { camZoom, camPanX, camPanY, sceneIdx } = computeCameraFrame(scene, plan, qTime, w, h, 0.7);
+    const { camZoom, camPanX, camPanY, transX, sceneIdx } = computeCameraFrame(scene, plan, qTime, w, h, 0.7);
     const isNight = scene.background?.preset === 'langit_malam';
     const floorY = h * 0.77;
 
     ctx.save();
-    ctx.translate(w / 2 + camPanX, h / 2 + camPanY);
+    ctx.translate(w / 2 + camPanX + transX, h / 2 + camPanY);
     ctx.scale(camZoom, camZoom);
     ctx.translate(-w / 2, -h / 2);
 
@@ -206,6 +206,7 @@ export const drawPaperCutScene: MotionDrawFn = (ctx, t, scene, plan, w, h) => {
     }
 
     ctx.restore();
+    drawStoryAtmosphere(ctx, scene.background?.preset ?? 'taman', palette, qTime, w, h, sceneIdx);
 
     if (scene.title_big) {
         ctx.save();

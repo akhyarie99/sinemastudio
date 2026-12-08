@@ -75,8 +75,25 @@ final class AutopilotFfmpegRenderer
                     : max(3000, (int) round((max(44, strlen($audioBytes) - 44) / (24000 * 2)) * 1000));
                 $totalDurationMs += $sceneDurationMs;
 
-                $shotDurationSec = max(1.2, ($sceneDurationMs / 1000) / $shots->count());
-                $concatImageTxt = '';
+                $sceneDurationSec = max(1.5, $sceneDurationMs / 1000);
+                $shotCount = $shots->count();
+                $xfadeDur = ($shotCount > 1 && $sceneDurationSec / $shotCount >= 1.4) ? 0.35 : 0.0;
+                $shotDurationSec = max(1.2, ($sceneDurationSec + $xfadeDur * max(0, $shotCount - 1)) / $shotCount);
+                $shotFrames = max(30, (int) ceil($shotDurationSec * 30));
+
+                $assFile = "sub_{$sceneIdx}.ass";
+                $assContent = $this->buildSceneAssSubtitles(
+                    (string) ($scene->narration ?? ''),
+                    $sceneDurationMs,
+                    $width,
+                    $height,
+                );
+                file_put_contents("{$workDir}/{$assFile}", $assContent);
+
+                $inputs = [];
+                $filterParts = [];
+                $superW = $width * 2;
+                $superH = $height * 2;
 
                 foreach ($shots as $shotIdx => $shot) {
                     $imgAsset = $shot->userAsset ?? $shot->imageAsset;
@@ -86,42 +103,86 @@ final class AutopilotFfmpegRenderer
 
                     $imgBytes = (string) Storage::disk($imgAsset->disk)->get($imgAsset->path);
                     $ext = pathinfo($imgAsset->path, PATHINFO_EXTENSION) ?: 'png';
-                    $imgLocalPath = "{$workDir}/s{$sceneIdx}_{$shotIdx}.{$ext}";
-                    file_put_contents($imgLocalPath, $imgBytes);
+                    $imgName = "s{$sceneIdx}_{$shotIdx}.{$ext}";
+                    file_put_contents("{$workDir}/{$imgName}", $imgBytes);
 
-                    $escapedPath = str_replace("'", "'\\''", str_replace('\\', '/', $imgLocalPath));
-                    $concatImageTxt .= "file '{$escapedPath}'\n";
-                    $concatImageTxt .= sprintf("duration %.3f\n", $shotDurationSec);
-                    if ($shotIdx === $shots->count() - 1) {
-                        $concatImageTxt .= "file '{$escapedPath}'\n";
-                    }
+                    $inputs[] = '-loop';
+                    $inputs[] = '1';
+                    $inputs[] = '-t';
+                    $inputs[] = sprintf('%.3f', $shotDurationSec);
+                    $inputs[] = '-i';
+                    $inputs[] = $imgName;
+
+                    $motion = $this->kenBurnsExpr($sceneIdx + $shotIdx, $shotFrames);
+                    $filterParts[] = "[{$shotIdx}:v]scale={$superW}:{$superH}:force_original_aspect_ratio=increase:flags=bicubic,crop={$superW}:{$superH},setsar=1,"
+                        ."zoompan={$motion}:s={$width}x{$height}:fps=30:d={$shotFrames},setpts=PTS-STARTPTS[v{$shotIdx}]";
                 }
 
-                $listPath = "{$workDir}/imgs_{$sceneIdx}.txt";
-                file_put_contents($listPath, $concatImageTxt);
+                $audioInputIdx = $shotCount;
+                $inputs[] = '-i';
+                $inputs[] = basename($audioLocalPath);
 
-                $sceneOut = "{$workDir}/scene_{$sceneIdx}.mp4";
-                $vf = "scale={$width}:{$height}:force_original_aspect_ratio=increase,crop={$width}:{$height},setsar=1,format=yuv420p";
+                $transTypes = ['fade', 'wipeleft', 'smoothleft', 'dissolve'];
+                if ($shotCount === 1) {
+                    $chainOut = 'v0';
+                } elseif ($xfadeDur > 0) {
+                    $prevLabel = 'v0';
+                    $offsetAccum = 0.0;
+                    for ($i = 1; $i < $shotCount; $i++) {
+                        $offsetAccum += ($shotDurationSec - $xfadeDur);
+                        $outLabel = "xf{$i}";
+                        $tName = $transTypes[($sceneIdx + $i) % count($transTypes)];
+                        $filterParts[] = sprintf(
+                            '[%s][v%d]xfade=transition=%s:duration=%.2f:offset=%.3f[%s]',
+                            $prevLabel,
+                            $i,
+                            $tName,
+                            $xfadeDur,
+                            max(0.1, $offsetAccum),
+                            $outLabel,
+                        );
+                        $prevLabel = $outLabel;
+                    }
+                    $chainOut = $prevLabel;
+                } else {
+                    $concatInputs = implode('', array_map(fn (int $i): string => "[v{$i}]", range(0, $shotCount - 1)));
+                    $filterParts[] = "{$concatInputs}concat=n={$shotCount}:v=1:a=0[vcat]";
+                    $chainOut = 'vcat';
+                }
 
-                $proc = new Process([
-                    $ffmpeg,
-                    '-y',
-                    '-f', 'concat',
-                    '-safe', '0',
-                    '-i', $listPath,
-                    '-i', $audioLocalPath,
-                    '-vf', $vf,
-                    '-r', '30',
-                    '-c:v', 'libx264',
-                    '-preset', 'veryfast',
-                    '-crf', '23',
-                    '-c:a', 'aac',
-                    '-b:a', '128k',
-                    '-ar', '44100',
-                    '-ac', '2',
-                    '-shortest',
-                    $sceneOut,
-                ]);
+                $fadeOutStart = max(0.2, $sceneDurationSec - 0.25);
+                $assPart = $assContent !== '' ? ",ass={$assFile}" : '';
+                $filterParts[] = sprintf(
+                    '[%s]vignette=PI/6,fade=t=in:st=0:d=0.22,fade=t=out:st=%.3f:d=0.25%s,format=yuv420p[vout]',
+                    $chainOut,
+                    $fadeOutStart,
+                    $assPart,
+                );
+
+                $sceneOutName = "scene_{$sceneIdx}.mp4";
+                $sceneOut = "{$workDir}/{$sceneOutName}";
+
+                $cmd = array_merge(
+                    [$ffmpeg, '-y'],
+                    $inputs,
+                    [
+                        '-filter_complex', implode(';', $filterParts),
+                        '-map', '[vout]',
+                        '-map', "{$audioInputIdx}:a",
+                        '-r', '30',
+                        '-c:v', 'libx264',
+                        '-preset', 'veryfast',
+                        '-crf', '23',
+                        '-c:a', 'aac',
+                        '-b:a', '128k',
+                        '-ar', '44100',
+                        '-ac', '2',
+                        '-shortest',
+                        $sceneOutName,
+                    ],
+                );
+
+                $proc = new Process($cmd, $workDir);
                 $proc->setTimeout(240);
                 $proc->run();
 
@@ -214,5 +275,80 @@ final class AutopilotFfmpegRenderer
             '4:5' => [720, 900],
             default => [1280, 720],
         };
+    }
+
+    private function kenBurnsExpr(int $seed, int $frames): string
+    {
+        $maxF = max(1, $frames - 1);
+
+        return match ($seed % 4) {
+            0 => "z='min(zoom+0.0014,1.14)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'",
+            1 => "z='if(lte(zoom,1.0),1.14,max(1.0,zoom-0.0014))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'",
+            2 => "z='1.10':x='(iw-iw/zoom)*(on/{$maxF})':y='ih/2-(ih/zoom/2)'",
+            default => "z='1.10':x='(iw-iw/zoom)*(1-on/{$maxF})':y='ih/2-(ih/zoom/2)'",
+        };
+    }
+
+    private function buildSceneAssSubtitles(string $narration, int $durationMs, int $width, int $height): string
+    {
+        $clean = trim((string) preg_replace('/\s+/', ' ', $narration));
+        if ($clean === '' || $durationMs <= 0) {
+            return '';
+        }
+
+        $words = preg_split('/\s+/', $clean, -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        if ($words === []) {
+            return '';
+        }
+
+        $maxWords = $width < $height ? 5 : 7;
+        $chunks = [];
+        foreach (array_chunk($words, $maxWords) as $group) {
+            $chunks[] = implode(' ', $group);
+        }
+
+        $totalWeight = max(1, array_sum(array_map('mb_strlen', $chunks)));
+        $cursorMs = 0;
+        $fontSize = (int) round(min($width, $height) * 0.056);
+        $marginV = (int) round($height * 0.10);
+
+        $header = "[Script Info]\n"
+            ."ScriptType: v4.00+\n"
+            ."PlayResX: {$width}\n"
+            ."PlayResY: {$height}\n"
+            ."\n"
+            ."[V4+ Styles]\n"
+            ."Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n"
+            ."Style: Default,Arial,{$fontSize},&H0000D7FF,&H00FFFFFF,&H000F172A,&H960F172A,-1,0,0,0,100,100,0,0,1,3,1,2,36,36,{$marginV},1\n"
+            ."\n"
+            ."[Events]\n"
+            ."Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+
+        $events = [];
+        $count = count($chunks);
+        foreach ($chunks as $idx => $text) {
+            $isLast = $idx === $count - 1;
+            $sliceMs = $isLast
+                ? max(200, $durationMs - $cursorMs)
+                : max(250, (int) round(($durationMs * max(1, mb_strlen($text))) / $totalWeight));
+            $start = $this->formatAssTime($cursorMs);
+            $end = $this->formatAssTime(min($durationMs, $cursorMs + $sliceMs));
+            $safeText = str_replace(["\r", "\n", '{', '}'], [' ', ' ', '(', ')'], $text);
+            $events[] = "Dialogue: 0,{$start},{$end},Default,,0,0,0,,{$safeText}";
+            $cursorMs += $sliceMs;
+        }
+
+        return $header.implode("\n", $events)."\n";
+    }
+
+    private function formatAssTime(int $ms): string
+    {
+        $clamped = max(0, $ms);
+        $hours = intdiv($clamped, 3600000);
+        $mins = intdiv($clamped % 3600000, 60000);
+        $secs = intdiv($clamped % 60000, 1000);
+        $centis = intdiv($clamped % 1000, 10);
+
+        return sprintf('%d:%02d:%02d.%02d', $hours, $mins, $secs, $centis);
     }
 }

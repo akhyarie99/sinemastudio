@@ -1,11 +1,15 @@
 import {
+    actorUnitSize,
     clamp,
     computeCameraFrame,
     drawComicTitleBanner,
     drawEllipsePath,
     drawMotionFaceFeatures,
+    drawStoryAtmosphere,
+    groundStageY,
     resolveMotionActors,
     resolveSceneObjects,
+    resolveStoryPalette,
     type ResolvedActorState,
 } from '@/render/motion/renderers/shared';
 import { drawBackdrop, drawSceneObject } from '@/render/motion/renderers/stickman';
@@ -34,22 +38,20 @@ function drawFlatCartoonActor(
     const sceneDurSec = Math.max(2.5, (scene.duration_ms || 5000) / 1000);
     const progress = clamp(t / sceneDurSec, 0, 1);
 
-    const scaleMult = (isChild ? 0.84 : 1) * clamp(actor.scale || 1, 0.55, 1.8);
-    const baseFactor = h > w ? 0.14 : 0.115;
-    const unit = Math.min(w, h) * baseFactor * scaleMult;
+    const unit = actorUnitSize(w, h, actor.scale, isChild, 0.172, 0.122);
     const ink = palette.ink || '#1E293B';
     const accent = palette.accent || '#F59E0B';
     const strokeW = Math.max(2.5, unit * 0.065);
 
-    let cx = clamp(actor.pos[0] ?? 0.5, 0.16, 0.84) * w;
+    let cx = clamp(actor.pos[0] ?? 0.5, 0.2, 0.8) * w;
     if (!followCam && (action === 'berjalan' || action === 'berlari')) {
-        const span = w * (action === 'berlari' ? 0.4 : 0.26);
-        const startX = clamp(cx - dirSign * span * 0.45, w * 0.18, w * 0.82);
-        const endX = clamp(cx + dirSign * span * 0.55, w * 0.18, w * 0.82);
+        const span = w * (action === 'berlari' ? 0.36 : 0.24);
+        const startX = clamp(cx - dirSign * span * 0.45, w * 0.2, w * 0.8);
+        const endX = clamp(cx + dirSign * span * 0.55, w * 0.2, w * 0.8);
         cx = startX + (endX - startX) * progress;
     }
 
-    const baseY = Math.min(clamp(actor.pos[1] ?? 0.77, 0.35, 0.82) * h, floorY);
+    const baseY = groundStageY(actor.pos[1], floorY, h);
     const speed = action === 'berlari' ? 12 : action === 'berjalan' ? 7 : 3.2;
     const phase = t * speed;
     const bounce =
@@ -265,13 +267,9 @@ function drawFlatCartoonActor(
 }
 
 export const drawFlatCartoonScene: MotionDrawFn = (ctx, t, scene, plan, w, h) => {
-    const palette: MotionPalette = {
-        bg: plan.palette?.bg || '#FEF3C7',
-        ink: plan.palette?.ink || '#1E293B',
-        accent: plan.palette?.accent || '#F59E0B',
-    };
+    const palette = resolveStoryPalette(plan);
 
-    const { camZoom, camPanX, camPanY, scrollX, followCam, transX, transProgress, sceneIdx } = computeCameraFrame(
+    const { camZoom, camPanX, camPanY, scrollX, followCam, transX, transProgress, effectiveTransition, sceneIdx } = computeCameraFrame(
         scene,
         plan,
         t,
@@ -281,6 +279,7 @@ export const drawFlatCartoonScene: MotionDrawFn = (ctx, t, scene, plan, w, h) =>
     );
 
     const floorY = h * 0.77;
+    const preset = scene.background?.preset ?? 'taman';
 
     ctx.save();
     ctx.translate(w / 2 + camPanX + transX, h / 2 + camPanY);
@@ -289,7 +288,7 @@ export const drawFlatCartoonScene: MotionDrawFn = (ctx, t, scene, plan, w, h) =>
 
     drawBackdrop(
         ctx,
-        scene.background?.preset ?? 'taman',
+        preset,
         scene.background?.variant ?? ((sceneIdx % 3) + 1),
         palette,
         t,
@@ -311,9 +310,10 @@ export const drawFlatCartoonScene: MotionDrawFn = (ctx, t, scene, plan, w, h) =>
     }
 
     ctx.restore();
+    drawStoryAtmosphere(ctx, preset, palette, t, w, h, sceneIdx);
     drawComicTitleBanner(ctx, scene, palette, t, w, h);
 
-    if (scene.transition_in === 'fade' && transProgress < 1) {
+    if (effectiveTransition === 'fade' && transProgress < 1) {
         ctx.save();
         ctx.fillStyle = palette.bg;
         ctx.globalAlpha = (1 - transProgress) * 0.4;

@@ -157,3 +157,64 @@ it('auto-populates missing stickman actors cleanly in MotionPlanSanitizer', func
         ->and($res['plan']['scenes'][0]['actors'][0]['action'])->toBe('berjalan')
         ->and($res['plan']['scenes'][0]['actors'][0]['variant'])->toBe('purba');
 });
+
+it('grounds floating corner actors/objects and diversifies identical camera/blocking in MotionPlanSanitizer', function () {
+    $sanitizer = app(\App\Services\Motion\MotionPlanSanitizer::class);
+    $res = $sanitizer->sanitize(
+        raw: [
+            'version' => 1,
+            'style' => 'roblox_blocky',
+            'orientation' => '9:16',
+            'fps' => 30,
+            'scenes' => [
+                [
+                    'id' => 's1',
+                    'duration_ms' => 4500,
+                    'narration' => 'Misteri hilangnya anak kecil di pinggir sungai.',
+                    'background' => ['preset' => 'hutan', 'variant' => 1],
+                    'actors' => [[
+                        'id' => 'a1',
+                        'type' => 'roblox_blocky',
+                        'variant' => 'anak',
+                        'pos' => [0.08, 0.2],
+                        'scale' => 1.0,
+                        'expression' => 'kaget',
+                        'action' => 'berdiri',
+                    ]],
+                    'objects' => [['type' => 'pohon', 'pos' => [0.95, 0.1]]],
+                    'camera' => ['move' => 'zoom_in_pelan'],
+                    'transition_in' => 'fade',
+                ],
+                [
+                    'id' => 's2',
+                    'duration_ms' => 4500,
+                    'narration' => 'Semua tetangga panik mencari jejaknya semalaman.',
+                    'background' => ['preset' => 'langit_malam', 'variant' => 2],
+                    'actors' => [[
+                        'id' => 'a1',
+                        'type' => 'roblox_blocky',
+                        'variant' => 'anak',
+                        'pos' => [0.08, 0.2],
+                        'scale' => 1.0,
+                        'expression' => 'bingung',
+                        'action' => 'berjalan',
+                    ]],
+                    'objects' => [],
+                    'camera' => ['move' => 'zoom_in_pelan'],
+                    'transition_in' => 'fade',
+                ],
+            ],
+        ],
+        styleRenderer: 'roblox_blocky',
+    );
+
+    $s1 = $res['plan']['scenes'][0];
+    $s2 = $res['plan']['scenes'][1];
+
+    expect($s1['actors'][0]['pos'][0])->toBeGreaterThanOrEqual(0.2)
+        ->and($s1['actors'][0]['pos'][1])->toBeGreaterThanOrEqual(0.72)
+        ->and($s1['objects'][0]['pos'][1])->toBeGreaterThanOrEqual(0.72)
+        ->and($s1['actors'][0]['pos'][0])->not->toBe($s2['actors'][0]['pos'][0])
+        ->and($s1['camera']['move'])->not->toBe($s2['camera']['move'])
+        ->and($res['plan']['palette']['accent'])->toBe('#DC2626');
+});

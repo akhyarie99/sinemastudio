@@ -1,10 +1,13 @@
 import {
+    actorUnitSize,
     clamp,
     computeCameraFrame,
     drawComicTitleBanner,
     drawEllipsePath,
     drawMotionFaceFeatures,
     drawQuad,
+    drawStoryAtmosphere,
+    groundStageY,
     hashString,
     resolveMotionActors,
     resolveSceneObjects,
@@ -514,11 +517,10 @@ export function drawSceneObject(
     h: number,
 ): void {
     const type = (obj.type || 'ikon').toLowerCase();
-    const ox = clamp(obj.pos[0] ?? 0.25, 0.08, 0.92) * w;
-    const rawY = clamp(obj.pos[1] ?? 0.77, 0.18, 0.82) * h;
+    const ox = clamp(obj.pos[0] ?? 0.25, 0.12, 0.88) * w;
     const isGroundObj = /api|unggun|mamut|batu|pohon|meja|kursi|jejak|uang|grafik|gua/.test(type);
-    const oy = isGroundObj ? Math.min(rawY, floorY) : Math.min(rawY, floorY - h * 0.12);
-    const s = Math.min(w, h) * (h > w ? 0.072 : 0.058);
+    const oy = isGroundObj ? groundStageY(obj.pos[1], floorY, h) : Math.min(clamp(obj.pos[1] ?? 0.3, 0.18, 0.45) * h, floorY - h * 0.12);
+    const s = Math.min(w, h) * (h > w ? 0.082 : 0.062);
     const ink = palette.ink;
     const accent = palette.accent;
 
@@ -707,21 +709,20 @@ function drawArticulatedStickman(
     const sceneDurSec = Math.max(2.5, (scene.duration_ms || 5000) / 1000);
     const progress = clamp(t / sceneDurSec, 0, 1);
 
-    const scaleMult = clamp(cfg.actorScale || 1, 0.5, 2.6) * (isChild ? 0.82 : 1) * clamp(actor.scale || 1, 0.5, 1.8);
-    const baseUnitFactor = h > w ? 0.145 : 0.115;
-    const unit = Math.min(w, h) * baseUnitFactor * scaleMult;
+    const scaleMult = clamp(cfg.actorScale || 1, 0.5, 2.6) * clamp(actor.scale || 1, 0.5, 1.8);
+    const unit = actorUnitSize(w, h, scaleMult, Boolean(isChild), 0.175, 0.124);
     const strokeW = Math.max(3, unit * 0.095 * (cfg.strokeScale || 1));
 
     // Horizontal travel when walking / running (unless follow_actor locks center)
-    let cx = clamp(actor.pos[0] ?? 0.5, 0.16, 0.84) * w;
+    let cx = clamp(actor.pos[0] ?? 0.5, 0.2, 0.8) * w;
     if (!followCam && cfg.direction !== 'center' && (action === 'berjalan' || action === 'berlari')) {
-        const span = w * (action === 'berlari' ? 0.42 : 0.28);
-        const startX = clamp(cx - dirSign * span * 0.45, w * 0.18, w * 0.82);
-        const endX = clamp(cx + dirSign * span * 0.55, w * 0.18, w * 0.82);
+        const span = w * (action === 'berlari' ? 0.38 : 0.26);
+        const startX = clamp(cx - dirSign * span * 0.45, w * 0.2, w * 0.8);
+        const endX = clamp(cx + dirSign * span * 0.55, w * 0.2, w * 0.8);
         cx = startX + (endX - startX) * progress;
     }
 
-    const baseY = Math.min(clamp(actor.pos[1] ?? 0.77, 0.35, 0.82) * h, floorY);
+    const baseY = groundStageY(actor.pos[1], floorY, h);
 
     // Bounce / stride dynamics
     const speed = action === 'berlari' ? 12.5 : action === 'berjalan' ? 7.2 : 3.0;
@@ -1149,7 +1150,7 @@ export function renderStickmanFrame(
     };
     const isPrehistoric = Boolean(opts?.isPrehistoric);
     const palette = resolvePalette(plan, cfg, opts);
-    const { camZoom, camPanX, camPanY, scrollX, followCam, transX, transProgress, sceneIdx } = computeCameraFrame(
+    const { camZoom, camPanX, camPanY, scrollX, followCam, transX, transProgress, effectiveTransition, sceneIdx } = computeCameraFrame(
         scene,
         plan,
         t,
@@ -1159,6 +1160,7 @@ export function renderStickmanFrame(
     );
 
     const floorY = h * 0.77;
+    const preset = scene.background?.preset ?? (isPrehistoric ? 'gua_purba' : 'studio_minimal');
 
     ctx.save();
     ctx.translate(w / 2 + camPanX + transX, h / 2 + camPanY);
@@ -1167,7 +1169,7 @@ export function renderStickmanFrame(
 
     drawBackdrop(
         ctx,
-        scene.background?.preset ?? (isPrehistoric ? 'gua_purba' : 'studio_minimal'),
+        preset,
         scene.background?.variant ?? ((sceneIdx % 3) + 1),
         palette,
         t,
@@ -1190,9 +1192,10 @@ export function renderStickmanFrame(
 
     ctx.restore();
 
+    drawStoryAtmosphere(ctx, preset, palette, t, w, h, sceneIdx);
     drawComicTitleBanner(ctx, scene, palette, t, w, h);
 
-    if (scene.transition_in === 'fade' && transProgress < 1) {
+    if (effectiveTransition === 'fade' && transProgress < 1) {
         ctx.save();
         ctx.fillStyle = palette.bg;
         ctx.globalAlpha = (1 - transProgress) * 0.45;

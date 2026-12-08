@@ -1,6 +1,7 @@
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
 import { mixProjectAudio } from '@/render/audioMix';
 import { getMotionRenderer } from '@/render/motion/renderers';
+import { buildMotionSfxEvents, type MotionBgmMood } from '@/render/motion/audioFx';
 import type { KineticStyleConfig, MotionPlanData, StickmanStyleConfig } from '@/render/motion/renderers/types';
 import {
     DEFAULT_SUBTITLE_STYLE,
@@ -313,6 +314,9 @@ export interface MotionRenderOptions {
     subtitleStyle?: SubtitleCanvasStyle;
     kineticConfig?: KineticStyleConfig;
     stickmanConfig?: StickmanStyleConfig;
+    bgmMood?: MotionBgmMood;
+    bgmUrl?: string | null;
+    enableSfx?: boolean;
     onProgress?: (p: RenderProgress) => void;
     signal?: AbortSignal;
 }
@@ -347,10 +351,20 @@ export async function renderMotionToMp4(options: MotionRenderOptions): Promise<B
 
         options.onProgress?.({ phase: 'audio', percent: 5 });
 
+        const bgmHint = (plan.scenes ?? [])
+            .slice(0, 3)
+            .map((s) => `${s.title_big ?? ''} ${s.narration ?? ''}`)
+            .join(' ');
+        const sfxEvents = options.enableSfx !== false ? buildMotionSfxEvents(plan) : [];
+
         const audioBuffer = await mixProjectAudio({
             voiceTracks: options.audioUrl
                 ? [{ url: options.audioUrl, startMs: 0, durationMs: totalMs }]
                 : [],
+            bgmUrl: options.bgmUrl,
+            bgmMood: options.bgmMood ?? 'auto',
+            bgmHintText: bgmHint,
+            sfxEvents,
             totalDurationMs: totalMs,
             sampleRate: 44100,
         });
@@ -361,9 +375,10 @@ export async function renderMotionToMp4(options: MotionRenderOptions): Promise<B
             ...(options.stickmanConfig ? { stickman: options.stickmanConfig } : {}),
         };
         const renderer = getMotionRenderer(renderPlan.style);
+        const maxCharsPerLine = isPortrait ? 28 : 42;
         const subChunks = options.showSubtitle
             ? renderPlan.scenes.flatMap((scene) =>
-                  splitIntoSubtitleChunks(scene.subtitle || scene.narration, scene.duration_ms, scene.start_ms),
+                  splitIntoSubtitleChunks(scene.narration || scene.subtitle || '', scene.duration_ms, scene.start_ms, maxCharsPerLine, 2),
               )
             : [];
         const subStyle = options.subtitleStyle ?? DEFAULT_SUBTITLE_STYLE;

@@ -278,4 +278,64 @@ describe('motion renderer registry', () => {
             });
         }
     });
+
+    it('normalizes legacy floating corner actors/objects, diversifies staging & SFX events', async () => {
+        const { resolveMotionActors, resolveSceneObjects, groundStageY } = await import('@/render/motion/renderers/shared');
+        const { buildMotionSfxEvents, resolveBgmMood } = await import('@/render/motion/audioFx');
+
+        const legacyPlan: MotionPlanData = {
+            version: 1,
+            style: 'roblox_blocky',
+            orientation: '9:16',
+            fps: 30,
+            palette: { bg: '#DBEAFE', accent: '#F59E0B', ink: '#0F172A' },
+            scenes: [
+                {
+                    id: 's1',
+                    start_ms: 0,
+                    duration_ms: 4000,
+                    title_big: 'MISTERI MALAM',
+                    title_small: '',
+                    narration: 'Tiba-tiba dia menghilang di tengah gelapnya hutan.',
+                    subtitle: 'Tiba-tiba menghilang',
+                    background: { preset: 'langit_malam', variant: 1 },
+                    actors: [
+                        { id: 'a1', type: 'roblox_blocky', variant: 'anak', pos: [0.08, 0.2], scale: 1, expression: 'datar', action: 'berdiri', props: [] },
+                    ],
+                    objects: [{ type: 'pohon', pos: [0.95, 0.1] }],
+                    camera: { move: 'zoom_in_pelan' },
+                    transition_in: 'fade',
+                },
+                {
+                    id: 's2',
+                    start_ms: 4000,
+                    duration_ms: 4000,
+                    title_big: '',
+                    title_small: '',
+                    narration: 'Semua warga mencari tanpa henti hingga fajar tiba.',
+                    subtitle: 'Warga mencari',
+                    background: { preset: 'hutan', variant: 2 },
+                    actors: [
+                        { id: 'a1', type: 'roblox_blocky', variant: 'anak', pos: [0.08, 0.2], scale: 1, expression: 'datar', action: 'berdiri', props: [] },
+                    ],
+                    objects: [{ type: 'awas_jam', pos: [0.95, 0.9] }],
+                    camera: { move: 'zoom_in_pelan' },
+                    transition_in: 'fade',
+                },
+            ],
+        };
+
+        const actorsS1 = resolveMotionActors(legacyPlan.scenes[0], legacyPlan, 0);
+        const actorsS2 = resolveMotionActors(legacyPlan.scenes[1], legacyPlan, 1);
+        expect(actorsS1[0].actor.pos[0]).toBeGreaterThanOrEqual(0.2);
+        expect(actorsS1[0].actor.pos[1]).toBeGreaterThanOrEqual(0.7);
+        expect(actorsS1[0].actor.pos[0]).not.toBe(actorsS2[0].actor.pos[0]);
+
+        const treeObjs = resolveSceneObjects(legacyPlan.scenes[0], 0, false, true);
+        expect(treeObjs[0].pos[1]).toBeGreaterThanOrEqual(0.72);
+        expect(groundStageY(0.2, 720 * 0.77, 720)).toBeCloseTo(720 * 0.77, 0);
+
+        expect(resolveBgmMood('auto', legacyPlan.scenes[0].narration)).toBe('mystery');
+        expect(buildMotionSfxEvents(legacyPlan).length).toBeGreaterThan(0);
+    });
 });

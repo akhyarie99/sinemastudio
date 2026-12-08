@@ -1,9 +1,12 @@
 import {
+    actorUnitSize,
     clamp,
     computeCameraFrame,
     drawComicTitleBanner,
     drawEllipsePath,
     drawQuad,
+    drawStoryAtmosphere,
+    groundStageY,
     resolveMotionActors,
     resolveSceneObjects,
     type ResolvedActorState,
@@ -78,14 +81,14 @@ function drawFacelessMuslimActor(
     const sceneDurSec = Math.max(2.5, (scene.duration_ms || 5000) / 1000);
     const progress = clamp(t / sceneDurSec, 0, 1);
 
-    const unit = Math.min(w, h) * (h > w ? 0.145 : 0.115) * (isChild ? 0.84 : 1) * clamp(actor.scale || 1, 0.55, 1.8);
-    let cx = clamp(actor.pos[0] ?? 0.5, 0.18, 0.82) * w;
+    const unit = actorUnitSize(w, h, actor.scale, isChild, 0.175, 0.124);
+    let cx = clamp(actor.pos[0] ?? 0.5, 0.2, 0.8) * w;
     if (!followCam && (action === 'berjalan' || action === 'berlari')) {
         const span = w * (action === 'berlari' ? 0.34 : 0.22);
-        cx = clamp(cx - dirSign * span * 0.45 + dirSign * span * progress, w * 0.18, w * 0.82);
+        cx = clamp(cx - dirSign * span * 0.45 + dirSign * span * progress, w * 0.2, w * 0.8);
     }
 
-    const baseY = Math.min(clamp(actor.pos[1] ?? 0.77, 0.35, 0.82) * h, floorY);
+    const baseY = groundStageY(actor.pos[1], floorY, h);
     const speed = action === 'berlari' ? 10 : action === 'berjalan' ? 6 : 2.6;
     const phase = t * speed;
     const bounce =
@@ -296,9 +299,10 @@ export const drawMuslimFlatScene: MotionDrawFn = (ctx, t, scene, plan, w, h) => 
     }
 
     ctx.restore();
+    drawStoryAtmosphere(ctx, scene.background?.preset ?? 'taman', palette, t, w, h, sceneIdx);
     drawComicTitleBanner(ctx, scene, palette, t, w, h);
 
-    if (scene.transition_in === 'fade' && transProgress < 1) {
+    if ((scene.transition_in ?? 'fade') === 'fade' && transProgress < 1) {
         ctx.save();
         ctx.fillStyle = palette.bg;
         ctx.globalAlpha = (1 - transProgress) * 0.35;

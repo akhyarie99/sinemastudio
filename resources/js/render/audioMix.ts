@@ -1,3 +1,12 @@
+import {
+    createPopAccentBuffer,
+    createProceduralBgmBuffer,
+    createWhooshBuffer,
+    resolveBgmMood,
+    type MotionBgmMood,
+    type MotionSfxEvent,
+} from '@/render/motion/audioFx';
+
 export interface AudioTrackInput {
     url: string;
     startMs: number;
@@ -8,6 +17,9 @@ export interface MixAudioOptions {
     voiceTracks: AudioTrackInput[];
     bgmUrl?: string | null;
     bgmVolume?: number; // 0..1, default 0.35
+    bgmMood?: MotionBgmMood;
+    bgmHintText?: string;
+    sfxEvents?: MotionSfxEvent[];
     totalDurationMs: number;
     sampleRate?: number;
 }
@@ -44,15 +56,25 @@ export async function mixProjectAudio(options: MixAudioOptions): Promise<AudioBu
         });
     }
 
-    if (options.bgmUrl) {
-        const bgmBuffer = await decodeAudioUrl(offline, options.bgmUrl);
+    const totalSec = Math.max(1, options.totalDurationMs / 1000);
+    const hasCustomBgm = Boolean(options.bgmUrl);
+    const hasProceduralBgm = !hasCustomBgm && options.bgmMood !== undefined && options.bgmMood !== 'none';
+
+    if (hasCustomBgm || hasProceduralBgm) {
+        const bgmBuffer = hasCustomBgm && options.bgmUrl
+            ? await decodeAudioUrl(offline, options.bgmUrl)
+            : createProceduralBgmBuffer(
+                  offline,
+                  resolveBgmMood(options.bgmMood ?? 'auto', options.bgmHintText ?? ''),
+                  totalSec,
+              );
         const bgmSource = offline.createBufferSource();
         bgmSource.buffer = bgmBuffer;
-        bgmSource.loop = true;
+        bgmSource.loop = hasCustomBgm;
 
         const gainNode = offline.createGain();
-        const baseVol = Math.max(0, Math.min(1, options.bgmVolume ?? 0.35));
-        const duckVol = baseVol * Math.pow(10, -12 / 20); // -12 dB
+        const baseVol = Math.max(0, Math.min(1, options.bgmVolume ?? (hasCustomBgm ? 0.35 : 0.72)));
+        const duckVol = baseVol * Math.pow(10, -10 / 20); // -10 dB during voice
         const envSec = 0.2;
 
         gainNode.gain.setValueAtTime(baseVol, 0);
@@ -67,6 +89,23 @@ export async function mixProjectAudio(options: MixAudioOptions): Promise<AudioBu
         bgmSource.connect(gainNode);
         gainNode.connect(offline.destination);
         bgmSource.start(0);
+    }
+
+    if (options.sfxEvents && options.sfxEvents.length > 0) {
+        const whooshBuf = createWhooshBuffer(offline);
+        const popBuf = createPopAccentBuffer(offline);
+        for (const ev of options.sfxEvents) {
+            if (ev.timeSec < 0 || ev.timeSec >= totalSec - 0.05) {
+                continue;
+            }
+            const src = offline.createBufferSource();
+            src.buffer = ev.kind === 'whoosh' ? whooshBuf : popBuf;
+            const g = offline.createGain();
+            g.gain.value = 0.75;
+            src.connect(g);
+            g.connect(offline.destination);
+            src.start(ev.timeSec);
+        }
     }
 
     return offline.startRendering();

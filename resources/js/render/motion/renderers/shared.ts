@@ -21,7 +21,26 @@ export interface CameraFrameState {
     followCam: boolean;
     transX: number;
     transProgress: number;
+    effectiveTransition: 'fade' | 'slide' | 'cut';
     sceneIdx: number;
+}
+
+export function groundStageY(rawY: number | undefined, floorY: number, h: number): number {
+    const val = rawY ?? 0.77;
+    const grounded = val < 0.62 ? 0.77 : val;
+    return Math.min(clamp(grounded, 0.68, 0.82) * h, floorY);
+}
+
+export function actorUnitSize(
+    w: number,
+    h: number,
+    scale = 1,
+    isChild = false,
+    portraitFactor = 0.172,
+    landscapeFactor = 0.122,
+): number {
+    const base = h > w ? portraitFactor : landscapeFactor;
+    return Math.min(w, h) * base * (isChild ? 0.84 : 1) * clamp(scale || 1, 0.55, 1.8);
 }
 
 export function clamp(v: number, min: number, max: number): number {
@@ -211,16 +230,29 @@ export function resolveMotionActors(
         monotonousActors = total > 0 && staticCount / total >= 0.75;
     }
 
+    const rawXs = sceneList
+        .map((s) => s.actors?.[0]?.pos?.[0])
+        .filter((v): v is number => typeof v === 'number');
+    const uniformOrCornerX =
+        rawXs.length >= 2 &&
+        (new Set(rawXs.map((x) => Math.round(x * 20))).size <= 1 || rawXs.every((x) => x < 0.2 || x > 0.8));
+
+    const allScaleOne =
+        sceneList.length > 1 &&
+        sceneList.every((s) => (s.actors ?? []).every((a) => Math.abs((a.scale ?? 1) - 1) < 0.04));
+
+    const stageXAnchors = [0.38, 0.62, 0.48, 0.34, 0.66];
+    const shotScales = [1.02, 1.15, 0.96, 1.22, 1.06];
+
     let sourceActors: MotionActor[] = existing;
     if (existing.length === 0 && autoPopulate) {
-        const anchors = [0.38, 0.62, 0.48, 0.35, 0.6];
         sourceActors = [
             {
                 id: `auto_${scene.id}`,
                 type: plan.style || 'stickman',
                 variant: inferVariantFromText(scene.narration, isPrehistoric),
-                pos: [anchors[sceneIdx % anchors.length], 0.77],
-                scale: 1.05,
+                pos: [stageXAnchors[sceneIdx % stageXAnchors.length], 0.77],
+                scale: shotScales[sceneIdx % shotScales.length],
                 expression: inferExpressionFromText(scene.narration, sceneIdx, cfg.energy),
                 action: inferActionFromText(scene.narration, sceneIdx, cfg.energy),
                 props: inferPropsForScene(scene.narration, scene.background?.preset ?? 'studio_minimal', isPrehistoric, sceneIdx),
@@ -257,6 +289,18 @@ export function resolveMotionActors(
                   ? inferPropsForScene(scene.narration, scene.background?.preset ?? 'studio_minimal', isPrehistoric, sceneIdx + aIdx)
                   : [];
 
+        const rawPos = raw.pos ?? [0.5, 0.77];
+        const fixedX =
+            uniformOrCornerX || rawPos[0] < 0.2 || rawPos[0] > 0.8
+                ? sourceActors.length > 1 && aIdx > 0
+                    ? stageXAnchors[(sceneIdx + aIdx) % stageXAnchors.length] > 0.5
+                        ? 0.28
+                        : 0.72
+                    : stageXAnchors[(sceneIdx + aIdx) % stageXAnchors.length]
+                : clamp(rawPos[0], 0.2, 0.8);
+        const fixedY = rawPos[1] < 0.62 ? 0.77 : clamp(rawPos[1], 0.7, 0.82);
+        const fixedScale = allScaleOne ? shotScales[(sceneIdx + aIdx) % shotScales.length] : raw.scale || 1;
+
         const dirSign =
             cfg.direction === 'left_to_right'
                 ? 1
@@ -273,6 +317,8 @@ export function resolveMotionActors(
         return {
             actor: {
                 ...raw,
+                pos: [fixedX, fixedY],
+                scale: fixedScale,
                 action,
                 expression,
                 props,
@@ -289,8 +335,24 @@ export function resolveSceneObjects(
     autoPopulate = true,
 ): MotionObject[] {
     const existing = scene.objects ?? [];
-    if (existing.length > 0 || !autoPopulate) {
-        return existing;
+    if (existing.length > 0) {
+        return existing.map((obj, oIdx) => {
+            const typeLower = (obj.type || '').toLowerCase();
+            const isSky = /awan|lampu|ide|jam|matahari|bulan|bintang/.test(typeLower);
+            const rawX = obj.pos?.[0] ?? 0.76;
+            const rawY = obj.pos?.[1] ?? 0.77;
+            const normX = clamp(rawX, 0.14, 0.86);
+            const normY = isSky
+                ? clamp(rawY > 0.55 ? 0.28 + (oIdx % 2) * 0.06 : rawY, 0.18, 0.42)
+                : clamp(rawY < 0.62 ? 0.77 : rawY, 0.72, 0.81);
+            return {
+                ...obj,
+                pos: [normX, normY],
+            };
+        });
+    }
+    if (!autoPopulate) {
+        return [];
     }
 
     const lower = scene.narration.toLowerCase();
@@ -354,6 +416,18 @@ export function computeCameraFrame(
     const effectiveCam = allZoomIn ? camCycle[sceneIdx % camCycle.length] : scene.camera?.move || 'zoom_in_pelan';
     const camStrength = clamp(cameraIntensity, 0, 1.6);
 
+    const allSameTrans =
+        sceneList.length > 1 &&
+        sceneList.every((s) => (s.transition_in || 'fade') === (sceneList[0]?.transition_in || 'fade'));
+    const transCycle: Array<'fade' | 'slide' | 'cut'> = ['fade', 'slide', 'cut', 'slide', 'fade'];
+    const effectiveTransition: 'fade' | 'slide' | 'cut' = allSameTrans
+        ? sceneIdx === 0
+            ? 'fade'
+            : transCycle[sceneIdx % transCycle.length]
+        : scene.transition_in === 'slide' || scene.transition_in === 'cut'
+          ? scene.transition_in
+          : 'fade';
+
     let camZoom = 1;
     let camPanX = 0;
     let camPanY = 0;
@@ -361,28 +435,30 @@ export function computeCameraFrame(
     const followCam = effectiveCam.includes('follow');
 
     if (effectiveCam.includes('zoom_out')) {
-        camZoom = 1 + (0.12 - 0.12 * easeOutCubic(camProgress)) * camStrength;
+        camZoom = 1 + (0.14 - 0.13 * easeOutCubic(camProgress)) * camStrength;
     } else if (effectiveCam.includes('pan_kiri')) {
-        camZoom = 1 + 0.05 * camStrength;
-        camPanX = (0.04 - 0.08 * camProgress) * w * camStrength;
-        scrollX = -camPanX * 2;
+        camZoom = 1 + 0.06 * camStrength;
+        camPanX = (0.045 - 0.09 * camProgress) * w * camStrength;
+        scrollX = -camPanX * 2.2;
     } else if (effectiveCam.includes('pan_kanan')) {
-        camZoom = 1 + 0.05 * camStrength;
-        camPanX = (-0.04 + 0.08 * camProgress) * w * camStrength;
-        scrollX = -camPanX * 2;
+        camZoom = 1 + 0.06 * camStrength;
+        camPanX = (-0.045 + 0.09 * camProgress) * w * camStrength;
+        scrollX = -camPanX * 2.2;
     } else if (followCam) {
-        camZoom = 1 + 0.04 * camStrength;
-        scrollX = -t * w * 0.085 * camStrength;
+        camZoom = 1 + 0.05 * camStrength;
+        scrollX = -t * w * 0.095 * camStrength;
     } else if (effectiveCam.includes('handheld')) {
-        camZoom = 1 + 0.04 * camStrength;
-        camPanX = Math.sin(t * 2.1) * w * 0.012 * camStrength;
-        camPanY = Math.cos(t * 2.7) * h * 0.01 * camStrength;
+        camZoom = 1 + 0.05 * camStrength;
+        camPanX = Math.sin(t * 2.1) * w * 0.014 * camStrength;
+        camPanY = Math.cos(t * 2.7) * h * 0.012 * camStrength;
     } else if (effectiveCam.includes('zoom_in')) {
-        camZoom = 1 + 0.1 * easeOutCubic(camProgress) * camStrength;
+        camZoom = 1 + 0.12 * easeOutCubic(camProgress) * camStrength;
     }
 
-    const transProgress = clamp(t / 0.34, 0, 1);
-    const transX = scene.transition_in === 'slide' && transProgress < 1 ? (1 - easeOutCubic(transProgress)) * w * 0.18 : 0;
+    const transProgress = clamp(t / 0.36, 0, 1);
+    const slideDir = sceneIdx % 2 === 0 ? 1 : -1;
+    const transX =
+        effectiveTransition === 'slide' && transProgress < 1 ? (1 - easeOutCubic(transProgress)) * w * 0.22 * slideDir : 0;
 
     return {
         camZoom,
@@ -392,6 +468,7 @@ export function computeCameraFrame(
         followCam,
         transX,
         transProgress,
+        effectiveTransition,
         sceneIdx,
     };
 }
@@ -538,4 +615,81 @@ export function drawComicTitleBanner(
         ctx.fillText(line, w / 2, y);
     });
     ctx.restore();
+}
+
+export function drawStoryAtmosphere(
+    ctx: CanvasRenderingContext2D,
+    preset: string,
+    palette: MotionPalette,
+    t: number,
+    w: number,
+    h: number,
+    sceneIdx: number,
+): void {
+    const isNight = preset === 'langit_malam';
+    const isOutdoor = preset === 'hutan' || preset === 'taman' || preset === 'gua_purba';
+
+    // Subtle cinematic edge vignette to focus viewer attention on center stage
+    ctx.save();
+    const grad = ctx.createRadialGradient(w * 0.5, h * 0.48, Math.min(w, h) * 0.28, w * 0.5, h * 0.5, Math.max(w, h) * 0.78);
+    grad.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    grad.addColorStop(1, isNight ? 'rgba(2, 6, 23, 0.45)' : 'rgba(15, 23, 42, 0.16)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Floating dust motes / fireflies for living world atmosphere
+    const moteCount = isNight || isOutdoor ? 10 : 6;
+    ctx.fillStyle = isNight ? '#FDE68A' : palette.accent || '#F59E0B';
+    for (let i = 0; i < moteCount; i++) {
+        const seed = (sceneIdx + 1) * 37 + i * 71;
+        const xFrac = ((seed * 17) % 90 + 5) / 100;
+        const driftX = Math.sin(t * 0.9 + seed) * w * 0.025;
+        const yFrac = 0.16 + (((seed * 23) % 58) / 100);
+        const driftY = Math.cos(t * 1.15 + seed * 0.5) * h * 0.02;
+        const pulse = 0.2 + 0.28 * (0.5 + 0.5 * Math.sin(t * 2.4 + i));
+        const r = Math.max(1.5, Math.min(w, h) * (isNight ? 0.005 : 0.0038));
+
+        ctx.globalAlpha = pulse;
+        ctx.beginPath();
+        ctx.arc(w * xFrac + driftX, h * yFrac + driftY, r, 0, Math.PI * 2);
+        ctx.fill();
+    }
+    ctx.restore();
+}
+
+const STORY_FALLBACK_PALETTES: MotionPalette[] = [
+    { bg: '#FFF1D6', ink: '#1B1B1B', accent: '#F59E0B' },
+    { bg: '#EFF6FF', ink: '#0F172A', accent: '#2563EB' },
+    { bg: '#ECFDF5', ink: '#064E3B', accent: '#059669' },
+    { bg: '#FDF2F8', ink: '#1E1B4B', accent: '#EC4899' },
+    { bg: '#F1F5F9', ink: '#0F172A', accent: '#DC2626' },
+];
+
+export function resolveStoryPalette(plan: MotionPlanData): MotionPalette {
+    const firstText = (plan.scenes ?? [])
+        .slice(0, 2)
+        .map((s) => s.narration || s.title_big || '')
+        .join(' ')
+        .toLowerCase();
+
+    if (plan.palette?.bg && plan.palette.bg !== '#DBEAFE' && plan.palette.bg !== '#FFF1D6') {
+        return {
+            bg: plan.palette.bg,
+            ink: plan.palette.ink || '#0F172A',
+            accent: plan.palette.accent || '#F59E0B',
+        };
+    }
+
+    if (/misteri|hilang|hantu|seram|malam|gelap|horor|tragedi/.test(firstText)) {
+        return { bg: '#E2E8F0', ink: '#0F172A', accent: '#DC2626' };
+    }
+    if (/sejarah|kerajaan|perang|purba|nusantara/.test(firstText)) {
+        return { bg: '#F3E5AB', ink: '#291D0D', accent: '#B45309' };
+    }
+    if (/islam|nabi|allah|doa|masjid|sedekah/.test(firstText)) {
+        return { bg: '#ECFDF5', ink: '#064E3B', accent: '#059669' };
+    }
+
+    const idx = hashString(`${plan.style}|${firstText}`) % STORY_FALLBACK_PALETTES.length;
+    return STORY_FALLBACK_PALETTES[idx];
 }

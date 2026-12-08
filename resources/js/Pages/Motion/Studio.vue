@@ -18,6 +18,7 @@ import {
     type StickmanThemeId,
 } from '@/render/motion/renderers/types';
 import { validateAndFixMotionPlan } from '@/render/motion/validator';
+import type { MotionBgmMood } from '@/render/motion/audioFx';
 import { DEFAULT_SUBTITLE_STYLE, drawSubtitle, splitIntoSubtitleChunks } from '@/render/subtitles';
 import { useAuthStore } from '@/stores/auth';
 import { useCatalogStore } from '@/stores/catalog';
@@ -33,6 +34,8 @@ interface ProjectProp {
         show_subtitle?: boolean;
         director_note?: string;
         sync_offset_ms?: number;
+        bgm_mood?: MotionBgmMood;
+        enable_sfx?: boolean;
         kinetic_config?: Partial<KineticStyleConfig>;
         stickman_config?: Partial<StickmanStyleConfig>;
     } | null;
@@ -64,6 +67,22 @@ const orientation = ref<'9:16' | '16:9'>(props.project.aspect_ratio === '16:9' ?
 const showSubtitle = ref<boolean>(props.project.render_settings?.show_subtitle ?? true);
 const directorNote = ref(props.project.render_settings?.director_note ?? '');
 const syncOffsetMs = ref<number>(props.project.render_settings?.sync_offset_ms ?? 0);
+const bgmMood = ref<MotionBgmMood>(props.project.render_settings?.bgm_mood ?? 'auto');
+const enableSfx = ref<boolean>(props.project.render_settings?.enable_sfx ?? true);
+const customBgmUrl = ref<string | null>(null);
+const customBgmName = ref<string>('');
+
+function handleCustomBgmUpload(ev: Event): void {
+    const file = (ev.target as HTMLInputElement).files?.[0];
+    if (!file) {
+        return;
+    }
+    if (customBgmUrl.value) {
+        URL.revokeObjectURL(customBgmUrl.value);
+    }
+    customBgmUrl.value = URL.createObjectURL(file);
+    customBgmName.value = file.name;
+}
 
 const audioUrl = ref<string | null>(props.audio_url);
 const audioDurationMs = ref<number>(props.project.motion_plan?.audio_duration_ms ?? 0);
@@ -289,7 +308,14 @@ function drawPreviewFrame(): void {
     drawFn(ctx, localSec, scene, drawPlan, w, h);
 
     if (showSubtitle.value) {
-        const chunks = splitIntoSubtitleChunks(scene.subtitle || scene.narration, scene.duration_ms, scene.start_ms);
+        const maxChars = orientation.value === '9:16' ? 28 : 42;
+        const chunks = splitIntoSubtitleChunks(
+            scene.narration || scene.subtitle || '',
+            scene.duration_ms,
+            scene.start_ms,
+            maxChars,
+            2,
+        );
         const chunk = chunks.find((c) => effectiveMs >= c.startMs && effectiveMs < c.endMs) ?? null;
         if (chunk) {
             const ratio = (effectiveMs - chunk.startMs) / Math.max(1, chunk.endMs - chunk.startMs);
@@ -504,6 +530,9 @@ async function handleRenderMp4(): Promise<void> {
             showSubtitle: showSubtitle.value,
             kineticConfig: rendererKey.value === 'kinetic' ? kineticConfig.value : undefined,
             stickmanConfig: isStickmanStyle.value ? stickmanConfig.value : undefined,
+            bgmMood: bgmMood.value,
+            bgmUrl: customBgmUrl.value,
+            enableSfx: enableSfx.value,
             onProgress: (p) => {
                 renderPercent.value = p.percent;
             },
@@ -535,7 +564,7 @@ watch([orientation, showSubtitle, syncOffsetMs], () => {
     drawPreviewFrame();
 });
 
-watch(syncOffsetMs, () => {
+watch([syncOffsetMs, bgmMood, enableSfx], () => {
     if (saveKineticTimer) {
         clearTimeout(saveKineticTimer);
     }
@@ -548,6 +577,8 @@ watch(syncOffsetMs, () => {
                     show_subtitle: showSubtitle.value,
                     director_note: directorNote.value,
                     sync_offset_ms: syncOffsetMs.value,
+                    bgm_mood: bgmMood.value,
+                    enable_sfx: enableSfx.value,
                     kinetic_config: kineticConfig.value,
                     stickman_config: stickmanConfig.value,
                 },
@@ -627,6 +658,9 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
     cancelAnimationFrame(rafId);
+    if (customBgmUrl.value) {
+        URL.revokeObjectURL(customBgmUrl.value);
+    }
 });
 </script>
 
@@ -851,6 +885,45 @@ onBeforeUnmount(() => {
                         :placeholder="t('motion.director_note_placeholder')"
                         class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
                     />
+                </div>
+
+                <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 space-y-2.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="text-xs font-semibold text-slate-200">Audio Dinamis (BGM & SFX Transisi)</span>
+                        <label class="flex items-center gap-1.5 text-xs text-slate-300">
+                            <input v-model="enableSfx" type="checkbox" class="accent-amber-400" />
+                            <span>SFX Whoosh / Pop Adegan</span>
+                        </label>
+                    </div>
+                    <div class="grid gap-2.5 sm:grid-cols-2">
+                        <div>
+                            <label class="mb-1 block text-[11px] text-slate-400">Musik Latar (Auto-Ducking saat VO)</label>
+                            <select
+                                v-model="bgmMood"
+                                class="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+                            >
+                                <option value="auto">Otomatis sesuai tema cerita</option>
+                                <option value="mystery">Misteri / Tegang</option>
+                                <option value="warm">Hangat / Inspirasi</option>
+                                <option value="upbeat">Ceria / Enerjik</option>
+                                <option value="none">Tanpa BGM (VO + SFX saja)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="mb-1 block text-[11px] text-slate-400">
+                                Ataukah pakai MP3/WAV BGM sendiri (opsional)
+                            </label>
+                            <input
+                                type="file"
+                                accept="audio/*"
+                                class="w-full text-[11px] text-slate-300"
+                                @change="handleCustomBgmUpload"
+                            />
+                            <p v-if="customBgmName" class="mt-0.5 truncate text-[10px] text-emerald-400">
+                                Aktif: {{ customBgmName }}
+                            </p>
+                        </div>
+                    </div>
                 </div>
 
                 <div

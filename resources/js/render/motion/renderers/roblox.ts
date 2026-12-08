@@ -1,11 +1,15 @@
 import {
+    actorUnitSize,
     clamp,
     computeCameraFrame,
     drawComicTitleBanner,
     drawEllipsePath,
     drawMotionFaceFeatures,
+    drawStoryAtmosphere,
+    groundStageY,
     resolveMotionActors,
     resolveSceneObjects,
+    resolveStoryPalette,
     type ResolvedActorState,
 } from '@/render/motion/renderers/shared';
 import { drawBackdrop, drawSceneObject } from '@/render/motion/renderers/stickman';
@@ -55,14 +59,14 @@ function drawRobloxBlockyActor(
     const sceneDurSec = Math.max(2.5, (scene.duration_ms || 5000) / 1000);
     const progress = clamp(t / sceneDurSec, 0, 1);
 
-    const unit = Math.min(w, h) * (h > w ? 0.14 : 0.115) * (isChild ? 0.84 : 1) * clamp(actor.scale || 1, 0.55, 1.8);
-    let cx = clamp(actor.pos[0] ?? 0.5, 0.18, 0.82) * w;
+    const unit = actorUnitSize(w, h, actor.scale, isChild, 0.172, 0.122);
+    let cx = clamp(actor.pos[0] ?? 0.5, 0.2, 0.8) * w;
     if (!followCam && (action === 'berjalan' || action === 'berlari')) {
-        const span = w * (action === 'berlari' ? 0.38 : 0.25);
-        cx = clamp(cx - dirSign * span * 0.45 + dirSign * span * progress, w * 0.18, w * 0.82);
+        const span = w * (action === 'berlari' ? 0.36 : 0.24);
+        cx = clamp(cx - dirSign * span * 0.45 + dirSign * span * progress, w * 0.2, w * 0.8);
     }
 
-    const baseY = Math.min(clamp(actor.pos[1] ?? 0.77, 0.35, 0.82) * h, floorY);
+    const baseY = groundStageY(actor.pos[1], floorY, h);
     const speed = action === 'berlari' ? 12 : action === 'berjalan' ? 7 : 3;
     const phase = t * speed;
     const bounce =
@@ -188,13 +192,9 @@ function drawRobloxBlockyActor(
 }
 
 export const drawRobloxScene: MotionDrawFn = (ctx, t, scene, plan, w, h) => {
-    const palette: MotionPalette = {
-        bg: plan.palette?.bg || '#DBEAFE',
-        ink: plan.palette?.ink || '#0F172A',
-        accent: plan.palette?.accent || '#EF4444',
-    };
+    const palette = resolveStoryPalette(plan);
 
-    const { camZoom, camPanX, camPanY, scrollX, followCam, transX, transProgress, sceneIdx } = computeCameraFrame(
+    const { camZoom, camPanX, camPanY, scrollX, followCam, transX, transProgress, effectiveTransition, sceneIdx } = computeCameraFrame(
         scene,
         plan,
         t,
@@ -204,6 +204,7 @@ export const drawRobloxScene: MotionDrawFn = (ctx, t, scene, plan, w, h) => {
     );
 
     const floorY = h * 0.77;
+    const preset = scene.background?.preset ?? 'taman';
 
     ctx.save();
     ctx.translate(w / 2 + camPanX + transX, h / 2 + camPanY);
@@ -212,7 +213,7 @@ export const drawRobloxScene: MotionDrawFn = (ctx, t, scene, plan, w, h) => {
 
     drawBackdrop(
         ctx,
-        scene.background?.preset ?? 'taman',
+        preset,
         scene.background?.variant ?? ((sceneIdx % 3) + 1),
         palette,
         t,
@@ -243,9 +244,10 @@ export const drawRobloxScene: MotionDrawFn = (ctx, t, scene, plan, w, h) => {
     }
 
     ctx.restore();
+    drawStoryAtmosphere(ctx, preset, palette, t, w, h, sceneIdx);
     drawComicTitleBanner(ctx, scene, palette, t, w, h);
 
-    if (scene.transition_in === 'fade' && transProgress < 1) {
+    if (effectiveTransition === 'fade' && transProgress < 1) {
         ctx.save();
         ctx.fillStyle = palette.bg;
         ctx.globalAlpha = (1 - transProgress) * 0.35;

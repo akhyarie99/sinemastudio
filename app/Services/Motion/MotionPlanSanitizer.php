@@ -136,23 +136,6 @@ final class MotionPlanSanitizer
             }
         }
 
-        $paletteRaw = is_array($raw['palette'] ?? null) ? $raw['palette'] : [];
-        $palette = [
-            'bg' => $this->hexColor($paletteRaw['bg'] ?? null, '#FFF1D6'),
-            'accent' => $this->hexColor($paletteRaw['accent'] ?? null, '#F59E0B'),
-            'ink' => $this->hexColor($paletteRaw['ink'] ?? null, '#1B1B1B'),
-        ];
-
-        $fps = (int) ($raw['fps'] ?? 30);
-        if ($fps !== 30) {
-            $fixes[] = "FPS disesuaikan dari {$fps} ke 30";
-            $fps = 30;
-        }
-
-        $orient = in_array($raw['orientation'] ?? '', ['9:16', '16:9'], true)
-            ? (string) $raw['orientation']
-            : $orientation;
-
         $rawScenes = is_array($raw['scenes'] ?? null) ? $raw['scenes'] : [];
         if ($rawScenes === []) {
             $rawScenes = [[
@@ -165,6 +148,24 @@ final class MotionPlanSanitizer
             ]];
             $fixes[] = 'Menambahkan 1 adegan default karena daftar adegan kosong';
         }
+
+        $paletteRaw = is_array($raw['palette'] ?? null) ? $raw['palette'] : [];
+        $fallbackPalette = $this->storyFallbackPalette($rawScenes, $styleRenderer);
+        $palette = [
+            'bg' => $this->hexColor($paletteRaw['bg'] ?? null, $fallbackPalette['bg']),
+            'accent' => $this->hexColor($paletteRaw['accent'] ?? null, $fallbackPalette['accent']),
+            'ink' => $this->hexColor($paletteRaw['ink'] ?? null, $fallbackPalette['ink']),
+        ];
+
+        $fps = (int) ($raw['fps'] ?? 30);
+        if ($fps !== 30) {
+            $fixes[] = "FPS disesuaikan dari {$fps} ke 30";
+            $fps = 30;
+        }
+
+        $orient = in_array($raw['orientation'] ?? '', ['9:16', '16:9'], true)
+            ? (string) $raw['orientation']
+            : $orientation;
 
         $minMs = (int) config('studio.motion.scene_min_ms', 3000);
         $maxMs = (int) config('studio.motion.scene_max_ms', 7000);
@@ -210,10 +211,12 @@ final class MotionPlanSanitizer
                 if (! is_array($actor)) {
                     continue;
                 }
-                $pos = is_array($actor['pos'] ?? null) ? $actor['pos'] : [0.5, 0.78];
-                $px = max(0.08, min(0.92, (float) ($pos[0] ?? 0.5)));
-                $py = max(0.2, min(0.95, (float) ($pos[1] ?? 0.78)));
-                $scale = max(0.3, min(2.2, (float) ($actor['scale'] ?? 1.0)));
+                $pos = is_array($actor['pos'] ?? null) ? $actor['pos'] : [0.5, 0.77];
+                $rawX = (float) ($pos[0] ?? 0.5);
+                $rawY = (float) ($pos[1] ?? 0.77);
+                $px = max(0.20, min(0.80, $rawX));
+                $py = max(0.70, min(0.82, $rawY < 0.62 ? 0.77 : $rawY));
+                $scale = max(0.55, min(1.8, (float) ($actor['scale'] ?? 1.0)));
 
                 $expr = (string) ($actor['expression'] ?? 'datar');
                 if (! in_array($expr, self::PRESET_EXPRESSIONS, true)) {
@@ -243,13 +246,17 @@ final class MotionPlanSanitizer
                 if (! is_array($obj)) {
                     continue;
                 }
-                $opos = is_array($obj['pos'] ?? null) ? $obj['pos'] : [0.2, 0.8];
+                $objType = (string) ($obj['type'] ?? 'ikon');
+                $opos = is_array($obj['pos'] ?? null) ? $obj['pos'] : [0.76, 0.77];
+                $ox = max(0.14, min(0.86, (float) ($opos[0] ?? 0.76)));
+                $rawOy = (float) ($opos[1] ?? 0.77);
+                $isSkyObj = preg_match('/awan|lampu|ide|jam|bulan|matahari|bintang/i', $objType) === 1;
+                $oy = $isSkyObj
+                    ? max(0.18, min(0.42, $rawOy > 0.55 ? 0.30 : $rawOy))
+                    : max(0.72, min(0.81, $rawOy < 0.62 ? 0.77 : $rawOy));
                 $objects[] = [
-                    'type' => (string) ($obj['type'] ?? 'ikon'),
-                    'pos' => [
-                        round(max(0.05, min(0.95, (float) ($opos[0] ?? 0.2))), 3),
-                        round(max(0.1, min(0.95, (float) ($opos[1] ?? 0.8))), 3),
-                    ],
+                    'type' => $objType,
+                    'pos' => [round($ox, 3), round($oy, 3)],
                 ];
             }
 
@@ -296,6 +303,8 @@ final class MotionPlanSanitizer
 
             $cursorMs += $durationMs;
         }
+
+        $scenes = $this->diversifyScenes($scenes, $fixes);
 
         if ($audioDurationMs !== null && $audioDurationMs > 0 && $scenes !== []) {
             $scenes = $this->alignScenesToAudio($scenes, $audioDurationMs);
@@ -422,5 +431,108 @@ final class MotionPlanSanitizer
             'action' => $action,
             'props' => $props,
         ];
+    }
+
+    /**
+     * Pick a story-specific cohesive fallback palette based on mood keywords or narrative hash.
+     *
+     * @param  array<int, mixed>  $rawScenes
+     * @return array{bg: string, accent: string, ink: string}
+     */
+    private function storyFallbackPalette(array $rawScenes, string $styleRenderer): array
+    {
+        $combined = '';
+        foreach (array_slice($rawScenes, 0, 3) as $sc) {
+            if (is_array($sc)) {
+                $combined .= ' '.(string) ($sc['narration'] ?? '');
+            }
+        }
+        $lower = mb_strtolower($combined);
+
+        if (preg_match('/misteri|hilang|hantu|seram|malam|gelap|horor|kutukan|tragedi/u', $lower) === 1) {
+            return ['bg' => '#E2E8F0', 'accent' => '#DC2626', 'ink' => '#0F172A'];
+        }
+        if (preg_match('/sejarah|kerajaan|perang|nusantara|purba|kolonial|penjajahan/u', $lower) === 1) {
+            return ['bg' => '#F3E5AB', 'accent' => '#B45309', 'ink' => '#291D0D'];
+        }
+        if (preg_match('/islam|nabi|allah|doa|masjid|iman|sedekah|surga/u', $lower) === 1) {
+            return ['bg' => '#ECFDF5', 'accent' => '#059669', 'ink' => '#064E3B'];
+        }
+        if (preg_match('/uang|bisnis|sukses|kaya|kantor|investasi|cuan/u', $lower) === 1) {
+            return ['bg' => '#EFF6FF', 'accent' => '#2563EB', 'ink' => '#0F172A'];
+        }
+
+        $pool = [
+            ['bg' => '#FFF1D6', 'accent' => '#F59E0B', 'ink' => '#1B1B1B'],
+            ['bg' => '#FDF2F8', 'accent' => '#EC4899', 'ink' => '#1E1B4B'],
+            ['bg' => '#F0F9FF', 'accent' => '#0284C7', 'ink' => '#0F172A'],
+            ['bg' => '#FEF9C3', 'accent' => '#EA580C', 'ink' => '#1C1917'],
+        ];
+        $idx = abs(crc32($styleRenderer.'|'.$combined)) % count($pool);
+
+        return $pool[$idx];
+    }
+
+    /**
+     * Break up monotonous camera moves, transitions, and corner-pinned staging across multi-scene plans.
+     *
+     * @param  array<int, array<string, mixed>>  $scenes
+     * @param  list<string>  $fixes
+     * @return array<int, array<string, mixed>>
+     */
+    private function diversifyScenes(array $scenes, array &$fixes): array
+    {
+        if (count($scenes) < 2) {
+            return $scenes;
+        }
+
+        $moves = array_map(fn (array $s): string => (string) ($s['camera']['move'] ?? ''), $scenes);
+        $sameCamera = count(array_unique($moves)) <= 1;
+
+        $transitions = array_map(fn (array $s): string => (string) ($s['transition_in'] ?? 'fade'), $scenes);
+        $sameTrans = count(array_unique($transitions)) <= 1;
+
+        $leadXs = [];
+        foreach ($scenes as $s) {
+            $firstActor = $s['actors'][0] ?? null;
+            if (is_array($firstActor) && is_array($firstActor['pos'] ?? null)) {
+                $leadXs[] = (string) round((float) ($firstActor['pos'][0] ?? 0.5), 2);
+            }
+        }
+        $sameBlocking = count($leadXs) >= 2 && count(array_unique($leadXs)) <= 1;
+
+        $camCycle = ['zoom_in_pelan', 'pan_kanan', 'follow_actor', 'zoom_out', 'pan_kiri', 'handheld'];
+        $transCycle = ['fade', 'slide', 'cut', 'slide', 'fade'];
+        $xAnchors = [0.38, 0.62, 0.48, 0.34, 0.66];
+        $scaleCycle = [1.02, 1.16, 0.96, 1.24, 1.06];
+
+        foreach ($scenes as $idx => &$scene) {
+            if ($sameCamera) {
+                $scene['camera'] = ['move' => $camCycle[$idx % count($camCycle)]];
+            }
+            if ($sameTrans) {
+                $scene['transition_in'] = $idx === 0 ? 'fade' : $transCycle[$idx % count($transCycle)];
+            }
+            if ($sameBlocking && is_array($scene['actors'] ?? null) && $scene['actors'] !== []) {
+                foreach ($scene['actors'] as $aIdx => &$actor) {
+                    $baseX = $xAnchors[($idx + $aIdx) % count($xAnchors)];
+                    if (count($scene['actors']) > 1 && $aIdx > 0) {
+                        $baseX = $baseX > 0.5 ? 0.3 : 0.7;
+                    }
+                    $actor['pos'][0] = round($baseX, 3);
+                    if (abs((float) ($actor['scale'] ?? 1.0) - 1.0) < 0.05) {
+                        $actor['scale'] = $scaleCycle[($idx + $aIdx) % count($scaleCycle)];
+                    }
+                }
+                unset($actor);
+            }
+        }
+        unset($scene);
+
+        if ($sameCamera || $sameTrans || $sameBlocking) {
+            $fixes[] = 'Variasi kamera, transisi, dan blocking karakter ditingkatkan otomatis agar tidak monoton';
+        }
+
+        return $scenes;
     }
 }

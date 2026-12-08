@@ -1,21 +1,23 @@
-import { clamp, computeCameraFrame, drawQuad } from '@/render/motion/renderers/shared';
+import { clamp, computeCameraFrame, drawQuad, resolveStoryPalette } from '@/render/motion/renderers/shared';
 import type { MotionDrawFn } from '@/render/motion/renderers/types';
 
 export const drawHistoryMapScene: MotionDrawFn = (ctx, t, scene, plan, w, h) => {
     const progress = clamp(t / Math.max(1, (scene.duration_ms || 5000) / 1000), 0, 1);
-    const { camZoom, camPanX, camPanY, sceneIdx } = computeCameraFrame(scene, plan, t, w, h, 0.8);
+    const { camZoom, camPanX, camPanY, transX, sceneIdx } = computeCameraFrame(scene, plan, t, w, h, 0.85);
+    const storyPal = resolveStoryPalette(plan);
+    const routeColor = storyPal.accent || '#DC2626';
 
     // Aged parchment base with subtle radial burn vignette
     ctx.fillStyle = '#F5E6C8';
     ctx.fillRect(0, 0, w, h);
     const vignette = ctx.createRadialGradient(w * 0.5, h * 0.5, Math.min(w, h) * 0.2, w * 0.5, h * 0.5, Math.max(w, h) * 0.72);
     vignette.addColorStop(0, 'rgba(245, 230, 200, 0)');
-    vignette.addColorStop(1, 'rgba(120, 53, 15, 0.24)');
+    vignette.addColorStop(1, 'rgba(120, 53, 15, 0.26)');
     ctx.fillStyle = vignette;
     ctx.fillRect(0, 0, w, h);
 
     ctx.save();
-    ctx.translate(w / 2 + camPanX, h / 2 + camPanY);
+    ctx.translate(w / 2 + camPanX + transX, h / 2 + camPanY);
     ctx.scale(camZoom, camZoom);
     ctx.translate(-w / 2, -h / 2);
 
@@ -116,7 +118,7 @@ export const drawHistoryMapScene: MotionDrawFn = (ctx, t, scene, plan, w, h) => 
     const headX = startPt[0] + (endPt[0] - startPt[0]) * progress;
     const headY = startPt[1] + (endPt[1] - startPt[1]) * progress;
 
-    ctx.strokeStyle = '#DC2626';
+    ctx.strokeStyle = routeColor;
     ctx.lineWidth = 4;
     ctx.setLineDash?.([12, 8]);
     ctx.lineDashOffset = -t * 45;
@@ -127,7 +129,7 @@ export const drawHistoryMapScene: MotionDrawFn = (ctx, t, scene, plan, w, h) => 
     ctx.setLineDash?.([]);
 
     // Moving pulsing route marker
-    ctx.fillStyle = '#DC2626';
+    ctx.fillStyle = routeColor;
     ctx.beginPath();
     ctx.arc(headX, headY, 9 + Math.sin(t * 6) * 2, 0, Math.PI * 2);
     ctx.fill();

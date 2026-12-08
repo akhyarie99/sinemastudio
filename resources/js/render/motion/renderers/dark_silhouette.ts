@@ -1,8 +1,11 @@
 import {
+    actorUnitSize,
     clamp,
     computeCameraFrame,
     drawComicTitleBanner,
     drawEllipsePath,
+    drawStoryAtmosphere,
+    groundStageY,
     resolveMotionActors,
     resolveSceneObjects,
     type ResolvedActorState,
@@ -27,14 +30,14 @@ function drawSilhouetteActor(
     const sceneDurSec = Math.max(2.5, (scene.duration_ms || 5000) / 1000);
     const progress = clamp(t / sceneDurSec, 0, 1);
 
-    const unit = Math.min(w, h) * (h > w ? 0.145 : 0.115) * clamp(actor.scale || 1, 0.55, 1.8);
-    let cx = clamp(actor.pos[0] ?? 0.5, 0.18, 0.82) * w;
+    const unit = actorUnitSize(w, h, actor.scale, false, 0.175, 0.124);
+    let cx = clamp(actor.pos[0] ?? 0.5, 0.2, 0.8) * w;
     if (!followCam && (action === 'berjalan' || action === 'berlari')) {
-        const span = w * (action === 'berlari' ? 0.38 : 0.24);
-        cx = clamp(cx - dirSign * span * 0.45 + dirSign * span * progress, w * 0.18, w * 0.82);
+        const span = w * (action === 'berlari' ? 0.36 : 0.24);
+        cx = clamp(cx - dirSign * span * 0.45 + dirSign * span * progress, w * 0.2, w * 0.8);
     }
 
-    const baseY = Math.min(clamp(actor.pos[1] ?? 0.77, 0.35, 0.82) * h, floorY);
+    const baseY = groundStageY(actor.pos[1], floorY, h);
     const speed = action === 'berlari' ? 11 : action === 'berjalan' ? 6 : 2.2;
     const phase = t * speed;
     const bounce =
@@ -132,7 +135,14 @@ function drawSilhouetteActor(
 }
 
 export const drawDarkSilhouetteScene: MotionDrawFn = (ctx, t, scene, plan, w, h) => {
-    const rimColor = plan.palette?.accent || '#F59E0B';
+    const firstNarration = (plan.scenes?.[0]?.narration || scene.narration || '').toLowerCase();
+    const rimPool = ['#F59E0B', '#EF4444', '#8B5CF6', '#06B6D4', '#EC4899'];
+    const rimColor =
+        plan.palette?.accent && plan.palette.accent !== '#F59E0B'
+            ? plan.palette.accent
+            : /hantu|misteri|seram|gelap|hilang/.test(firstNarration)
+              ? '#EF4444'
+              : rimPool[firstNarration.length % rimPool.length];
     const palette: MotionPalette = {
         bg: '#09090F',
         ink: '#E2E8F0',
@@ -192,5 +202,6 @@ export const drawDarkSilhouetteScene: MotionDrawFn = (ctx, t, scene, plan, w, h)
     }
 
     ctx.restore();
+    drawStoryAtmosphere(ctx, 'langit_malam', palette, t, w, h, sceneIdx);
     drawComicTitleBanner(ctx, scene, { bg: '#05050A', ink: '#020617', accent: rimColor }, t, w, h);
 };
