@@ -143,4 +143,12 @@ class User extends Authenticatable
     {
         return $this->hasMany(RenderUsage::class);
     }
+
+    /**
+     * @return HasOne<UserDriveConnection, $this>
+     */
+    public function driveConnection(): HasOne
+    {
+        return $this->hasOne(UserDriveConnection::class);
+    }
 }

@@ -28,6 +28,8 @@ final class AssetController extends Controller
             'url' => $this->assetService->signedUrl($asset),
             'mime' => $asset->mime,
             'duration_ms' => $asset->duration_ms,
+            'archived_to_drive' => $asset->isArchivedToDrive(),
+            'drive_web_url' => $asset->drive_web_url,
         ]);
     }
 
@@ -41,6 +43,10 @@ final class AssetController extends Controller
 
         $disk = Storage::disk($asset->disk);
         if (! $disk->exists($asset->path)) {
+            if ($asset->isArchivedToDrive() && ! empty($asset->drive_web_url)) {
+                return redirect()->away($asset->drive_web_url);
+            }
+
             abort(404);
         }
 

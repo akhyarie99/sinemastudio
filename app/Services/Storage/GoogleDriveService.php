@@ -1,0 +1,229 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\Storage;
+
+use App\Models\Asset;
+use App\Models\UserDriveConnection;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use RuntimeException;
+
+final class GoogleDriveService
+{
+    public const SCOPE_DRIVE_FILE = 'https://www.googleapis.com/auth/drive.file';
+
+    public function ensureAccessToken(UserDriveConnection $conn): string
+    {
+        $cached = $conn->decryptedAccessToken();
+        if ($cached !== null && $cached !== '' && $conn->token_expires_at !== null && $conn->token_expires_at->isAfter(now()->addMinutes(2))) {
+            return $cached;
+        }
+
+        $refreshToken = $conn->decryptedRefreshToken();
+        if ($refreshToken === '') {
+            throw new RuntimeException('Refresh token Google Drive tidak tersedia. Silakan hubungkan ulang.');
+        }
+
+        $clientId = (string) config('services.google.client_id');
+        $clientSecret = (string) config('services.google.client_secret');
+        if ($clientId === '' || $clientSecret === '') {
+            throw new RuntimeException('Kredensial Google OAuth server (GOOGLE_CLIENT_ID/SECRET) belum dikonfigurasi.');
+        }
+
+        $res = Http::asForm()
+            ->timeout(20)
+            ->post('https://oauth2.googleapis.com/token', [
+                'client_id' => $clientId,
+                'client_secret' => $clientSecret,
+                'refresh_token' => $refreshToken,
+                'grant_type' => 'refresh_token',
+            ]);
+
+        if (! $res->successful()) {
+            $err = (string) ($res->json('error_description') ?? $res->json('error') ?? 'Gagal memperbarui token Google Drive.');
+            $conn->forceFill(['last_error' => $err])->save();
+            throw new RuntimeException($err);
+        }
+
+        $token = trim((string) ($res->json('access_token') ?? ''));
+        $expiresIn = max(60, (int) ($res->json('expires_in') ?? 3600));
+        if ($token === '') {
+            throw new RuntimeException('Access token Google Drive kosong.');
+        }
+
+        $conn->forceFill([
+            'access_token_encrypted' => Crypt::encryptString($token),
+            'token_expires_at' => now()->addSeconds($expiresIn),
+            'last_error' => null,
+        ])->save();
+
+        return $token;
+    }
+
+    public function ensureFolder(string $accessToken, string $folderName, ?string $parentId = null): string
+    {
+        $safeName = str_replace("'", "\\'", trim($folderName) ?: 'Sinema Studio');
+        $q = "mimeType='application/vnd.google-apps.folder' and name='{$safeName}' and trashed=false";
+        if ($parentId !== null && $parentId !== '') {
+            $q .= " and '{$parentId}' in parents";
+        }
+
+        $search = Http::withToken($accessToken)
+            ->timeout(15)
+            ->get('https://www.googleapis.com/drive/v3/files', [
+                'q' => $q,
+                'fields' => 'files(id,name)',
+                'pageSize' => 1,
+            ]);
+
+        if ($search->successful()) {
+            $existingId = $search->json('files.0.id');
+            if (is_string($existingId) && $existingId !== '') {
+                return $existingId;
+            }
+        }
+
+        $metadata = [
+            'name' => trim($folderName) ?: 'Sinema Studio',
+            'mimeType' => 'application/vnd.google-apps.folder',
+        ];
+        if ($parentId !== null && $parentId !== '') {
+            $metadata['parents'] = [$parentId];
+        }
+
+        $created = Http::withToken($accessToken)
+            ->timeout(15)
+            ->post('https://www.googleapis.com/drive/v3/files?fields=id', $metadata);
+
+        if (! $created->successful()) {
+            throw new RuntimeException('Gagal membuat folder di Google Drive: '.$created->body());
+        }
+
+        $newId = (string) ($created->json('id') ?? '');
+        if ($newId === '') {
+            throw new RuntimeException('ID folder Google Drive tidak dikembalikan.');
+        }
+
+        return $newId;
+    }
+
+    /**
+     * @return array{file_id: string, web_url: string}
+     */
+    public function uploadAsset(UserDriveConnection $conn, Asset $asset, ?string $projectTitle = null): array
+    {
+        $disk = Storage::disk($asset->disk);
+        if (! $disk->exists($asset->path)) {
+            throw new RuntimeException('Berkas lokal asset tidak ditemukan untuk diunggah ke Drive.');
+        }
+
+        $accessToken = $this->ensureAccessToken($conn);
+
+        $rootName = (string) config('studio.storage.drive_root_folder', 'Sinema Studio Backup');
+        $rootFolderId = $conn->folder_id;
+        if (empty($rootFolderId)) {
+            $rootFolderId = $this->ensureFolder($accessToken, $rootName);
+            $conn->forceFill(['folder_id' => $rootFolderId])->save();
+        }
+
+        $targetFolderId = $rootFolderId;
+        $subName = Str::limit(trim((string) $projectTitle), 80, '');
+        if ($subName !== '') {
+            $targetFolderId = $this->ensureFolder($accessToken, $subName, $rootFolderId);
+        }
+
+        $filename = basename($asset->path);
+        $bytes = (string) $disk->get($asset->path);
+        $byteSize = strlen($bytes);
+
+        // Initiate resumable upload session so small WAVs and 100 MB MP4s both work reliably.
+        $init = Http::withToken($accessToken)
+            ->withHeaders([
+                'X-Upload-Content-Type' => $asset->mime ?: 'application/octet-stream',
+                'X-Upload-Content-Length' => (string) $byteSize,
+            ])
+            ->timeout(20)
+            ->post('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,webViewLink', [
+                'name' => $filename,
+                'parents' => [$targetFolderId],
+                'description' => "Sinema Studio Auto-Backup ({$asset->kind->value})",
+            ]);
+
+        if (! $init->successful()) {
+            throw new RuntimeException('Gagal memulai sesi upload Google Drive: '.$init->body());
+        }
+
+        $uploadUrl = trim($init->header('Location'));
+        if ($uploadUrl === '') {
+            throw new RuntimeException('URL upload resumable Google Drive kosong.');
+        }
+
+        $put = Http::withHeaders([
+            'Content-Type' => $asset->mime ?: 'application/octet-stream',
+            'Content-Length' => (string) $byteSize,
+        ])
+            ->withBody($bytes, $asset->mime ?: 'application/octet-stream')
+            ->timeout(180)
+            ->put($uploadUrl);
+
+        if (! $put->successful()) {
+            throw new RuntimeException('Gagal mengunggah berkas ke Google Drive: '.$put->body());
+        }
+
+        $fileId = (string) ($put->json('id') ?? '');
+        if ($fileId === '') {
+            throw new RuntimeException('Google Drive tidak mengembalikan file ID.');
+        }
+
+        $webUrl = (string) ($put->json('webViewLink') ?: "https://drive.google.com/file/d/{$fileId}/view");
+
+        return [
+            'file_id' => $fileId,
+            'web_url' => $webUrl,
+        ];
+    }
+
+    public function verifyFileExists(UserDriveConnection $conn, string $fileId): bool
+    {
+        if (trim($fileId) === '') {
+            return false;
+        }
+
+        try {
+            $accessToken = $this->ensureAccessToken($conn);
+            $res = Http::withToken($accessToken)
+                ->timeout(15)
+                ->get("https://www.googleapis.com/drive/v3/files/{$fileId}", [
+                    'fields' => 'id,trashed',
+                ]);
+
+            if (! $res->successful()) {
+                return false;
+            }
+
+            return ! (bool) ($res->json('trashed') ?? false);
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    public function downloadFileBytes(UserDriveConnection $conn, string $fileId): string
+    {
+        $accessToken = $this->ensureAccessToken($conn);
+        $res = Http::withToken($accessToken)
+            ->timeout(180)
+            ->get("https://www.googleapis.com/drive/v3/files/{$fileId}", [
+                'alt' => 'media',
+            ]);
+
+        if (! $res->successful() || $res->body() === '') {
+            throw new RuntimeException('Gagal menarik berkas arsip dari Google Drive.');
+        }
+
+        return $res->body();
+    }
+}

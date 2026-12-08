@@ -8,3 +8,4 @@ Schedule::command('credits:reconcile')->dailyAt('00:05')->timezone((string) conf
 Schedule::command('projects:purge-deleted')->dailyAt('02:00')->timezone((string) config('studio.timezone', 'Asia/Jakarta'));
 Schedule::command('provider:balance')->everyFifteenMinutes();
 Schedule::command('autopilot:tick')->everyFiveMinutes();
+Schedule::command('drive:sync-archive')->dailyAt('03:00')->timezone((string) config('studio.timezone', 'Asia/Jakarta'));

@@ -26,6 +26,10 @@ use Illuminate\Support\Str;
  * @property int|null $duration_ms
  * @property AssetSource $source
  * @property array<string, mixed>|null $meta
+ * @property string|null $drive_file_id
+ * @property string|null $drive_web_url
+ * @property \Illuminate\Support\Carbon|null $backed_up_at
+ * @property \Illuminate\Support\Carbon|null $purged_from_vps_at
  */
 class Asset extends Model
 {
@@ -45,6 +49,10 @@ class Asset extends Model
         'duration_ms',
         'source',
         'meta',
+        'drive_file_id',
+        'drive_web_url',
+        'backed_up_at',
+        'purged_from_vps_at',
     ];
 
     protected static function booted(): void
@@ -74,7 +82,14 @@ class Asset extends Model
             'height' => 'integer',
             'duration_ms' => 'integer',
             'meta' => 'array',
+            'backed_up_at' => 'datetime',
+            'purged_from_vps_at' => 'datetime',
         ];
+    }
+
+    public function isArchivedToDrive(): bool
+    {
+        return $this->purged_from_vps_at !== null && ! empty($this->drive_file_id);
     }
 
     /**

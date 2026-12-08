@@ -43,8 +43,11 @@ interface ScheduleItemDto {
     project_seo: { title?: string; description?: string; tags?: string[] } | null;
     studio_url: string | null;
     output_url: string | null;
+    output_asset_uuid?: string | null;
     output_mime: string | null;
     output_ext: string | null;
+    output_is_archived?: boolean;
+    output_drive_url?: string | null;
     completed_at: string | null;
 }
 
@@ -308,6 +311,10 @@ async function handleCancelItem(itemUuid: string): Promise<void> {
 }
 
 async function handleDownloadOutput(item: ScheduleItemDto): Promise<void> {
+    if (item.output_is_archived && item.output_drive_url) {
+        window.open(item.output_drive_url, '_blank', 'noopener,noreferrer');
+        return;
+    }
     if (!item.output_url) return;
     busy.value = `dl-${item.uuid}`;
     try {
@@ -315,6 +322,19 @@ async function handleDownloadOutput(item: ScheduleItemDto): Promise<void> {
         await downloadFileFromUrl(item.output_url, `${safeFilename(item.project_title || item.topic)}.${ext}`);
     } catch (err) {
         setBanner('err', err instanceof Error ? err.message : 'Gagal mengunduh file.');
+    } finally {
+        busy.value = null;
+    }
+}
+
+async function handleRestoreArchivedItem(assetUuid: string): Promise<void> {
+    busy.value = `restore-${assetUuid}`;
+    try {
+        const res = await api.restoreDriveAsset(assetUuid);
+        setBanner('ok', res.message);
+        await refreshSchedules();
+    } catch (err) {
+        setBanner('err', extractApiError(err).message || 'Gagal memulihkan file dari Google Drive.');
     } finally {
         busy.value = null;
     }
@@ -781,8 +801,28 @@ onBeforeUnmount(() => {
                                     ⚡ Render Sekarang (14 Kredit)
                                 </button>
 
+                                <a
+                                    v-if="item.output_is_archived && item.output_drive_url"
+                                    :href="item.output_drive_url"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    class="rounded-lg bg-sky-500 px-3 py-1 font-bold text-slate-950 hover:bg-sky-400"
+                                >
+                                    ☁️ Buka di Google Drive
+                                </a>
+
                                 <button
-                                    v-if="item.output_url"
+                                    v-if="item.output_is_archived && item.output_asset_uuid"
+                                    type="button"
+                                    :disabled="busy === `restore-${item.output_asset_uuid}`"
+                                    class="rounded-lg border border-emerald-500/40 px-2.5 py-1 font-semibold text-emerald-300 hover:bg-emerald-500/10 disabled:opacity-50"
+                                    @click="handleRestoreArchivedItem(item.output_asset_uuid)"
+                                >
+                                    ♻️ Pulihkan ke Studio
+                                </button>
+
+                                <button
+                                    v-if="!item.output_is_archived && item.output_url"
                                     type="button"
                                     :disabled="busy === `dl-${item.uuid}`"
                                     class="rounded-lg bg-emerald-500 px-3 py-1 font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"

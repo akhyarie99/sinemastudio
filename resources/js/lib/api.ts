@@ -514,4 +514,31 @@ export const api = {
         const { data } = await http.post(`/api/autopilot/items/${itemUuid}/cancel`);
         return data;
     },
+
+    async updateDriveSettings(payload: { auto_backup?: boolean; retention_days?: number }): Promise<{
+        drive_connection: Record<string, unknown>;
+        message: string;
+    }> {
+        const { data } = await http.patch('/api/drive/settings', payload);
+        return data;
+    },
+
+    async backupDriveNow(): Promise<{ result: { uploaded: number; skipped: number; failed: number }; message: string }> {
+        const { data } = await http.post('/api/drive/backup-now');
+        return data;
+    },
+
+    async purgeDriveExpired(): Promise<{ result: { purged: number; freed_bytes: number }; storage_used_bytes: number; message: string }> {
+        const { data } = await http.post('/api/drive/purge-now');
+        return data;
+    },
+
+    async disconnectDrive(): Promise<void> {
+        await http.delete('/api/drive/disconnect');
+    },
+
+    async restoreDriveAsset(assetUuid: string): Promise<{ message: string }> {
+        const { data } = await http.post(`/api/assets/${assetUuid}/restore-drive`);
+        return data;
+    },
 };

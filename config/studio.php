@@ -43,6 +43,8 @@ return [
         'max_bytes_per_user' => 2 * 1024 * 1024 * 1024, // 2 GB
         'signed_url_ttl_minutes' => 120,
         'trash_retention_days' => 30,
+        'drive_retention_days' => (int) env('DRIVE_RETENTION_DAYS', 60),
+        'drive_root_folder' => env('DRIVE_ROOT_FOLDER', 'Sinema Studio Backup'),
         'max_upload_bytes' => [
             'image' => 10 * 1024 * 1024,
             'ref' => 5 * 1024 * 1024,

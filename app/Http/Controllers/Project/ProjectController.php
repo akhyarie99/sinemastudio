@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Project;
 use App\Enums\ProjectStatus;
 use App\Enums\ProjectType;
 use App\Http\Controllers\Controller;
+use App\Http\Controllers\Storage\GoogleDriveController;
 use App\Models\Asset;
 use App\Models\MotionPlan;
 use App\Models\MotionStyle;
@@ -35,15 +36,43 @@ final class ProjectController extends Controller
 
         $projects = Project::query()
             ->where('user_id', $user->id)
-            ->with(['niche:id,slug,name', 'motionStyle:id,slug,name'])
+            ->with(['niche:id,slug,name', 'motionStyle:id,slug,name', 'assets:id,uuid,project_id,drive_file_id,drive_web_url,purged_from_vps_at'])
             ->withCount('scenes')
             ->latest('updated_at')
-            ->get();
+            ->get()
+            ->map(function (Project $p): array {
+                $archivedAsset = $p->assets->first(fn (Asset $a): bool => $a->isArchivedToDrive());
+                $backedCount = $p->assets->filter(fn (Asset $a): bool => ! empty($a->drive_file_id))->count();
+
+                return [
+                    'uuid' => $p->uuid,
+                    'type' => $p->type->value,
+                    'title' => $p->title,
+                    'duration_minutes' => $p->duration_minutes,
+                    'progress_pct' => $p->progress_pct,
+                    'scenes_count' => $p->scenes_count,
+                    'updated_at' => $p->updated_at,
+                    'niche' => $p->niche,
+                    'motion_style' => $p->motionStyle,
+                    'backed_up_count' => $backedCount,
+                    'archived_asset_uuid' => $archivedAsset?->uuid,
+                    'archived_drive_url' => $archivedAsset?->drive_web_url,
+                ];
+            })
+            ->values();
+
+        $driveStats = [
+            'backed_up_count' => Asset::query()->where('user_id', $user->id)->whereNotNull('drive_file_id')->count(),
+            'archived_count' => Asset::query()->where('user_id', $user->id)->whereNotNull('purged_from_vps_at')->count(),
+        ];
 
         return Inertia::render('Projects', [
             'projects' => $projects,
             'storage_used_bytes' => $user->storage_used_bytes,
             'storage_limit_bytes' => (int) config('studio.storage.max_bytes_per_user', 2 * 1024 * 1024 * 1024),
+            'drive_connection' => GoogleDriveController::serializeConnection($user->driveConnection),
+            'drive_stats' => $driveStats,
+            'drive_oauth_ready' => ! empty(config('services.google.client_id')),
         ]);
     }
 

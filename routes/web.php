@@ -20,6 +20,7 @@ use App\Http\Controllers\Project\VideoAiController;
 use App\Http\Controllers\Render\RenderController;
 use App\Http\Controllers\Scene\SceneController;
 use App\Http\Controllers\Shot\ShotController;
+use App\Http\Controllers\Storage\GoogleDriveController;
 use App\Http\Controllers\Topup\MidtransWebhookController;
 use App\Http\Controllers\Topup\TopupController;
 use App\Http\Controllers\Visualizer\VisualizerController;
@@ -116,6 +117,8 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
     Route::get('/voice/{project}', [VoiceStudioController::class, 'show'])->name('voice.show');
     Route::get('/visualizer/{project}', [VisualizerController::class, 'show'])->name('visualizer.show');
     Route::get('/autopilot', [AutopilotController::class, 'index'])->name('autopilot.index');
+    Route::get('/auth/google-drive/redirect', [GoogleDriveController::class, 'redirect'])->name('auth.google_drive.redirect');
+    Route::get('/auth/google-drive/callback', [GoogleDriveController::class, 'callback'])->name('auth.google_drive.callback');
     Route::get('/projects', [ProjectController::class, 'page'])->name('projects.page');
     Route::get('/projects/{project}/storyboard', [VideoAiController::class, 'storyboard'])->name('projects.storyboard');
     Route::get('/projects/{project}/merger', [MergerController::class, 'show'])->name('projects.merger');
@@ -250,5 +253,11 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
         Route::post('/autopilot/items/{item}/approve-render', [AutopilotController::class, 'approveRender'])->name('api.autopilot.items.approve');
         Route::post('/autopilot/items/{item}/retry', [AutopilotController::class, 'retryItem'])->name('api.autopilot.items.retry');
         Route::post('/autopilot/items/{item}/cancel', [AutopilotController::class, 'cancelItem'])->name('api.autopilot.items.cancel');
+
+        Route::patch('/drive/settings', [GoogleDriveController::class, 'updateSettings'])->name('api.drive.settings');
+        Route::post('/drive/backup-now', [GoogleDriveController::class, 'backupNow'])->name('api.drive.backup_now');
+        Route::post('/drive/purge-now', [GoogleDriveController::class, 'purgeNow'])->name('api.drive.purge_now');
+        Route::delete('/drive/disconnect', [GoogleDriveController::class, 'disconnect'])->name('api.drive.disconnect');
+        Route::post('/assets/{asset}/restore-drive', [GoogleDriveController::class, 'restoreAsset'])->name('api.assets.restore_drive');
     });
 });

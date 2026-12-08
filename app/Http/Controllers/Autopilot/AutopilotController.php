@@ -403,8 +403,11 @@ final class AutopilotController extends Controller
             'project_seo' => $project?->seo,
             'studio_url' => $studioUrl,
             'output_url' => $item->outputAsset !== null ? $this->assetService->signedUrl($item->outputAsset) : null,
+            'output_asset_uuid' => $item->outputAsset?->uuid,
             'output_mime' => $item->outputAsset?->mime,
             'output_ext' => $item->outputAsset !== null ? pathinfo($item->outputAsset->path, PATHINFO_EXTENSION) : null,
+            'output_is_archived' => $item->outputAsset?->isArchivedToDrive() ?? false,
+            'output_drive_url' => $item->outputAsset?->drive_web_url,
             'completed_at' => $item->completed_at?->setTimezone($tz)->format('d M Y, H:i'),
         ];
     }

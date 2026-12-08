@@ -1,0 +1,214 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Services\Storage;
+
+use App\Enums\AssetKind;
+use App\Models\Asset;
+use App\Models\User;
+use App\Models\UserDriveConnection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Throwable;
+
+final class DriveArchiveService
+{
+    public function __construct(
+        private readonly GoogleDriveService $driveService,
+    ) {
+    }
+
+    public function backupAsset(Asset $asset): bool
+    {
+        if (! empty($asset->drive_file_id) || $asset->purged_from_vps_at !== null) {
+            return false;
+        }
+
+        $user = $asset->user;
+        $conn = $user->driveConnection;
+        if ($conn === null) {
+            return false;
+        }
+
+        $disk = Storage::disk($asset->disk);
+        if (! $disk->exists($asset->path)) {
+            return false;
+        }
+
+        try {
+            $projectTitle = $asset->project !== null ? $asset->project->title : 'Umum';
+            $uploaded = $this->driveService->uploadAsset($conn, $asset, $projectTitle);
+
+            $asset->forceFill([
+                'drive_file_id' => $uploaded['file_id'],
+                'drive_web_url' => $uploaded['web_url'],
+                'backed_up_at' => now(),
+            ])->save();
+
+            $conn->forceFill([
+                'last_synced_at' => now(),
+                'last_error' => null,
+            ])->save();
+
+            return true;
+        } catch (Throwable $e) {
+            Log::warning('Drive backup failed for asset '.$asset->id.': '.$e->getMessage());
+            $conn->forceFill(['last_error' => $e->getMessage()])->save();
+
+            return false;
+        }
+    }
+
+    /**
+     * Backup all unbacked user assets (focusing on renders, audio, videos, and images).
+     *
+     * @return array{uploaded: int, skipped: int, failed: int}
+     */
+    public function backupUserAssets(User $user, int $limit = 100): array
+    {
+        $conn = $user->driveConnection;
+        if ($conn === null) {
+            return ['uploaded' => 0, 'skipped' => 0, 'failed' => 0];
+        }
+
+        $assets = Asset::query()
+            ->with('project')
+            ->where('user_id', $user->id)
+            ->whereNull('drive_file_id')
+            ->whereNull('purged_from_vps_at')
+            ->whereIn('kind', [AssetKind::Render, AssetKind::Audio, AssetKind::Video, AssetKind::Image])
+            ->orderBy('id')
+            ->limit($limit)
+            ->get();
+
+        $uploaded = 0;
+        $skipped = 0;
+        $failed = 0;
+
+        foreach ($assets as $asset) {
+            if (! Storage::disk($asset->disk)->exists($asset->path)) {
+                $skipped++;
+
+                continue;
+            }
+
+            if ($this->backupAsset($asset)) {
+                $uploaded++;
+            } else {
+                $failed++;
+            }
+        }
+
+        return ['uploaded' => $uploaded, 'skipped' => $skipped, 'failed' => $failed];
+    }
+
+    /**
+     * Delete local VPS files ONLY for assets confirmed backed up on Google Drive and older than retention_days.
+     *
+     * @return array{purged: int, freed_bytes: int, skipped_unverified: int}
+     */
+    public function purgeExpiredLocalFiles(?User $onlyUser = null, ?int $overrideRetentionDays = null): array
+    {
+        $connQuery = UserDriveConnection::query()->with('user');
+        if ($onlyUser !== null) {
+            $connQuery->where('user_id', $onlyUser->id);
+        }
+
+        $purged = 0;
+        $freedBytes = 0;
+        $skippedUnverified = 0;
+
+        foreach ($connQuery->get() as $conn) {
+            $retentionDays = $overrideRetentionDays ?? max(7, (int) ($conn->retention_days ?: config('studio.storage.drive_retention_days', 60)));
+            $cutoff = now()->subDays($retentionDays);
+
+            $candidates = Asset::query()
+                ->where('user_id', $conn->user_id)
+                ->whereNotNull('drive_file_id')
+                ->whereNull('purged_from_vps_at')
+                ->where('created_at', '<=', $cutoff)
+                ->orderBy('id')
+                ->get();
+
+            foreach ($candidates as $asset) {
+                $fileId = (string) $asset->drive_file_id;
+                if (! $this->driveService->verifyFileExists($conn, $fileId)) {
+                    $skippedUnverified++;
+
+                    continue;
+                }
+
+                $disk = Storage::disk($asset->disk);
+                if ($disk->exists($asset->path)) {
+                    $disk->delete($asset->path);
+                }
+
+                $bytesToFree = max(0, (int) $asset->size_bytes);
+
+                DB::transaction(function () use ($asset, $conn, $bytesToFree): void {
+                    $asset->forceFill([
+                        'purged_from_vps_at' => now(),
+                    ])->save();
+
+                    /** @var User|null $lockedUser */
+                    $lockedUser = User::query()->whereKey($conn->user_id)->lockForUpdate()->first();
+                    if ($lockedUser !== null && $bytesToFree > 0) {
+                        $lockedUser->storage_used_bytes = max(0, $lockedUser->storage_used_bytes - $bytesToFree);
+                        $lockedUser->save();
+                    }
+                });
+
+                $purged++;
+                $freedBytes += $bytesToFree;
+            }
+        }
+
+        return [
+            'purged' => $purged,
+            'freed_bytes' => $freedBytes,
+            'skipped_unverified' => $skippedUnverified,
+        ];
+    }
+
+    public function restoreAssetFromDrive(Asset $asset): bool
+    {
+        if (empty($asset->drive_file_id)) {
+            return false;
+        }
+
+        $disk = Storage::disk($asset->disk);
+        if ($asset->purged_from_vps_at === null && $disk->exists($asset->path)) {
+            return true;
+        }
+
+        $conn = $asset->user->driveConnection;
+        if ($conn === null) {
+            return false;
+        }
+
+        $bytes = $this->driveService->downloadFileBytes($conn, (string) $asset->drive_file_id);
+        $disk->put($asset->path, $bytes);
+        $byteSize = strlen($bytes);
+
+        DB::transaction(function () use ($asset, $byteSize): void {
+            $wasPurged = $asset->purged_from_vps_at !== null;
+            $asset->forceFill([
+                'purged_from_vps_at' => null,
+                'size_bytes' => $byteSize,
+            ])->save();
+
+            if ($wasPurged) {
+                /** @var User|null $lockedUser */
+                $lockedUser = User::query()->whereKey($asset->user_id)->lockForUpdate()->first();
+                if ($lockedUser !== null) {
+                    $lockedUser->storage_used_bytes += $byteSize;
+                    $lockedUser->save();
+                }
+            }
+        });
+
+        return true;
+    }
+}

@@ -6,6 +6,7 @@ namespace App\Services\Studio;
 
 use App\Enums\AssetKind;
 use App\Enums\AssetSource;
+use App\Jobs\BackupAssetToDriveJob;
 use App\Models\Asset;
 use App\Models\Project;
 use App\Models\User;
@@ -110,7 +111,7 @@ final class AssetService
         $sizeBytes = strlen($bytes);
         $maxStorage = (int) config('studio.storage.max_bytes_per_user', 2 * 1024 * 1024 * 1024);
 
-        return DB::transaction(function () use ($user, $bytes, $sizeBytes, $maxStorage, $kind, $source, $mime, $extension, $project, $width, $height, $durationMs, $meta): Asset {
+        $asset = DB::transaction(function () use ($user, $bytes, $sizeBytes, $maxStorage, $kind, $source, $mime, $extension, $project, $width, $height, $durationMs, $meta): Asset {
             /** @var User $lockedUser */
             $lockedUser = User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
 
@@ -146,6 +147,15 @@ final class AssetService
 
             return $asset;
         });
+
+        if (
+            in_array($kind, [AssetKind::Render, AssetKind::Audio, AssetKind::Video], true)
+            && $user->driveConnection()->where('auto_backup', true)->exists()
+        ) {
+            BackupAssetToDriveJob::dispatch($asset->id)->afterCommit();
+        }
+
+        return $asset;
     }
 
     public function signedUrl(Asset $asset, bool $absolute = false): string
