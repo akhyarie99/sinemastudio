@@ -7,12 +7,18 @@ import { api, extractApiError } from '@/lib/api';
 import { downloadFileFromUrl, safeFilename } from '@/lib/download';
 import { getMotionRenderer } from '@/render/motion/renderers';
 import {
+    drawKineticKeywordAccentOverlay,
+    resolveSceneStyleForFusion,
+    resolveStoryPalette,
+} from '@/render/motion/renderers/shared';
+import {
     DEFAULT_KINETIC_CONFIG,
     DEFAULT_STICKMAN_CONFIG,
     KINETIC_THEME_PRESETS,
     STICKMAN_THEME_PRESETS,
     type KineticStyleConfig,
     type KineticThemeId,
+    type MotionFusionMode,
     type MotionPlanData,
     type StickmanStyleConfig,
     type StickmanThemeId,
@@ -38,6 +44,8 @@ interface ProjectProp {
         sync_offset_ms?: number;
         bgm_mood?: MotionBgmMood;
         enable_sfx?: boolean;
+        fusion_mode?: MotionFusionMode;
+        secondary_style?: string | null;
         kinetic_config?: Partial<KineticStyleConfig>;
         stickman_config?: Partial<StickmanStyleConfig>;
     } | null;
@@ -85,6 +93,20 @@ const directorNote = ref(props.project.render_settings?.director_note ?? '');
 const syncOffsetMs = ref<number>(props.project.render_settings?.sync_offset_ms ?? 0);
 const bgmMood = ref<MotionBgmMood>(props.project.render_settings?.bgm_mood ?? 'auto');
 const enableSfx = ref<boolean>(props.project.render_settings?.enable_sfx ?? true);
+const fusionMode = ref<MotionFusionMode>(props.project.render_settings?.fusion_mode ?? 'none');
+const secondaryStyle = ref<string>(props.project.render_settings?.secondary_style ?? 'kinetic');
+const fusionStyleOptions = [
+    { key: 'kinetic', label: 'Kinetic Typography (Teks Viral)' },
+    { key: 'roblox_blocky', label: 'Blocky 3D (Gaya Roblox)' },
+    { key: 'dark_silhouette', label: 'Siluet Dark Psychology' },
+    { key: 'whiteboard', label: 'Whiteboard Sketch' },
+    { key: 'stickman', label: 'Stickman Ekspresif' },
+    { key: 'map', label: 'Peta Sejarah' },
+    { key: 'papercut', label: 'Paper Cut Diorama' },
+    { key: 'chibi_2d', label: 'Chibi Kawaii 2D' },
+    { key: 'muslim_flat', label: 'Muslim Flat (Tanpa Wajah)' },
+    { key: 'flat', label: 'Kartun Flat Pastel' },
+];
 const customBgmUrl = ref<string | null>(null);
 const customBgmName = ref<string>('');
 
@@ -306,9 +328,9 @@ function drawPreviewFrame(): void {
     }
 
     const effectiveMs = Math.max(0, Math.min(totalDurationMs.value, playheadMs.value + syncOffsetMs.value));
-    const scene =
-        plan.value.scenes.find((s) => effectiveMs >= s.start_ms && effectiveMs < s.start_ms + s.duration_ms) ??
-        plan.value.scenes[0];
+    const foundIdx = plan.value.scenes.findIndex((s) => effectiveMs >= s.start_ms && effectiveMs < s.start_ms + s.duration_ms);
+    const sceneIdx = foundIdx >= 0 ? foundIdx : 0;
+    const scene = plan.value.scenes[sceneIdx];
 
     if (!scene) {
         return;
@@ -317,11 +339,18 @@ function drawPreviewFrame(): void {
     const localSec = Math.max(0, (effectiveMs - scene.start_ms) / 1000);
     const drawPlan: MotionPlanData = {
         ...plan.value,
-        ...(rendererKey.value === 'kinetic' ? { kinetic: kineticConfig.value } : {}),
+        fusion_mode: fusionMode.value,
+        secondary_style: fusionMode.value === 'alternate' ? secondaryStyle.value : null,
+        ...(rendererKey.value === 'kinetic' || secondaryStyle.value === 'kinetic' ? { kinetic: kineticConfig.value } : {}),
         ...(isStickmanStyle.value ? { stickman: stickmanConfig.value } : {}),
     };
-    const drawFn = getMotionRenderer(drawPlan.style || rendererKey.value);
+    const activeStyle = resolveSceneStyleForFusion(drawPlan, scene, sceneIdx);
+    const drawFn = getMotionRenderer(activeStyle || rendererKey.value);
     drawFn(ctx, localSec, scene, drawPlan, w, h);
+
+    if (fusionMode.value === 'kinetic_overlay' && activeStyle !== 'kinetic') {
+        drawKineticKeywordAccentOverlay(ctx, localSec, scene, resolveStoryPalette(drawPlan), w, h);
+    }
 
     if (showSubtitle.value) {
         const maxChars = orientation.value === '9:16' ? 28 : 42;
@@ -545,8 +574,10 @@ async function handleRenderMp4(): Promise<void> {
             syncOffsetMs: syncOffsetMs.value,
             showSubtitle: showSubtitle.value,
             subtitleStyle: activeSubtitleStyle.value,
-            kineticConfig: rendererKey.value === 'kinetic' ? kineticConfig.value : undefined,
+            kineticConfig: rendererKey.value === 'kinetic' || secondaryStyle.value === 'kinetic' ? kineticConfig.value : undefined,
             stickmanConfig: isStickmanStyle.value ? stickmanConfig.value : undefined,
+            fusionMode: fusionMode.value,
+            secondaryStyle: fusionMode.value === 'alternate' ? secondaryStyle.value : null,
             bgmMood: bgmMood.value,
             bgmUrl: customBgmUrl.value,
             enableSfx: enableSfx.value,
@@ -576,12 +607,12 @@ async function handleRenderMp4(): Promise<void> {
     }
 }
 
-watch([orientation, showSubtitle, syncOffsetMs, subtitleTextColor, subtitleHighlightColor], () => {
+watch([orientation, showSubtitle, syncOffsetMs, subtitleTextColor, subtitleHighlightColor, fusionMode, secondaryStyle], () => {
     plan.value = { ...plan.value, orientation: orientation.value };
     drawPreviewFrame();
 });
 
-watch([syncOffsetMs, bgmMood, enableSfx, subtitleTextColor, subtitleHighlightColor, showSubtitle], () => {
+watch([syncOffsetMs, bgmMood, enableSfx, subtitleTextColor, subtitleHighlightColor, showSubtitle, fusionMode, secondaryStyle], () => {
     if (saveKineticTimer) {
         clearTimeout(saveKineticTimer);
     }
@@ -598,6 +629,8 @@ watch([syncOffsetMs, bgmMood, enableSfx, subtitleTextColor, subtitleHighlightCol
                     sync_offset_ms: syncOffsetMs.value,
                     bgm_mood: bgmMood.value,
                     enable_sfx: enableSfx.value,
+                    fusion_mode: fusionMode.value,
+                    secondary_style: secondaryStyle.value,
                     kinetic_config: kineticConfig.value,
                     stickman_config: stickmanConfig.value,
                 },
@@ -944,6 +977,41 @@ onBeforeUnmount(() => {
                         :placeholder="t('motion.director_note_placeholder')"
                         class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
                     />
+                </div>
+
+                <div class="rounded-xl border border-indigo-400/25 bg-slate-950/60 p-3.5 space-y-2.5">
+                    <div class="flex items-center justify-between">
+                        <span class="text-xs font-semibold text-indigo-300">Kombinasi Style (Hybrid Fusion)</span>
+                        <span class="text-[10px] text-slate-400">Aktif langsung di Pratinjau &amp; Render</span>
+                    </div>
+                    <div class="grid gap-2.5 sm:grid-cols-2">
+                        <div>
+                            <label class="mb-1 block text-[11px] text-slate-400">Mode Kombinasi</label>
+                            <select
+                                v-model="fusionMode"
+                                class="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+                            >
+                                <option value="none">Satu Gaya Fokus</option>
+                                <option value="alternate">Campur Bergantian per Adegan</option>
+                                <option value="kinetic_overlay">Tambah Overlay Kata Kunci Kinetic</option>
+                            </select>
+                        </div>
+                        <div v-if="fusionMode === 'alternate'">
+                            <label class="mb-1 block text-[11px] text-slate-400">Kombinasi dengan Style ke-2</label>
+                            <select
+                                v-model="secondaryStyle"
+                                class="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-100"
+                            >
+                                <option
+                                    v-for="opt in fusionStyleOptions.filter((o) => o.key !== rendererKey)"
+                                    :key="opt.key"
+                                    :value="opt.key"
+                                >
+                                    {{ opt.label }}
+                                </option>
+                            </select>
+                        </div>
+                    </div>
                 </div>
 
                 <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-3.5 space-y-2.5">

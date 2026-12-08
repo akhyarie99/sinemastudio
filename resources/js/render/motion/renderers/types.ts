@@ -215,6 +215,7 @@ export interface MotionScene {
     id: string;
     start_ms: number;
     duration_ms: number;
+    style?: string;
     title_big: string;
     title_small: string;
     narration: string;
@@ -231,9 +232,13 @@ export interface MotionScene {
     transition_in: string;
 }
 
+export type MotionFusionMode = 'none' | 'alternate' | 'kinetic_overlay';
+
 export interface MotionPlanData {
     version: number;
     style: string;
+    secondary_style?: string | null;
+    fusion_mode?: MotionFusionMode;
     orientation: '9:16' | '16:9';
     fps: number;
     palette: MotionPalette;

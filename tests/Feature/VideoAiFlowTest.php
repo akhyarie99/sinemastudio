@@ -222,4 +222,13 @@ it('executes Video AI core flow: angles -> 10m script (16 scenes x 4 shots) -> D
     expect($disp)->toContain('Adegan_1_')
         ->and($disp)->toContain('.wav')
         ->and($disp)->not->toContain('download.wav');
+
+    // Dual visual style fusion clears cached prompt_en and injects hybrid suffix
+    $secondaryStyle = \App\Models\VisualStyle::query()->where('id', '!=', $project->visual_style_id)->firstOrFail();
+    $this->actingAs($user)
+        ->patchJson("/api/projects/{$uuid}", [
+            'render_settings' => ['secondary_visual_style_id' => $secondaryStyle->id],
+        ])
+        ->assertOk();
+    expect($shot->fresh()->image_prompt_en)->toBeNull();
 });

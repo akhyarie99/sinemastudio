@@ -15,6 +15,9 @@ interface StoryboardProjectProp {
     aspect_ratio: string;
     visual_style_id: number | null;
     voice_id: number | null;
+    render_settings?: {
+        secondary_visual_style_id?: number | null;
+    } | null;
     voice_style_note: string | null;
     character_dna: Record<string, string> | null;
     seo: {
@@ -78,6 +81,7 @@ const dnaFile = ref<File | null>(null);
 const savingDna = ref(false);
 
 const selectedStyleId = ref<number | null>(props.project.visual_style_id);
+const selectedSecondaryStyleId = ref<number | null>(props.project.render_settings?.secondary_visual_style_id ?? null);
 const selectedVoiceId = ref<number | null>(props.project.voice_id);
 
 // Image-to-Video modal state
@@ -182,6 +186,10 @@ async function updateProjectSettings(): Promise<void> {
         visual_style_id: selectedStyleId.value,
         voice_id: selectedVoiceId.value,
         aspect_ratio: batchAspect.value,
+        render_settings: {
+            ...(props.project.render_settings ?? {}),
+            secondary_visual_style_id: selectedSecondaryStyleId.value,
+        },
     });
 }
 
@@ -410,6 +418,23 @@ onBeforeUnmount(() => {
                         @change="updateProjectSettings"
                     >
                         <option v-for="st in visualStyles" :key="st.id" :value="st.id">{{ st.name }}</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="mb-1 block text-xs font-semibold text-indigo-300">Kombinasi Gaya ke-2 (Opsional • Hybrid Fusion)</label>
+                    <select
+                        v-model="selectedSecondaryStyleId"
+                        class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                        @change="updateProjectSettings"
+                    >
+                        <option :value="null">Tanpa Kombinasi (1 Gaya Utama)</option>
+                        <option
+                            v-for="st in visualStyles.filter((v) => v.id !== selectedStyleId)"
+                            :key="st.id"
+                            :value="st.id"
+                        >
+                            + {{ st.name }}
+                        </option>
                     </select>
                 </div>
                 <div>

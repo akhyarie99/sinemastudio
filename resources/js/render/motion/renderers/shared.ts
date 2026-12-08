@@ -515,6 +515,13 @@ export function drawMotionFaceFeatures(
         ctx.arc(faceOffsetX - headR * 0.24, eyeY, eyeR, 0, Math.PI * 2);
         ctx.arc(faceOffsetX + headR * 0.28, eyeY, eyeR, 0, Math.PI * 2);
         ctx.fill();
+        // Glossy life-like sparkle in eyes
+        ctx.fillStyle = '#FFFFFF';
+        ctx.beginPath();
+        ctx.arc(faceOffsetX - headR * 0.24 - eyeR * 0.25, eyeY - eyeR * 0.28, Math.max(1, eyeR * 0.32), 0, Math.PI * 2);
+        ctx.arc(faceOffsetX + headR * 0.28 - eyeR * 0.25, eyeY - eyeR * 0.28, Math.max(1, eyeR * 0.32), 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = ink;
     }
 
     ctx.beginPath();
@@ -546,7 +553,14 @@ export function drawMotionFaceFeatures(
     ctx.beginPath();
     ctx.lineWidth = Math.max(2, unit * 0.058);
     if (expression === 'senang') {
-        ctx.arc(faceOffsetX, mouthY - headR * 0.12, headR * 0.28, 0.1 * Math.PI, 0.9 * Math.PI);
+        if (talkOpen > 0.45) {
+            ctx.fillStyle = ink;
+            ctx.arc(faceOffsetX, mouthY - headR * 0.08, headR * 0.24, 0, Math.PI);
+            ctx.closePath();
+            ctx.fill();
+        } else {
+            ctx.arc(faceOffsetX, mouthY - headR * 0.12, headR * 0.28, 0.1 * Math.PI, 0.9 * Math.PI);
+        }
     } else if (expression === 'sedih') {
         ctx.arc(faceOffsetX, mouthY + headR * 0.2, headR * 0.24, 1.15 * Math.PI, 1.85 * Math.PI);
     } else if (expression === 'kaget') {
@@ -637,6 +651,20 @@ export function drawStoryAtmosphere(
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
+    // Subtle cinematic light beam rays (nocturnal spotlight or warm sunbeams)
+    const beamX = isNight ? w * (0.28 + 0.42 * (sceneIdx % 2)) : w * 0.82;
+    const beamGrad = ctx.createLinearGradient(beamX, 0, w * 0.5, h * 0.8);
+    beamGrad.addColorStop(0, isNight ? 'rgba(147, 197, 253, 0.14)' : 'rgba(254, 240, 138, 0.16)');
+    beamGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = beamGrad;
+    ctx.beginPath();
+    ctx.moveTo(beamX - w * 0.06, 0);
+    ctx.lineTo(beamX + w * 0.12, 0);
+    ctx.lineTo(w * 0.78, h * 0.85);
+    ctx.lineTo(w * 0.22, h * 0.85);
+    ctx.closePath();
+    ctx.fill();
+
     // Floating dust motes / fireflies for living world atmosphere
     const moteCount = isNight || isOutdoor ? 10 : 6;
     ctx.fillStyle = isNight ? '#FDE68A' : palette.accent || '#F59E0B';
@@ -692,4 +720,94 @@ export function resolveStoryPalette(plan: MotionPlanData): MotionPalette {
 
     const idx = hashString(`${plan.style}|${firstText}`) % STORY_FALLBACK_PALETTES.length;
     return STORY_FALLBACK_PALETTES[idx];
+}
+
+export function resolveSceneStyleForFusion(
+    plan: MotionPlanData,
+    scene: MotionScene,
+    sceneIdx: number,
+): string {
+    if (scene.style && scene.style.trim() !== '') {
+        return scene.style;
+    }
+    const primary = plan.style || 'stickman';
+    const secondary = plan.secondary_style;
+    const mode = plan.fusion_mode ?? 'none';
+
+    if (mode !== 'alternate' || !secondary || secondary === primary) {
+        return primary;
+    }
+
+    const lower = (scene.narration || '').toLowerCase();
+    if (secondary === 'kinetic') {
+        if (Boolean(scene.title_big) || /!|\?|ternyata|fakta|rahasia|ingat|penting/.test(lower) || sceneIdx % 3 === 1) {
+            return 'kinetic';
+        }
+        return primary;
+    }
+
+    if (secondary === 'map') {
+        if (/peta|kota|desa|negeri|perjalanan|jalan|jejak|hutan|dunia/.test(lower) || sceneIdx % 3 === 1) {
+            return 'map';
+        }
+        return primary;
+    }
+
+    return sceneIdx % 2 === 1 ? secondary : primary;
+}
+
+const STOP_ACCENT_WORDS = new Set([
+    'yang', 'dan', 'di', 'ke', 'dari', 'untuk', 'pada', 'dengan', 'ini', 'itu',
+    'adalah', 'atau', 'akan', 'juga', 'saat', 'ketika', 'mereka', 'kami', 'kita',
+    'anda', 'kamu', 'tidak', 'bukan', 'harus', 'bisa', 'sudah', 'telah', 'sangat',
+    'suatu', 'pernah', 'sebuah', 'seorang', 'dalam', 'antara', 'lalu', 'kemudian', 'sambil',
+]);
+
+export function drawKineticKeywordAccentOverlay(
+    ctx: CanvasRenderingContext2D,
+    t: number,
+    scene: MotionScene,
+    palette: MotionPalette,
+    w: number,
+    h: number,
+): void {
+    const words = (scene.narration || '')
+        .replace(/[^a-zA-Z0-9\s-]/g, ' ')
+        .split(/\s+/)
+        .filter((wStr) => wStr.length >= 5 && !STOP_ACCENT_WORDS.has(wStr.toLowerCase()));
+
+    const keyword = (words[words.length - 1] || words[0] || scene.title_big || '').toUpperCase();
+    if (!keyword) {
+        return;
+    }
+
+    const pop = easeOutCubic(Math.min(1, t / 0.28));
+    const scale = 0.7 + 0.3 * pop;
+    const fontSize = Math.round(Math.min(w, h) * 0.062);
+
+    ctx.save();
+    ctx.globalAlpha = pop * 0.94;
+    ctx.translate(w * 0.5, scene.title_big ? h * 0.165 : h * 0.12);
+    ctx.rotate(-0.03);
+    ctx.scale(scale, scale);
+    ctx.font = `900 ${fontSize}px "Plus Jakarta Sans", system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    const padX = Math.round(fontSize * 0.52);
+    const padY = Math.round(fontSize * 0.3);
+    const metricsW = ctx.measureText(keyword).width + padX * 2;
+    const boxH = fontSize + padY * 1.4;
+
+    ctx.fillStyle = palette.accent || '#F59E0B';
+    ctx.strokeStyle = palette.ink || '#0F172A';
+    ctx.lineWidth = Math.max(3, fontSize * 0.09);
+    ctx.beginPath();
+    ctx.roundRect(-metricsW / 2, -boxH / 2, metricsW, boxH, 12);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#0F172A';
+    ctx.fillText(keyword, 0, 1);
+    ctx.restore();
 }

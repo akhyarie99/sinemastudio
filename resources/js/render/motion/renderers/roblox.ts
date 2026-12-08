@@ -12,6 +12,7 @@ import {
     resolveStoryPalette,
     type ResolvedActorState,
 } from '@/render/motion/renderers/shared';
+import { renderRoblox3dToCanvas } from '@/render/motion/renderers/roblox3d';
 import { drawBackdrop, drawSceneObject } from '@/render/motion/renderers/stickman';
 import type { MotionDrawFn, MotionPalette, MotionScene } from '@/render/motion/renderers/types';
 
@@ -193,7 +194,6 @@ function drawRobloxBlockyActor(
 
 export const drawRobloxScene: MotionDrawFn = (ctx, t, scene, plan, w, h) => {
     const palette = resolveStoryPalette(plan);
-
     const { camZoom, camPanX, camPanY, scrollX, followCam, transX, transProgress, effectiveTransition, sceneIdx } = computeCameraFrame(
         scene,
         plan,
@@ -203,8 +203,23 @@ export const drawRobloxScene: MotionDrawFn = (ctx, t, scene, plan, w, h) => {
         1,
     );
 
-    const floorY = h * 0.77;
     const preset = scene.background?.preset ?? 'taman';
+
+    // Use real WebGL Three.js 3D Roblox renderer when supported by browser/GPU; falls back to 2D Canvas cleanly in Node/Vitest.
+    if (renderRoblox3dToCanvas(ctx, t, scene, plan, w, h)) {
+        drawStoryAtmosphere(ctx, preset, palette, t, w, h, sceneIdx);
+        drawComicTitleBanner(ctx, scene, palette, t, w, h);
+        if (effectiveTransition === 'fade' && transProgress < 1) {
+            ctx.save();
+            ctx.fillStyle = palette.bg;
+            ctx.globalAlpha = (1 - transProgress) * 0.35;
+            ctx.fillRect(0, 0, w, h);
+            ctx.restore();
+        }
+        return;
+    }
+
+    const floorY = h * 0.77;
 
     ctx.save();
     ctx.translate(w / 2 + camPanX + transX, h / 2 + camPanY);

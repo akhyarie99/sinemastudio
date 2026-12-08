@@ -235,7 +235,18 @@ final class ProjectController extends Controller
             'render_settings' => ['sometimes', 'nullable', 'array'],
         ]);
 
+        $styleChanged = array_key_exists('visual_style_id', $validated) && (int) $validated['visual_style_id'] !== (int) $project->visual_style_id;
+        $secondaryBefore = $project->render_settings['secondary_visual_style_id'] ?? null;
+
         $project->fill($validated)->save();
+
+        $secondaryAfter = $project->render_settings['secondary_visual_style_id'] ?? null;
+        if ($styleChanged || $secondaryBefore !== $secondaryAfter) {
+            $sceneIds = $project->scenes()->pluck('id');
+            if ($sceneIds->isNotEmpty()) {
+                \App\Models\Shot::query()->whereIn('scene_id', $sceneIds)->update(['image_prompt_en' => null]);
+            }
+        }
 
         return response()->json(['project' => $project->fresh()]);
     }

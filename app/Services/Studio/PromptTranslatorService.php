@@ -9,6 +9,7 @@ use App\Models\Project;
 use App\Models\Shot;
 use App\Models\User;
 use App\Models\UserApiKey;
+use App\Models\VisualStyle;
 use App\Providers\Ai\Contracts\TextProvider;
 use App\Services\Keys\KeyPool;
 
@@ -30,6 +31,14 @@ final class PromptTranslatorService
         $styleSuffix = $project->visualStyle !== null
             ? $project->visualStyle->prompt_suffix
             : 'documentary cinematic photograph, 35mm film look, dramatic lighting, sharp realistic detail, wide cinematic composition';
+
+        $secondaryStyleId = $project->render_settings['secondary_visual_style_id'] ?? null;
+        if (is_numeric($secondaryStyleId) && (int) $secondaryStyleId > 0 && (int) $secondaryStyleId !== (int) $project->visual_style_id) {
+            $secondary = VisualStyle::query()->find((int) $secondaryStyleId);
+            if ($secondary !== null && trim($secondary->prompt_suffix) !== '') {
+                $styleSuffix = "Hybrid artistic fusion combining ({$styleSuffix}) WITH ({$secondary->prompt_suffix})";
+            }
+        }
 
         $lockBlock = is_array($project->character_dna)
             ? $this->characterDnaService->buildLockBlock($project->character_dna)

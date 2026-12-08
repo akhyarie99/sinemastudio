@@ -341,4 +341,56 @@ describe('motion renderer registry', () => {
         const { DEFAULT_SUBTITLE_STYLE } = await import('@/render/subtitles');
         expect(DEFAULT_SUBTITLE_STYLE.box).toBeNull();
     });
+
+    it('resolves Motion Multi-Style Fusion (alternate & kinetic_overlay) cleanly', async () => {
+        const { resolveSceneStyleForFusion, drawKineticKeywordAccentOverlay } = await import(
+            '@/render/motion/renderers/shared'
+        );
+        const plan: MotionPlanData = {
+            version: 1,
+            style: 'roblox_blocky',
+            secondary_style: 'kinetic',
+            fusion_mode: 'alternate',
+            orientation: '9:16',
+            fps: 30,
+            palette: { bg: '#0F172A', accent: '#F59E0B', ink: '#FFFFFF' },
+            scenes: [
+                {
+                    id: 's1',
+                    start_ms: 0,
+                    duration_ms: 4000,
+                    title_big: '',
+                    title_small: '',
+                    narration: 'Dia berjalan menyusuri lorong gelap dengan senter.',
+                    subtitle: 'Lorong gelap',
+                    background: { preset: 'langit_malam', variant: 1 },
+                    actors: [],
+                    objects: [],
+                    camera: { move: 'zoom_in_pelan' },
+                    transition_in: 'fade',
+                },
+                {
+                    id: 's2',
+                    start_ms: 4000,
+                    duration_ms: 4000,
+                    title_big: '',
+                    title_small: '',
+                    narration: 'Ternyata ada rahasia mengejutkan di balik pintu biru!',
+                    subtitle: 'Rahasia pintu biru!',
+                    background: { preset: 'ruang_tamu', variant: 2 },
+                    actors: [],
+                    objects: [],
+                    camera: { move: 'zoom_out' },
+                    transition_in: 'slide',
+                },
+            ],
+        };
+
+        expect(resolveSceneStyleForFusion(plan, plan.scenes[0], 0)).toBe('roblox_blocky');
+        expect(resolveSceneStyleForFusion(plan, plan.scenes[1], 1)).toBe('kinetic');
+
+        const ctx = createMockCanvasContext();
+        drawKineticKeywordAccentOverlay(ctx, 0.2, plan.scenes[0], plan.palette, 720, 1280);
+        expect(ctx.fillText).toHaveBeenCalled();
+    });
 });

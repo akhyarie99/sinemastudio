@@ -129,7 +129,7 @@ final class MotionPlanSanitizer
     ): array {
         $fixes = [];
 
-        $allowedRoot = ['version', 'style', 'orientation', 'fps', 'palette', 'scenes'];
+        $allowedRoot = ['version', 'style', 'secondary_style', 'fusion_mode', 'orientation', 'fps', 'palette', 'scenes'];
         foreach (array_keys($raw) as $key) {
             if (! in_array($key, $allowedRoot, true)) {
                 $fixes[] = "Properti asing '{$key}' dihapus";
@@ -281,7 +281,7 @@ final class MotionPlanSanitizer
                 $fixes[] = "Menambahkan aktor otomatis untuk adegan {$sceneId}";
             }
 
-            $scenes[] = [
+            $sceneEntry = [
                 'id' => $sceneId,
                 'start_ms' => $cursorMs,
                 'duration_ms' => $durationMs,
@@ -300,6 +300,10 @@ final class MotionPlanSanitizer
                     ? (string) $scene['transition_in']
                     : 'fade',
             ];
+            if (is_string($scene['style'] ?? null) && trim($scene['style']) !== '') {
+                $sceneEntry['style'] = trim($scene['style']);
+            }
+            $scenes[] = $sceneEntry;
 
             $cursorMs += $durationMs;
         }
@@ -319,6 +323,12 @@ final class MotionPlanSanitizer
             'palette' => $palette,
             'scenes' => $scenes,
         ];
+        if (is_string($raw['secondary_style'] ?? null) && trim($raw['secondary_style']) !== '') {
+            $plan['secondary_style'] = trim($raw['secondary_style']);
+        }
+        if (in_array($raw['fusion_mode'] ?? '', ['none', 'alternate', 'kinetic_overlay'], true)) {
+            $plan['fusion_mode'] = (string) $raw['fusion_mode'];
+        }
 
         $check = $this->validator->validate($plan, self::schema());
         if (! $check['valid']) {

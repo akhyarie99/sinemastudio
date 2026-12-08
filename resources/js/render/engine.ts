@@ -2,7 +2,17 @@ import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
 import { mixProjectAudio } from '@/render/audioMix';
 import { getMotionRenderer } from '@/render/motion/renderers';
 import { buildMotionSfxEvents, type MotionBgmMood } from '@/render/motion/audioFx';
-import type { KineticStyleConfig, MotionPlanData, StickmanStyleConfig } from '@/render/motion/renderers/types';
+import {
+    drawKineticKeywordAccentOverlay,
+    resolveSceneStyleForFusion,
+    resolveStoryPalette,
+} from '@/render/motion/renderers/shared';
+import type {
+    KineticStyleConfig,
+    MotionFusionMode,
+    MotionPlanData,
+    StickmanStyleConfig,
+} from '@/render/motion/renderers/types';
 import {
     DEFAULT_SUBTITLE_STYLE,
     drawSubtitle,
@@ -314,6 +324,8 @@ export interface MotionRenderOptions {
     subtitleStyle?: SubtitleCanvasStyle;
     kineticConfig?: KineticStyleConfig;
     stickmanConfig?: StickmanStyleConfig;
+    secondaryStyle?: string | null;
+    fusionMode?: MotionFusionMode;
     bgmMood?: MotionBgmMood;
     bgmUrl?: string | null;
     enableSfx?: boolean;
@@ -373,17 +385,18 @@ export async function renderMotionToMp4(options: MotionRenderOptions): Promise<B
             ...plan,
             ...(options.kineticConfig ? { kinetic: options.kineticConfig } : {}),
             ...(options.stickmanConfig ? { stickman: options.stickmanConfig } : {}),
+            ...(options.secondaryStyle !== undefined ? { secondary_style: options.secondaryStyle } : {}),
+            ...(options.fusionMode !== undefined ? { fusion_mode: options.fusionMode } : {}),
         };
-        const renderer = getMotionRenderer(renderPlan.style);
-        const maxCharsPerLine = isPortrait ? 28 : 42;
         const subChunks = options.showSubtitle
             ? renderPlan.scenes.flatMap((scene) =>
-                  splitIntoSubtitleChunks(scene.narration || scene.subtitle || '', scene.duration_ms, scene.start_ms, maxCharsPerLine, 2),
+                  splitIntoSubtitleChunks(scene.narration || scene.subtitle || '', scene.duration_ms, scene.start_ms, isPortrait ? 28 : 42, 2),
               )
             : [];
         const subStyle = options.subtitleStyle ?? DEFAULT_SUBTITLE_STYLE;
 
         const syncOffsetMs = options.syncOffsetMs ?? 0;
+        const storyPalette = resolveStoryPalette(renderPlan);
 
         return await encodeWithHardwareAndSoftwareFallback({
             width,
@@ -397,12 +410,17 @@ export async function renderMotionToMp4(options: MotionRenderOptions): Promise<B
             renderFrame: (ctx, frameIdx, w, h) => {
                 const rawTimeMs = (frameIdx / fps) * 1000;
                 const timeMs = Math.max(0, Math.min(totalMs, rawTimeMs + syncOffsetMs));
-                const scene =
-                    renderPlan.scenes.find((s) => timeMs >= s.start_ms && timeMs < s.start_ms + s.duration_ms) ??
-                    renderPlan.scenes[renderPlan.scenes.length - 1];
+                const sceneIndex = renderPlan.scenes.findIndex((s) => timeMs >= s.start_ms && timeMs < s.start_ms + s.duration_ms);
+                const resolvedIdx = sceneIndex >= 0 ? sceneIndex : Math.max(0, renderPlan.scenes.length - 1);
+                const scene = renderPlan.scenes[resolvedIdx];
 
                 const localSec = Math.max(0, (timeMs - scene.start_ms) / 1000);
-                renderer(ctx, localSec, scene, renderPlan, w, h);
+                const activeStyle = resolveSceneStyleForFusion(renderPlan, scene, resolvedIdx);
+                getMotionRenderer(activeStyle)(ctx, localSec, scene, renderPlan, w, h);
+
+                if (renderPlan.fusion_mode === 'kinetic_overlay' && activeStyle !== 'kinetic') {
+                    drawKineticKeywordAccentOverlay(ctx, localSec, scene, storyPalette, w, h);
+                }
 
                 if (options.showSubtitle) {
                     const activeChunk = subChunks.find((c) => timeMs >= c.startMs && timeMs < c.endMs) ?? null;
