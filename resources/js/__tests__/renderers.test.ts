@@ -19,6 +19,7 @@ function createMockCanvasContext(): CanvasRenderingContext2D {
         font: '',
         textAlign: 'center',
         textBaseline: 'middle',
+        direction: 'ltr',
         globalAlpha: 1,
         shadowColor: '',
         shadowBlur: 0,
@@ -392,5 +393,18 @@ describe('motion renderer registry', () => {
         const ctx = createMockCanvasContext();
         drawKineticKeywordAccentOverlay(ctx, 0.2, plan.scenes[0], plan.palette, 720, 1280);
         expect(ctx.fillText).toHaveBeenCalled();
+
+        // Arabic RTL kinetic keyword & RTL subtitle rendering
+        const { drawSubtitle, DEFAULT_SUBTITLE_STYLE, splitIntoSubtitleChunks } = await import('@/render/subtitles');
+        const arabicScene = {
+            ...plan.scenes[0],
+            narration: 'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ',
+        };
+        drawKineticKeywordAccentOverlay(ctx, 0.25, arabicScene, plan.palette, 720, 1280);
+        expect(ctx.fillText).toHaveBeenCalled();
+
+        const arChunks = splitIntoSubtitleChunks(arabicScene.narration, 4000, 0, 30, 2);
+        drawSubtitle(ctx, 720, 1280, arChunks[0], DEFAULT_SUBTITLE_STYLE, 'bottom', 'medium', 0.5);
+        expect((ctx as unknown as { direction?: string }).direction).toBe('rtl');
     });
 });

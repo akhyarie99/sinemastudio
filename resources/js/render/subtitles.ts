@@ -204,11 +204,15 @@ export function drawSubtitle(
     lines.forEach((line, idx) => {
         const y = startY + idx * lineHeight;
         const lineWords = line.split(' ');
+        const isRtl = /[\u0600-\u06FF]/.test(line);
+        if ('direction' in ctx) {
+            ctx.direction = isRtl ? 'rtl' : 'ltr';
+        }
 
         if (style.highlightWord && activeWordIndex >= wordOffset && activeWordIndex < wordOffset + lineWords.length) {
             const totalW = ctx.measureText(line).width;
-            let xCursor = centerX - totalW / 2;
-            ctx.textAlign = 'left';
+            let xCursor = isRtl ? centerX + totalW / 2 : centerX - totalW / 2;
+            ctx.textAlign = isRtl ? 'right' : 'left';
 
             lineWords.forEach((word, wIdx) => {
                 const text = wIdx < lineWords.length - 1 ? `${word} ` : word;
@@ -221,7 +225,8 @@ export function drawSubtitle(
                     ctx.strokeText(text, xCursor, y);
                 }
                 ctx.fillText(text, xCursor, y);
-                xCursor += ctx.measureText(text).width;
+                const adv = ctx.measureText(text).width;
+                xCursor += isRtl ? -adv : adv;
             });
             ctx.textAlign = 'center';
         } else {

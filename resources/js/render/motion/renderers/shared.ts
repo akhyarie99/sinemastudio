@@ -772,7 +772,7 @@ export function drawKineticKeywordAccentOverlay(
     h: number,
 ): void {
     const words = (scene.narration || '')
-        .replace(/[^a-zA-Z0-9\s-]/g, ' ')
+        .replace(/[^\p{L}\p{M}\p{N}\s-]/gu, ' ')
         .split(/\s+/)
         .filter((wStr) => wStr.length >= 5 && !STOP_ACCENT_WORDS.has(wStr.toLowerCase()));
 
@@ -781,11 +781,15 @@ export function drawKineticKeywordAccentOverlay(
         return;
     }
 
+    const isRtl = /[\u0600-\u06FF]/.test(keyword);
     const pop = easeOutCubic(Math.min(1, t / 0.28));
     const scale = 0.7 + 0.3 * pop;
     const fontSize = Math.round(Math.min(w, h) * 0.062);
 
     ctx.save();
+    if ('direction' in ctx) {
+        ctx.direction = isRtl ? 'rtl' : 'ltr';
+    }
     ctx.globalAlpha = pop * 0.94;
     ctx.translate(w * 0.5, scene.title_big ? h * 0.165 : h * 0.12);
     ctx.rotate(-0.03);

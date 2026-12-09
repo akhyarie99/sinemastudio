@@ -10,6 +10,7 @@ use App\Models\Asset;
 use App\Models\Project;
 use App\Models\User;
 use App\Models\Voice;
+use App\Services\Studio\ArabicTashkeelService;
 use App\Services\Studio\AssetService;
 use App\Services\Voice\VoiceStudioService;
 use Illuminate\Http\JsonResponse;
@@ -120,5 +121,20 @@ final class VoiceStudioController extends Controller
         );
 
         return response()->json(['job' => $job], 202);
+    }
+
+    public function vocalizeArabic(Request $request, ArabicTashkeelService $tashkeel): JsonResponse
+    {
+        /** @var array{text: string} $validated */
+        $validated = $request->validate([
+            'text' => ['required', 'string', 'min:2', 'max:15000'],
+        ]);
+
+        /** @var User $user */
+        $user = $request->user();
+
+        return response()->json([
+            'vocalized_text' => $tashkeel->vocalize($user, $validated['text']),
+        ]);
     }
 }

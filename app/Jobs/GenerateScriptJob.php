@@ -14,6 +14,7 @@ use App\Models\Shot;
 use App\Models\UserApiKey;
 use App\Providers\Ai\Contracts\TextProvider;
 use App\Services\Keys\KeyPool;
+use App\Services\Studio\ArabicTashkeelService;
 use App\Services\Studio\StudioScriptService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -78,8 +79,11 @@ final class GenerateScriptJob implements ShouldQueue
                 $to = min($totalScenes, $from + $batchSize - 1);
                 $expectedCount = ($to - $from) + 1;
 
+                $arabicRule = ArabicTashkeelService::promptInstruction($project->language_code, $nicheName.' '.$angle['title']);
+
                 $system = "Penulis naskah dokumenter YouTube. Niche: {$nicheName}. {$nichePrompt} Gaya visual: {$styleName}. "
                     ."Judul terpilih: {$angle['title']}. Sudut pandang: {$angle['perspective']}. Hook: {$angle['hook']}. "
+                    .$arabicRule
                     ."Durasi total: {$minutes} menit → {$totalScenes} adegan, ±{$wordsPerScene} kata narasi/adegan. "
                     .'Aturan: adegan 1 memakai hook; tiap adegan membahas subtopik BERBEDA (tanpa pengulangan atau judul duplikat); '
                     .'transisi mengalir; adegan terakhir berisi penutup + ajakan like/subscribe singkat. '

@@ -12,6 +12,7 @@ use App\Models\Project;
 use App\Models\UserApiKey;
 use App\Providers\Ai\Contracts\TextProvider;
 use App\Services\Keys\KeyPool;
+use App\Services\Studio\ArabicTashkeelService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -56,9 +57,11 @@ final class GenerateVoiceScriptJob implements ShouldQueue
             $tone = trim((string) ($job->payload['tone'] ?? ''));
 
             $toneInstruction = $tone !== '' ? "Gaya/nuansa cerita: {$tone}. " : '';
+            $arabicRule = ArabicTashkeelService::promptInstruction($project->language_code, $idea.' '.$tone);
 
             $system = 'Kamu penulis naskah narasi voice over profesional. '
                 .$toneInstruction
+                .$arabicRule
                 .'Tulis narasi cerita yang mengalir alami, ekspresif saat dibacakan, dan TANPA label adegan, tanpa heading, tanpa nomor babak, dan tanpa catatan visual. '
                 ."Panjang naskah harus mendekati {$targetWords} kata agar durasi bacanya sekitar {$minutes} menit.";
 

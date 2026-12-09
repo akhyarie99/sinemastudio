@@ -104,10 +104,16 @@ export const api = {
         return data;
     },
 
-    async generateMotionScript(projectUuid: string, idea: string, durationMinutes: number): Promise<{ job: { uuid: string } }> {
+    async generateMotionScript(
+        projectUuid: string,
+        idea: string,
+        durationMinutes: number,
+        languageCode?: string,
+    ): Promise<{ job: { uuid: string } }> {
         const { data } = await http.post(`/api/projects/${projectUuid}/motion/script`, {
             idea,
             duration_minutes: durationMinutes,
+            ...(languageCode ? { language_code: languageCode } : {}),
         });
         return data;
     },
@@ -145,6 +151,11 @@ export const api = {
             voice_id: voiceId,
             style_note: styleNote || null,
         });
+        return data;
+    },
+
+    async vocalizeArabicText(text: string): Promise<{ vocalized_text: string }> {
+        const { data } = await http.post<{ vocalized_text: string }>('/api/tools/arabic-harakat', { text });
         return data;
     },
 

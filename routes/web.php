@@ -186,6 +186,8 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
                 ->name('api.voice.script');
             Route::post('/projects/{project}/voice/audio', [VoiceStudioController::class, 'generateAudio'])
                 ->name('api.voice.audio');
+            Route::post('/tools/arabic-harakat', [VoiceStudioController::class, 'vocalizeArabic'])
+                ->name('api.tools.arabic_harakat');
 
             Route::post('/projects/{project}/visualizer/sync', [VisualizerController::class, 'syncLyrics'])
                 ->name('api.visualizer.sync');

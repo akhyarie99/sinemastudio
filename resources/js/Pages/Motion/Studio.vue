@@ -32,6 +32,7 @@ import { useCatalogStore } from '@/stores/catalog';
 interface ProjectProp {
     uuid: string;
     title: string;
+    language_code?: string;
     aspect_ratio: '9:16' | '16:9';
     voice_id: number | null;
     voice_style_note: string | null;
@@ -70,7 +71,9 @@ const catalogStore = useCatalogStore();
 const mode = ref<'idea' | 'own'>('idea');
 const idea = ref('');
 const durationMinutes = ref<number>(1);
+const languageCode = ref<string>(props.project.language_code || 'id');
 const scriptText = ref(props.project.render_settings?.motion_script ?? '');
+const hasArabicText = computed(() => /[\u0600-\u06FF]/.test(scriptText.value));
 const selectedVoiceId = ref<number | null>(props.project.voice_id);
 const styleNote = ref(props.project.voice_style_note ?? '');
 const orientation = ref<'9:16' | '16:9'>(props.project.aspect_ratio === '16:9' ? '16:9' : '9:16');
@@ -268,7 +271,7 @@ const plan = ref<MotionPlanData>(
     },
 );
 
-const busy = ref<'script' | 'voice' | 'plan' | 'render' | null>(null);
+const busy = ref<'script' | 'voice' | 'harakat' | 'plan' | 'render' | null>(null);
 const renderPercent = ref(0);
 const errorMessage = ref<string | null>(null);
 const jsonEditorOpen = ref(false);
@@ -281,13 +284,25 @@ const wordCount = computed(() => {
 const estimatedMinutes = computed(() => (wordCount.value / 127).toFixed(1));
 
 const motionVoicePresets = new Set(['Kore', 'Aoede', 'Leda', 'Zephyr', 'Charon', 'Orus', 'Puck', 'Fenrir']);
+const languages = computed(() => catalogStore.catalog?.languages ?? []);
 const voices = computed(() => catalogStore.catalog?.voices ?? []);
+const arabicVoices = computed(() => voices.value.filter((v) => v.category === 'Bahasa Arab & Murottal'));
 const kidsVoices = computed(() => voices.value.filter((v) => v.category === 'Cerita Anak'));
 const recommendedVoices = computed(() =>
-    voices.value.filter((v) => v.category !== 'Cerita Anak' && motionVoicePresets.has(v.provider_voice)),
+    voices.value.filter(
+        (v) =>
+            v.category !== 'Cerita Anak' &&
+            v.category !== 'Bahasa Arab & Murottal' &&
+            motionVoicePresets.has(v.provider_voice),
+    ),
 );
 const otherVoices = computed(() =>
-    voices.value.filter((v) => v.category !== 'Cerita Anak' && !motionVoicePresets.has(v.provider_voice)),
+    voices.value.filter(
+        (v) =>
+            v.category !== 'Cerita Anak' &&
+            v.category !== 'Bahasa Arab & Murottal' &&
+            !motionVoicePresets.has(v.provider_voice),
+    ),
 );
 
 // Canvas Preview State
@@ -445,10 +460,33 @@ async function handleGenerateScript(): Promise<void> {
     busy.value = 'script';
     errorMessage.value = null;
     try {
-        const { job } = await api.generateMotionScript(props.project.uuid, idea.value, durationMinutes.value);
+        const { job } = await api.generateMotionScript(
+            props.project.uuid,
+            idea.value,
+            durationMinutes.value,
+            languageCode.value,
+        );
         const res = await pollJob(job.uuid);
         if (res && typeof res.narration === 'string') {
             scriptText.value = res.narration;
+        }
+    } catch (err) {
+        errorMessage.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
+    } finally {
+        busy.value = null;
+    }
+}
+
+async function handleAddHarakat(): Promise<void> {
+    if (!scriptText.value.trim() || busy.value !== null) {
+        return;
+    }
+    busy.value = 'harakat';
+    errorMessage.value = null;
+    try {
+        const res = await api.vocalizeArabicText(scriptText.value);
+        if (res.vocalized_text) {
+            scriptText.value = res.vocalized_text;
         }
     } catch (err) {
         errorMessage.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
@@ -760,8 +798,18 @@ onBeforeUnmount(() => {
                 </div>
 
                 <div v-if="mode === 'idea'" class="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <label class="text-xs text-slate-400">{{ t('motion.idea_label') }}</label>
+                        <select
+                            v-model="languageCode"
+                            class="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-xs text-slate-200"
+                        >
+                            <option v-for="lang in languages" :key="lang.code" :value="lang.code">
+                                {{ lang.native_name }} ({{ lang.name }})
+                            </option>
+                        </select>
+                    </div>
                     <div>
-                        <label class="mb-1 block text-xs text-slate-400">{{ t('motion.idea_label') }}</label>
                         <input
                             v-model="idea"
                             type="text"
@@ -799,14 +847,26 @@ onBeforeUnmount(() => {
                 </div>
 
                 <div>
-                    <div class="mb-1 flex items-center justify-between text-xs">
+                    <div class="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs">
                         <label class="text-slate-400">{{ t('motion.script_label') }}</label>
-                        <span class="text-slate-400">
-                            {{ t('motion.word_counter', { words: wordCount, minutes: estimatedMinutes }) }}
-                        </span>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <button
+                                v-if="hasArabicText || languageCode === 'ar'"
+                                type="button"
+                                :disabled="busy !== null || !scriptText.trim()"
+                                class="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25 disabled:opacity-50"
+                                @click="handleAddHarakat"
+                            >
+                                {{ busy === 'harakat' ? 'Memberi Harakat...' : 'Beri Harakat Arab (Tashkeel)' }}
+                            </button>
+                            <span class="text-slate-400">
+                                {{ t('motion.word_counter', { words: wordCount, minutes: estimatedMinutes }) }}
+                            </span>
+                        </div>
                     </div>
                     <textarea
                         v-model="scriptText"
+                        :dir="hasArabicText || languageCode === 'ar' ? 'auto' : 'ltr'"
                         rows="5"
                         :placeholder="t('motion.script_placeholder')"
                         class="w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-xs leading-relaxed text-slate-100"
@@ -819,6 +879,11 @@ onBeforeUnmount(() => {
                         v-model="selectedVoiceId"
                         class="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100"
                     >
+                        <optgroup v-if="arabicVoices.length" label="Bahasa Arab &amp; Murottal">
+                            <option v-for="v in arabicVoices" :key="v.id" :value="v.id">
+                                {{ v.display_name }} • {{ v.persona }}
+                            </option>
+                        </optgroup>
                         <optgroup :label="t('motion.voice_group_kids')">
                             <option v-for="v in kidsVoices" :key="v.id" :value="v.id">
                                 {{ v.display_name }} • {{ v.persona }} ({{ v.category }})

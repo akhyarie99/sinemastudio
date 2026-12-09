@@ -31,6 +31,7 @@ use App\Providers\Ai\Contracts\TtsProvider;
 use App\Services\Keys\KeyPool;
 use App\Services\Motion\MotionPlanSanitizer;
 use App\Services\Render\RenderQuotaService;
+use App\Services\Studio\ArabicTashkeelService;
 use App\Services\Studio\AssetService;
 use App\Services\Studio\CharacterDnaService;
 use App\Services\Studio\ModerationService;
@@ -61,6 +62,7 @@ final class AutopilotRunnerService
         private readonly AutopilotNotificationService $notifications,
         private readonly RenderQuotaService $renderQuotaService,
         private readonly MotionPlanSanitizer $motionSanitizer,
+        private readonly ArabicTashkeelService $arabicTashkeel,
     ) {
     }
 
@@ -406,8 +408,10 @@ final class AutopilotRunnerService
                 'narration' => ['type' => 'string'],
             ],
         ];
+        $arabicRule = ArabicTashkeelService::promptInstruction($item->language_code, $item->topic.' '.$tone);
         $system = "Penulis naskah voice over berpengalaman. Bahasa: {$item->language_code}. "
             .($tone !== '' ? "Nuansa: {$tone}. " : '')
+            .$arabicRule
             ."Tulis narasi mengalir alami tanpa label adegan, target panjang ±{$targetWords} kata ({$minutes} menit).";
         $res = $this->keyPool->runWithRotation(
             $user,
@@ -417,6 +421,9 @@ final class AutopilotRunnerService
 
         $title = trim((string) ($res['title'] ?? $item->topic));
         $narration = trim((string) ($res['narration'] ?? ''));
+        if (ArabicTashkeelService::needsTashkeel($narration)) {
+            $narration = $this->arabicTashkeel->vocalize($user, $narration);
+        }
 
         $this->updateStep($item, 'Menyintesis audio VO (.WAV)...');
         $voice = Voice::query()->findOrFail((int) ($project->voice_id ?? Voice::query()->value('id')));
@@ -534,11 +541,13 @@ final class AutopilotRunnerService
         ];
         $nicheName = $project->niche !== null ? $project->niche->name : 'Umum';
         $styleName = $project->visualStyle !== null ? $project->visualStyle->name : 'Sinematik Realistis';
+        $arabicRule = ArabicTashkeelService::promptInstruction($project->language_code, $nicheName.' '.$item->topic);
         $scriptRes = $this->keyPool->runWithRotation(
             $user,
             ApiKeyProvider::Gemini,
             fn (UserApiKey $key): array => $this->textProvider->generateJson(
                 "Penulis naskah video pendek/dokumenter. Niche: {$nicheName}. Gaya visual: {$styleName}. "
+                .$arabicRule
                 ."Judul: {$project->title}. Buat tepat {$totalScenes} adegan (±{$wordsPerScene} kata/adegan) bahasa {$project->language_code}, "
                 .'setiap adegan WAJIB punya 4 shot dengan prompt gambar deskriptif.',
                 "Topik: {$item->topic}",
@@ -631,11 +640,12 @@ final class AutopilotRunnerService
                 'narration' => ['type' => 'string'],
             ],
         ];
+        $motionArabicRule = ArabicTashkeelService::promptInstruction($project->language_code, $item->topic);
         $res = $this->keyPool->runWithRotation(
             $user,
             ApiKeyProvider::Gemini,
             fn (UserApiKey $key): array => $this->textProvider->generateJson(
-                "Penulis naskah animasi Motion pendek bahasa {$project->language_code}. Target ±{$targetWords} kata.",
+                "Penulis naskah animasi Motion pendek bahasa {$project->language_code}. {$motionArabicRule}Target ±{$targetWords} kata.",
                 "Topik: {$item->topic}",
                 $scriptSchema,
                 $key,
@@ -643,6 +653,9 @@ final class AutopilotRunnerService
         );
         $title = trim((string) ($res['title'] ?? $item->topic));
         $narration = trim((string) ($res['narration'] ?? ''));
+        if (ArabicTashkeelService::needsTashkeel($narration)) {
+            $narration = $this->arabicTashkeel->vocalize($user, $narration);
+        }
 
         $this->updateStep($item, 'Membuat audio VO Motion (.WAV)...');
         $voice = Voice::query()->findOrFail((int) ($project->voice_id ?? Voice::query()->value('id')));

@@ -211,3 +211,31 @@ it('strips trailing C2PA/JUMBF metadata chunks from WAV TTS responses so chunk s
     expect($audio->bytes)->not->toContain('C2PA')
         ->and($audio->bytes)->not->toContain('XXXXXXXX');
 });
+
+it('detects unvocalized Arabic, injects Tashkeel instructions, and adds Harakat via API', function () {
+    $this->seed(DatabaseSeeder::class);
+
+    $service = \App\Services\Studio\ArabicTashkeelService::class;
+    expect($service::needsTashkeel('بسم الله الرحمن الرحيم الحمد لله رب العالمين'))->toBeTrue()
+        ->and($service::needsTashkeel('بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ'))->toBeFalse()
+        ->and($service::promptInstruction('ar', 'Kisah nabi'))->toContain('تشكيل');
+
+    Http::fake([
+        'https://generativelanguage.googleapis.com/v1beta/models?*' => Http::response(['models' => []], 200),
+        'https://generativelanguage.googleapis.com/v1beta/models/*:generateContent*' => Http::response([
+            'candidates' => [[
+                'content' => ['parts' => [['text' => json_encode([
+                    'vocalized_text' => 'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ',
+                ])]]],
+            ]],
+        ], 200),
+    ]);
+
+    $owner = User::factory()->create(['credit_balance' => 4]);
+    app(ApiKeyService::class)->store($owner, ApiKeyProvider::Gemini, ['api_key' => 'AIzaVoiceArabicKey0001']);
+
+    $this->actingAs($owner)
+        ->postJson('/api/tools/arabic-harakat', ['text' => 'بسم الله الرحمن الرحيم'])
+        ->assertOk()
+        ->assertJsonPath('vocalized_text', 'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ');
+});

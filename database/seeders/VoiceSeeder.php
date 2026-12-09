@@ -65,6 +65,11 @@ class VoiceSeeder extends Seeder
             ['dokter-vira', 'Dokter Vira', 'Edukator Kesehatan Jelas', 'Kesehatan & Sains', 'female', 'Sulafat', 'trustworthy, clear, empathetic Indonesian medical doctor explaining health tips simply'],
             ['prof-ardi', 'Prof. Ardi', 'Dosen Sains & Sejarah', 'Edukasi & Dokumenter', 'male', 'Rasalgethi', 'intellectual, calm, structured university professor breaking down complex history and science'],
             ['bella', 'Bella', 'Presenter Lifestyle Modern', 'Review & Kecantikan', 'female', 'Vindemiatrix', 'chic, polished, friendly modern presenter for beauty, lifestyle, and brand storytelling'],
+            // Bahasa Arab & Murottal (4)
+            ['syaikh-tariq', 'Syaikh Tariq (Arab Fasih & Murottal)', 'Khusyuk, Murottal & Hikmah Arab', 'Bahasa Arab & Murottal', 'male', 'Orus', 'deep, measured, fluent Classical Arabic Fusha and reverent murottal-style narrator with crisp articulation'],
+            ['ustadzah-maryam', 'Ustadzah Maryam (Bahasa Arab & Doa)', 'Lembut, Fasih & Edukasi Arab', 'Bahasa Arab & Murottal', 'female', 'Laomedeia', 'gentle, serene, fluent Arabic Fusha female narrator ideal for daily prayers, Islamic stories, and family guidance'],
+            ['faisal-ar', 'Faisal (Dokumenter & Berita Arab)', 'Tegas & Jelas (Arab Fusha)', 'Bahasa Arab & Murottal', 'male', 'Charon', 'authoritative, clear, broadcast-grade Arabic Fusha narrator for history and documentary storytelling'],
+            ['yasmin-ar', 'Yasmin (Kisah & Doa Anak Arab)', 'Ceria & Fasih (Arab Anak/Ibu)', 'Bahasa Arab & Murottal', 'female', 'Callirrhoe', 'bright, clear, warm Arabic Fusha female storyteller for kids prayers, morals, and bilingual Indo-Arabic tales'],
         ];
 
         foreach ($voices as $index => [$slug, $displayName, $persona, $category, $gender, $providerVoice, $stylePrompt]) {

@@ -57,11 +57,16 @@ final class MotionController extends Controller
     {
         Gate::authorize('update', $project);
 
-        /** @var array{idea: string, duration_minutes: float} $validated */
+        /** @var array{idea: string, duration_minutes: float, language_code?: string|null} $validated */
         $validated = $request->validate([
             'idea' => ['required', 'string', 'min:3', 'max:500'],
             'duration_minutes' => ['required', 'numeric', 'min:0.5', 'max:3'],
+            'language_code' => ['nullable', 'string', 'max:8'],
         ]);
+
+        if (! empty($validated['language_code'])) {
+            $project->forceFill(['language_code' => $validated['language_code']])->save();
+        }
 
         /** @var User $user */
         $user = $request->user();

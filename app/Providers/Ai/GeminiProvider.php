@@ -390,7 +390,7 @@ final class GeminiProvider implements TextProvider, TtsProvider
      */
     private function splitTextIntoChunks(string $text, int $maxWords, int $maxChars = 650): array
     {
-        $rawSegments = preg_split('/(?<=[.!?؟])\s+|\R+/u', trim($text)) ?: [$text];
+        $rawSegments = preg_split('/(?<=[.!?؟۝])\s+|\R+/u', trim($text)) ?: [$text];
         $segments = [];
 
         foreach ($rawSegments as $segment) {
@@ -406,21 +406,40 @@ final class GeminiProvider implements TextProvider, TtsProvider
                 continue;
             }
 
-            // Fallback split by word boundaries for very long sentences without punctuation.
+            // Try splitting long sentences at Arabic/Latin clause punctuation first before hard word slicing.
+            $subClauses = preg_split('/(?<=[،؛,;:])\s+/u', $segment) ?: [$segment];
             $buf = '';
             $bufWords = 0;
-            foreach ($words as $word) {
-                $nextLen = $buf === '' ? mb_strlen($word) : mb_strlen($buf) + 1 + mb_strlen($word);
-                if ($bufWords > 0 && ($bufWords + 1 > $maxWords || $nextLen > $maxChars)) {
-                    $segments[] = $buf;
-                    $buf = $word;
-                    $bufWords = 1;
+            $pushTokenList = function (array $tokens) use (&$segments, &$buf, &$bufWords, $maxWords, $maxChars): void {
+                foreach ($tokens as $tok) {
+                    $nextLen = $buf === '' ? mb_strlen($tok) : mb_strlen($buf) + 1 + mb_strlen($tok);
+                    $tokWords = count(preg_split('/\s+/u', $tok, -1, PREG_SPLIT_NO_EMPTY) ?: [$tok]);
+                    if ($bufWords > 0 && ($bufWords + $tokWords > $maxWords || $nextLen > $maxChars)) {
+                        $segments[] = $buf;
+                        $buf = $tok;
+                        $bufWords = $tokWords;
+                    } else {
+                        $buf = $buf === '' ? $tok : "{$buf} {$tok}";
+                        $bufWords += $tokWords;
+                    }
+                }
+            };
+
+            foreach ($subClauses as $clause) {
+                $clause = trim($clause);
+                if ($clause === '') {
+                    continue;
+                }
+                $cWords = preg_split('/\s+/u', $clause, -1, PREG_SPLIT_NO_EMPTY) ?: [$clause];
+                if (count($cWords) <= $maxWords && mb_strlen($clause) <= $maxChars) {
+                    $pushTokenList([$clause]);
                 } else {
-                    $buf = $buf === '' ? $word : "{$buf} {$word}";
-                    $bufWords++;
+                    $pushTokenList($cWords);
                 }
             }
-            $segments[] = $buf;
+            if ($buf !== '') {
+                $segments[] = $buf;
+            }
         }
 
         $chunks = [];

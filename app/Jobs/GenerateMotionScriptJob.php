@@ -11,6 +11,7 @@ use App\Models\Project;
 use App\Models\UserApiKey;
 use App\Providers\Ai\Contracts\TextProvider;
 use App\Services\Keys\KeyPool;
+use App\Services\Studio\ArabicTashkeelService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -55,8 +56,10 @@ final class GenerateMotionScriptJob implements ShouldQueue
 
             $styleName = $project->motionStyle !== null ? $project->motionStyle->name : 'Stickman';
             $directorPrompt = $project->motionStyle !== null ? $project->motionStyle->director_prompt : '';
+            $arabicRule = ArabicTashkeelService::promptInstruction($project->language_code, $idea);
 
             $system = "Kamu penulis naskah video pendek animasi 2D gaya \"{$styleName}\". {$directorPrompt} "
+                .$arabicRule
                 ."Tulis narasi mengalir tanpa label adegan, cocok dibacakan voice over sekitar {$targetWords} kata (maksimal 380 kata).";
 
             $userPrompt = "Ide video: {$idea}\nBahasa: {$project->language_code}\nTarget kata: {$targetWords}.";
