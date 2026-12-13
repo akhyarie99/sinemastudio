@@ -43,7 +43,7 @@ final class GoogleAuthController extends Controller
             /** @var SocialiteUser $googleUser */
             $googleUser = Socialite::driver('google')->user();
         } catch (\Throwable $e) {
-            Log::warning('Google OAuth callback failed', ['error' => $e->getMessage()]);
+            Log::warning('Google OAuth callback failed', ['exception' => $e::class, 'error' => $e->getMessage()]);
 
             return redirect()->route('home')->with('error', 'Gagal masuk dengan Google. Silakan coba lagi.');
         }

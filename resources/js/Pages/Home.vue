@@ -54,7 +54,7 @@ const props = defineProps<{
 const page = usePage();
 const { t, locale } = useI18n();
 const loadingEmail = ref<string | null>(null);
-const previewMode = ref<'video' | 'motion' | 'merger'>('video');
+const previewMode = ref<'video' | 'motion' | 'voice' | 'music' | 'autopilot'>('video');
 const catalogTab = ref<'visual' | 'motion'>('visual');
 
 const flashError = computed(() => (page.props.flash as { error?: string | null } | undefined)?.error ?? null);
@@ -149,8 +149,8 @@ function toggleLang(): void {
         <header class="sticky top-0 z-40 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md">
             <div class="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3 sm:px-6">
                 <a href="#" class="flex items-center gap-2.5">
-                    <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-400 text-sm font-black text-slate-950 shadow-[0_0_18px_rgba(251,191,36,0.35)]">
-                        S
+                    <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-400 text-xs font-black text-slate-950 shadow-[0_0_18px_rgba(251,191,36,0.35)]">
+                        SP
                     </span>
                     <span class="text-sm font-extrabold tracking-tight text-white sm:text-base">{{ t('app.name') }}</span>
                 </a>
@@ -266,14 +266,14 @@ function toggleLang(): void {
                         <div class="rounded-2xl border border-slate-800 bg-slate-900/95 p-5 shadow-2xl">
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
                                 <span class="text-xs font-bold text-amber-300">{{ t('landing.preview_hint') }}</span>
-                                <div class="flex gap-1.5 text-[11px]">
+                                <div class="flex flex-wrap gap-1.5 text-[11px]">
                                     <button
                                         type="button"
                                         class="rounded-lg px-2.5 py-1 font-semibold transition"
                                         :class="previewMode === 'video' ? 'bg-amber-400 text-slate-950' : 'bg-slate-950 text-slate-400 hover:text-white'"
                                         @click="previewMode = 'video'"
                                     >
-                                        Video AI
+                                        🎬 Video &amp; Seri
                                     </button>
                                     <button
                                         type="button"
@@ -281,15 +281,31 @@ function toggleLang(): void {
                                         :class="previewMode === 'motion' ? 'bg-amber-400 text-slate-950' : 'bg-slate-950 text-slate-400 hover:text-white'"
                                         @click="previewMode = 'motion'"
                                     >
-                                        Motion 2D
+                                        🎨 Motion
                                     </button>
                                     <button
                                         type="button"
                                         class="rounded-lg px-2.5 py-1 font-semibold transition"
-                                        :class="previewMode === 'merger' ? 'bg-amber-400 text-slate-950' : 'bg-slate-950 text-slate-400 hover:text-white'"
-                                        @click="previewMode = 'merger'"
+                                        :class="previewMode === 'voice' ? 'bg-amber-400 text-slate-950' : 'bg-slate-950 text-slate-400 hover:text-white'"
+                                        @click="previewMode = 'voice'"
                                     >
-                                        Merger MP4
+                                        🎙️ VO &amp; Podcast
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="rounded-lg px-2.5 py-1 font-semibold transition"
+                                        :class="previewMode === 'music' ? 'bg-amber-400 text-slate-950' : 'bg-slate-950 text-slate-400 hover:text-white'"
+                                        @click="previewMode = 'music'"
+                                    >
+                                        🎵 Musik &amp; Album
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="rounded-lg px-2.5 py-1 font-semibold transition"
+                                        :class="previewMode === 'autopilot' ? 'bg-amber-400 text-slate-950' : 'bg-slate-950 text-slate-400 hover:text-white'"
+                                        @click="previewMode = 'autopilot'"
+                                    >
+                                        🗓️ Autopilot &amp; Drive
                                     </button>
                                 </div>
                             </div>
@@ -342,17 +358,48 @@ function toggleLang(): void {
                                 </div>
                             </div>
 
-                            <div v-else class="mt-4 space-y-3">
+                            <div v-else-if="previewMode === 'voice'" class="mt-4 space-y-3">
                                 <div class="rounded-xl border border-slate-800 bg-slate-950 p-3.5">
-                                    <p class="text-[11px] font-bold text-amber-300">WebCodecs H.264 / AAC</p>
+                                    <p class="text-[11px] font-bold text-amber-300">🎙️ Voice Over 3 Bahasa + Auto-Harakat Arab</p>
                                     <p class="mt-1 text-[11px] text-slate-400">
-                                        Gabungkan klip gambar/video, VO narator, BGM ducking, subtitle, efek kamera, &amp; watermark di browser.
+                                        Gabungkan narasi Bahasa Indonesia, Inggris, dan kutipan doa/hadits Arab berharakat otomatis dalam 1 file .WAV jernih tanpa glitch.
                                     </p>
                                 </div>
-                                <div class="flex flex-wrap gap-2 text-[11px]">
-                                    <span class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-200">16:9 YouTube</span>
-                                    <span class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-200">9:16 Shorts &amp; Reels</span>
-                                    <span class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-200">4:5 &amp; 1:1 Feed</span>
+                                <div class="rounded-xl border border-slate-800 bg-slate-950 p-3.5">
+                                    <p class="text-[11px] font-bold text-emerald-300">💬 Podcast Dialog 2 Karakter + Flow</p>
+                                    <p class="mt-1 text-[11px] text-slate-400">
+                                        Naskah percakapan Host &amp; Tamu otomatis dengan 2 suara berbeda, plus ekspor JSON ke Google Flow untuk visual dialog konsisten.
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div v-else-if="previewMode === 'music'" class="mt-4 space-y-3">
+                                <div class="rounded-xl border border-slate-800 bg-slate-950 p-3.5">
+                                    <p class="text-[11px] font-bold text-amber-300">🎵 Generator Musik AI (2 Variasi MP3)</p>
+                                    <p class="mt-1 text-[11px] text-slate-400">
+                                        Buat lagu vokal atau instrumental dari ide/lirik, preset cepat, BGM proyek Video AI, &amp; unduh massal `.ZIP` langsung.
+                                    </p>
+                                </div>
+                                <div class="rounded-xl border border-slate-800 bg-slate-950 p-3.5">
+                                    <p class="text-[11px] font-bold text-sky-300">💿 1 Ide → Album + Video Clip → 1 Album MP4</p>
+                                    <p class="mt-1 text-[11px] text-slate-400">
+                                        Susun 2–20 track + 4 shot video klip per lagu (Cloudflare 0 Kredit / Flow Extension), kompilasi FFmpeg menjadi Album MP4 + Chapter YouTube!
+                                    </p>
+                                </div>
+                            </div>
+
+                            <div v-else class="mt-4 space-y-3">
+                                <div class="rounded-xl border border-slate-800 bg-slate-950 p-3.5">
+                                    <p class="text-[11px] font-bold text-amber-300">🗓️ Autopilot Jadwal Konten &amp; Chrome Extension Flow</p>
+                                    <p class="mt-1 text-[11px] text-slate-400">
+                                        Buat jadwal mingguan/bulanan otomatis dengan QA kualitas, serta kirim paket shot 1-klik ke Google Flow (Auto-Generate, Upscale 2K/4K, Direct Drive).
+                                    </p>
+                                </div>
+                                <div class="rounded-xl border border-slate-800 bg-slate-950 p-3.5">
+                                    <p class="text-[11px] font-bold text-emerald-300">☁️ Auto-Backup Google Drive (VPS Tetap Ringan)</p>
+                                    <p class="mt-1 text-[11px] text-slate-400">
+                                        Setiap hasil render MP4, Voice Over, dan MP3 Musik otomatis dicadangkan ke Google Drive masing-masing user &amp; arsip VPS dibersihkan terjadwal.
+                                    </p>
                                 </div>
                             </div>
                         </div>
@@ -401,6 +448,70 @@ function toggleLang(): void {
                                     <span class="text-emerald-400">✓</span>
                                     <span>{{ t(`landing.dual_motion_p${i}`) }}</span>
                                 </li>
+                            </ul>
+                        </article>
+
+                        <article class="rounded-2xl border border-sky-500/35 bg-slate-900/75 p-6">
+                            <span class="text-[11px] font-bold uppercase tracking-wider text-sky-400">
+                                VOICE OVER STUDIO · ID / EN / ARAB
+                            </span>
+                            <h3 class="mt-2 text-lg font-extrabold text-white">Studio Voice Over Multi-Bahasa &amp; Harakat</h3>
+                            <p class="mt-1.5 text-xs leading-relaxed text-slate-400">
+                                Buat audio narasi panjang jernih dalam format .WAV dengan campuran Indonesia, Inggris, dan kutipan Arab berharakat lengkap.
+                            </p>
+                            <ul class="mt-4 space-y-2 border-t border-slate-800 pt-4 text-xs text-slate-200">
+                                <li class="flex items-start gap-2"><span class="text-sky-400">✓</span><span>Tombol Auto-Tashkeel (beri harakat gundul otomatis sebelum generate)</span></li>
+                                <li class="flex items-start gap-2"><span class="text-sky-400">✓</span><span>Pemisahan baris Arab RTL rapi untuk subtitle &amp; Visualizer</span></li>
+                                <li class="flex items-start gap-2"><span class="text-sky-400">✓</span><span>Nama file unduhan otomatis mengikuti judul naskah (.wav)</span></li>
+                                <li class="flex items-start gap-2"><span class="text-sky-400">✓</span><span>Kirim langsung 1-klik ke Visualizer Studio atau Motion Studio</span></li>
+                            </ul>
+                        </article>
+
+                        <article class="rounded-2xl border border-violet-500/35 bg-slate-900/75 p-6">
+                            <span class="text-[11px] font-bold uppercase tracking-wider text-violet-400">
+                                PODCAST DIALOG &amp; VISUALIZER LIRIK
+                            </span>
+                            <h3 class="mt-2 text-lg font-extrabold text-white">Studio Podcast 2 Karakter &amp; Visualizer Audio</h3>
+                            <p class="mt-1.5 text-xs leading-relaxed text-slate-400">
+                                Buat konten diskusi dua tokoh interaktif serta video musik/lirik bergaya spektrum modern langsung di browser.
+                            </p>
+                            <ul class="mt-4 space-y-2 border-t border-slate-800 pt-4 text-xs text-slate-200">
+                                <li class="flex items-start gap-2"><span class="text-violet-400">✓</span><span>Naskah dialog Host &amp; Tamu otomatis beserta audio 2 suara terpadu</span></li>
+                                <li class="flex items-start gap-2"><span class="text-violet-400">✓</span><span>Visualizer spektrum, sinkronisasi lirik Gemini AI, &amp; bebas atur tampilan judul</span></li>
+                                <li class="flex items-start gap-2"><span class="text-violet-400">✓</span><span>Subtitle polos tanpa blok kotak dengan warna &amp; sorotan bebas</span></li>
+                                <li class="flex items-start gap-2"><span class="text-violet-400">✓</span><span>Kombinasikan aset Video Flow Google ke dalam episode Podcast Anda</span></li>
+                            </ul>
+                        </article>
+
+                        <article class="rounded-2xl border border-amber-400/45 bg-slate-900/75 p-6">
+                            <span class="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                                MUSIK AI (MUGEN) &amp; ALBUM VIDEO CLIP MP4
+                            </span>
+                            <h3 class="mt-2 text-lg font-extrabold text-white">Creator Lagu AI &amp; Kompilasi 1 Album Utuh MP4</h3>
+                            <p class="mt-1.5 text-xs leading-relaxed text-slate-400">
+                                Hasilkan lagu lengkap vokal/instrumental (2 variasi MP3) atau ubah 1 ide menjadi album utuh lengkap dengan video klipnya.
+                            </p>
+                            <ul class="mt-4 space-y-2 border-t border-slate-800 pt-4 text-xs text-slate-200">
+                                <li class="flex items-start gap-2"><span class="text-amber-300">✓</span><span>Template siap tiru: Ramadhan Syahdu, Soft Relaxation Global, Lo-Fi, Pop Balada</span></li>
+                                <li class="flex items-start gap-2"><span class="text-amber-300">✓</span><span>AI susun 2–20 Track (lirik + prompt MuGen) &amp; 4 shot video clip karakter konsisten</span></li>
+                                <li class="flex items-start gap-2"><span class="text-amber-300">✓</span><span>Render Single MV atau Kompilasi 1 Album Utuh MP4 + Chapter YouTube otomatis</span></li>
+                                <li class="flex items-start gap-2"><span class="text-amber-300">✓</span><span>Integrasi "BGM dari Naskah" untuk Proyek Video + unduh batch .ZIP</span></li>
+                            </ul>
+                        </article>
+
+                        <article class="rounded-2xl border border-emerald-500/35 bg-slate-900/75 p-6">
+                            <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
+                                SERI VIDEO, FLOW EXTENSION &amp; GOOGLE DRIVE
+                            </span>
+                            <h3 class="mt-2 text-lg font-extrabold text-white">Produksi Massal, Autopilot &amp; Arsip Drive Pribadi</h3>
+                            <p class="mt-1.5 text-xs leading-relaxed text-slate-400">
+                                Otomatisasi jadwal konten berkelanjutan serta hubungkan Chrome Extension &amp; Google Drive agar server selalu ringan.
+                            </p>
+                            <ul class="mt-4 space-y-2 border-t border-slate-800 pt-4 text-xs text-slate-200">
+                                <li class="flex items-start gap-2"><span class="text-emerald-400">✓</span><span>Mode Seri Cerita Bersambung Part 1–N tanpa pengulangan topik</span></li>
+                                <li class="flex items-start gap-2"><span class="text-emerald-400">✓</span><span>Autopilot Jadwal Mingguan/Bulanan lengkap dengan cek QA kualitas otomatis</span></li>
+                                <li class="flex items-start gap-2"><span class="text-emerald-400">✓</span><span>Extension Flow Companion: Auto-Generate, Auto-Upscale 2K/4K, Direct Drive</span></li>
+                                <li class="flex items-start gap-2"><span class="text-emerald-400">✓</span><span>Auto-Backup MP4, VO, &amp; MP3 ke Google Drive masing-masing user (retensi fleksibel)</span></li>
                             </ul>
                         </article>
                     </div>
