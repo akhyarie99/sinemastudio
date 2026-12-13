@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import { api, extractApiError } from '@/lib/api';
 import { downloadFileFromUrl, safeFilename } from '@/lib/download';
+import { sendPacketToFlowExtension } from '@/lib/flowExtension';
 import { DEFAULT_SUBTITLE_STYLE, splitIntoSubtitleChunks } from '@/render/subtitles';
 import { buildTimeline, type MergerSceneInput } from '@/render/timeline';
 import {
@@ -36,6 +37,8 @@ const authStore = useAuthStore();
 const catalogStore = useCatalogStore();
 
 const scenes = ref<MergerSceneInput[]>(props.scenes);
+const flowNotice = ref<string | null>(null);
+const uploadingFlowBatch = ref(false);
 const freeLeft = ref(props.free_renders_left);
 const hasGuarantee = ref(props.has_guarantee);
 const bgmUrl = ref<string | null>(props.custom_bgm_url);
@@ -63,7 +66,7 @@ const settings = reactive<MergerRenderSettings>({
     subtitleSize: 'medium',
     subtitlePosition: 'bottom',
     watermarkType: 'none',
-    watermarkText: 'Sinema Studio',
+    watermarkText: 'Studio Produksi',
     watermarkPosition: 'top_right',
     watermarkOpacity: 0.75,
 });
@@ -230,6 +233,16 @@ function formatMs(ms: number): string {
 
 function preloadPreviewImages(): void {
     for (const clip of timeline.value.clips) {
+        if (clip.videoUrl && !previewMedia.videos.has(clip.shotId)) {
+            const vid = document.createElement('video');
+            vid.src = clip.videoUrl;
+            vid.crossOrigin = 'anonymous';
+            vid.muted = true;
+            vid.playsInline = true;
+            vid.preload = 'auto';
+            vid.addEventListener('loadeddata', () => drawFrame());
+            previewMedia.videos.set(clip.shotId, vid);
+        }
         if (clip.imageUrl && !previewMedia.images.has(clip.shotId)) {
             const img = new Image();
             img.crossOrigin = 'anonymous';
@@ -256,6 +269,18 @@ function drawFrame(): void {
     const ctx = canvasRef.value.getContext('2d');
     if (!ctx) {
         return;
+    }
+
+    const activeClip = timeline.value.clips.find((c) => playheadMs.value >= c.startMs && playheadMs.value < c.endMs);
+    if (activeClip) {
+        const vid = previewMedia.videos.get(activeClip.shotId);
+        if (vid && vid.readyState >= 2) {
+            const dur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 5;
+            const desired = (Math.max(0, playheadMs.value - activeClip.startMs) / 1000) % dur;
+            if (Math.abs(vid.currentTime - desired) > 0.14) {
+                vid.currentTime = desired;
+            }
+        }
     }
 
     const w = settings.aspect === '9:16' ? 360 : 640;
@@ -383,6 +408,50 @@ async function handleShotVisualUpload(shotId: number, event: Event): Promise<voi
     router.reload({ only: ['scenes'] });
 }
 
+async function sendMergerToFlow(openExtensionModal: () => void): Promise<void> {
+    errorMessage.value = null;
+    flowNotice.value = null;
+    try {
+        const packet = await api.getVideoFlowPacket(props.project.uuid);
+        const sent = sendPacketToFlowExtension(packet);
+        if (sent) {
+            flowNotice.value = 'Antrian Shot berhasil dikirim ke Extension Sinema Flow Companion!';
+        } else {
+            openExtensionModal();
+            flowNotice.value = 'Extension belum terdeteksi — silakan install dari jendela panduan.';
+        }
+    } catch (err) {
+        errorMessage.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
+    }
+}
+
+async function handleBatchUploadFlowVideos(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const files = Array.from(input.files || []).sort((a, b) =>
+        a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),
+    );
+    const allShots = scenes.value.flatMap((s) => s.shots);
+    if (files.length === 0 || allShots.length === 0) return;
+
+    uploadingFlowBatch.value = true;
+    errorMessage.value = null;
+    flowNotice.value = null;
+    try {
+        const limit = Math.min(files.length, allShots.length);
+        for (let i = 0; i < limit; i++) {
+            flowNotice.value = `Mengunggah klip Flow ${i + 1}/${limit} (${files[i].name})...`;
+            await api.uploadShotMedia(allShots[i].id, files[i]);
+        }
+        flowNotice.value = `${limit} klip video hasil Flow berhasil dipasang ke timeline!`;
+        router.reload({ only: ['scenes'] });
+    } catch (err) {
+        errorMessage.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
+    } finally {
+        uploadingFlowBatch.value = false;
+        input.value = '';
+    }
+}
+
 async function handleSceneVoiceUpload(sceneId: number, event: Event): Promise<void> {
     const file = (event.target as HTMLInputElement).files?.[0];
     if (!file) {
@@ -491,7 +560,7 @@ onBeforeUnmount(() => {
 
 <template>
     <Head :title="t('merger.title')" />
-    <AppLayout>
+    <AppLayout v-slot="{ openExtensionModal }">
         <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
             <div>
                 <Link :href="`/projects/${project.uuid}/storyboard`" class="text-xs text-amber-300 hover:underline">
@@ -500,6 +569,17 @@ onBeforeUnmount(() => {
                 <h1 class="mt-1 text-xl font-bold text-slate-100">{{ t('merger.title') }}</h1>
             </div>
             <div class="flex flex-wrap items-center gap-2 text-xs">
+                <button
+                    type="button"
+                    class="rounded-xl bg-amber-400 px-3 py-1.5 font-bold text-slate-950 hover:bg-amber-300"
+                    @click="sendMergerToFlow(openExtensionModal)"
+                >
+                    🧩 Kirim ke Flow
+                </button>
+                <label class="cursor-pointer rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 font-semibold text-emerald-300 hover:bg-emerald-500/20">
+                    {{ uploadingFlowBatch ? 'Mengunggah...' : '📤 Batch Video Flow' }}
+                    <input type="file" multiple accept="video/mp4,video/webm,image/*" class="hidden" @change="handleBatchUploadFlowVideos" />
+                </label>
                 <span class="rounded-full bg-slate-900 px-3 py-1 text-slate-300">
                     {{ t('motion.free_quota_left', { count: freeLeft }) }}
                 </span>
@@ -517,6 +597,9 @@ onBeforeUnmount(() => {
             </div>
         </div>
 
+        <div v-if="flowNotice" class="mb-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-300">
+            {{ flowNotice }}
+        </div>
         <div v-if="errorMessage" class="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
             {{ errorMessage }}
         </div>
@@ -614,11 +697,16 @@ onBeforeUnmount(() => {
                 </div>
 
                 <div class="space-y-2 rounded-xl border border-slate-800 bg-slate-950/50 p-3">
-                    <div class="flex items-center justify-between">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
                         <span class="font-semibold text-slate-200">{{ t('merger.bgm_title') }}</span>
-                        <button type="button" class="text-amber-300 hover:underline" @click="autoMatchBgm">
-                            {{ t('merger.bgm_auto') }}
-                        </button>
+                        <div class="flex items-center gap-2">
+                            <Link :href="`/music?project=${project.uuid}`" class="text-sky-300 hover:underline">
+                                🎵 Buat BGM AI (MuGen)
+                            </Link>
+                            <button type="button" class="text-amber-300 hover:underline" @click="autoMatchBgm">
+                                {{ t('merger.bgm_auto') }}
+                            </button>
+                        </div>
                     </div>
                     <div class="flex items-center gap-2">
                         <label class="cursor-pointer rounded-lg border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800">

@@ -11,4 +11,5 @@ enum AssetSource: string
     case Upload = 'upload';
     case Tts = 'tts';
     case External = 'external';
+    case Mugen = 'mugen';
 }

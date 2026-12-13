@@ -1,7 +1,7 @@
 {
   "app": {
-    "name": "Sinema Studio",
-    "tagline": "Studio produksi video YouTube sinematik & animasi Motion berbasis AI di browser.",
+    "name": "Studio Produksi",
+    "tagline": "Studio produksi video AI, animasi Motion, podcast, voice over & musik album berbasis browser.",
     "logout": "Keluar",
     "close": "Tutup",
     "loading": "Memuat…",
@@ -12,7 +12,7 @@
     "login_google": "Masuk dengan Google",
     "signup_perk": "Pengguna baru otomatis mendapatkan {credits} kredit gratis dan {renders}× render MP4 gratis setiap hari.",
     "banned_title": "Akses Akun Ditolak",
-    "banned_desc": "Akun Anda saat ini sedang diblokir dan tidak dapat mengakses Sinema Studio.",
+    "banned_desc": "Akun Anda saat ini sedang diblokir dan tidak dapat mengakses Studio Produksi.",
     "banned_reason": "Alasan: {reason}",
     "back_home": "Kembali ke Beranda",
     "terms": "Ketentuan Penggunaan",
@@ -23,7 +23,7 @@
   "onboarding": {
     "badge": "Langkah Terakhir Pendaftaran",
     "title": "Lengkapi Profil & Nomor WhatsApp",
-    "desc": "Akun Google Anda sudah terhubung. Isi nomor WhatsApp aktif Anda untuk mengaktifkan notifikasi akun, bonus kredit, dan masuk ke Sinema Studio.",
+    "desc": "Akun Google Anda sudah terhubung. Isi nomor WhatsApp aktif Anda untuk mengaktifkan notifikasi akun, bonus kredit, dan masuk ke Studio Produksi.",
     "name_label": "Nama Lengkap",
     "email_label": "Email Google",
     "wa_label": "Nomor WhatsApp Aktif (Wajib)",
@@ -58,7 +58,16 @@
     "tab_motion": "Konten Motion",
     "tab_voice": "Studio VO (Khusus Suara)",
     "tab_visualizer": "Visualizer Musik & Lirik",
+    "tab_podcast": "🎙️ Podcast AI (2 Karakter)",
     "tab_autopilot": "Jadwal Autopilot 7/30 Hari",
+    "podcast_card_title": "Podcast Studio AI (2 Karakter Dialog + Video MP4)",
+    "podcast_intro": "Buat naskah dialog podcast interaktif antara 2 karakter (Host & Tamu), isi suara masing-masing pembicara secara bergantian, dan render langsung menjadi video animasi 2 karakter lengkap dengan subtitle & spotlight pembicara.",
+    "podcast_badge": "2 Suara · 2 Karakter · MP4",
+    "podcast_topic_label": "Topik / Tema Obrolan Podcast (opsional)",
+    "podcast_topic_placeholder": "Mis. Cara konsisten sholat subuh & produktif di era AI, atau Debat kerja remote vs kantor",
+    "podcast_style_label": "Gaya Obrolan Podcast",
+    "podcast_features_hint": "Mendukung dialog multi-bahasa (Indonesia, Inggris, Arab berharakat), 5 tema studio, dan ekspor .WAV serta .MP4.",
+    "start_podcast_btn": "Buka Podcast Studio →",
     "visualizer_card_title": "Visualizer Musik, Spektrum & Lirik Karaoke",
     "visualizer_intro": "Buat video spektrum musik, lirik karaoke kinetik (.LRC/.SRT + Auto-Sync Gemini via Key Pool), 25 efek cahaya & tracker objek, layer gambar timeline, dan ekspor MP4 hingga 4K 60fps.",
     "visualizer_badge": "25 Efek · 4K WebCodecs",
@@ -179,14 +188,14 @@
     "open_video": "Tonton Video Tutorial"
   },
   "pwa": {
-    "title": "Pasang Aplikasi Sinema Studio",
+    "title": "Pasang Aplikasi Studio Produksi",
     "ios_title": "Petunjuk Pemasangan di iOS (Safari)",
     "ios_steps": [
       "Buka halaman ini menggunakan browser Safari di iPhone atau iPad.",
       "Ketuk ikon Bagikan (kotak dengan panah ke atas) di bilah bawah/atas Safari.",
       "Pilih Tambah ke Layar Utama (Add to Home Screen), lalu ketuk Tambah."
     ],
-    "desktop_desc": "Klik ikon pasang di bilah alamat browser Anda (Chrome/Edge) untuk memasang Sinema Studio sebagai aplikasi desktop/mobile.",
+    "desktop_desc": "Klik ikon pasang di bilah alamat browser Anda (Chrome/Edge) untuk memasang Studio Produksi sebagai aplikasi desktop/mobile.",
     "install_now": "Pasang Sekarang"
   },
   "motion": {
@@ -466,7 +475,7 @@
     "external_title": "Tools Lain Gratis (Auto-Salin Prompt)"
   },
   "admin": {
-    "title": "Panel Admin Sinema Studio",
+    "title": "Panel Admin Studio Produksi",
     "nav_btn": "Admin",
     "pro_flag": "Fitur Pro (Kie.ai)",
     "users_tab": "Pengguna",
@@ -483,7 +492,7 @@
     "cancel": "Batal"
   },
   "landing": {
-    "page_title": "Sinema Studio — Platform Produksi Video AI & Studio Motion Berbasis Browser",
+    "page_title": "Studio Produksi — Platform Produksi Video, Podcast, Musik & Motion AI",
     "nav_studio": "Dua Studio",
     "nav_styles": "Katalog Gaya",
     "nav_workflow": "Alur Kerja",
@@ -534,7 +543,7 @@
     "table_title": "Dari Proses Terpisah ke Produksi Terpusat",
     "table_col_stage": "Tahap Kerja",
     "table_col_manual": "Cara Terpisah (Multi-Tools)",
-    "table_col_studio": "Di Sinema Studio",
+    "table_col_studio": "Di Studio Produksi",
     "table_r1_stage": "Naskah & Storyboard",
     "table_r1_manual": "Menulis manual & memecah prompt adegan satu per satu",
     "table_r1_studio": "Otomatis 3 angle & pembagian shot rapi sesuai durasi target",
@@ -560,7 +569,7 @@
     "free_p4": "Unggah gambar, video, & audio pribadi kapan saja",
     "trust_title": "Keamanan Kredensial AES-256 & Jaminan Auto-Refund Kredit",
     "trust_desc": "API key Anda dienkripsi di server menggunakan Laravel Crypt AES-256, dan kredit otomatis kembali ke saldo ledger jika job Gambar Pro atau Image-to-Video mengalami kegagalan provider.",
-    "faq_title": "Pertanyaan Umum Seputar Sinema Studio",
+    "faq_title": "Pertanyaan Umum Seputar Studio Produksi",
     "closing_title": "Siap Menyusun Video Pertama Anda Hari Ini?",
     "closing_sub": "Masuk dengan akun Google untuk langsung mencoba Video AI maupun Motion Studio di browser Anda."
   }

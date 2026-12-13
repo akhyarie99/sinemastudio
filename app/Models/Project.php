@@ -45,6 +45,8 @@ class Project extends Model
     protected $fillable = [
         'uuid',
         'user_id',
+        'video_series_id',
+        'series_part_number',
         'type',
         'title',
         'niche_id',
@@ -96,7 +98,16 @@ class Project extends Model
             'seo' => 'array',
             'render_settings' => 'array',
             'progress_pct' => 'integer',
+            'series_part_number' => 'integer',
         ];
+    }
+
+    /**
+     * @return BelongsTo<VideoSeries, $this>
+     */
+    public function series(): BelongsTo
+    {
+        return $this->belongsTo(VideoSeries::class, 'video_series_id');
     }
 
     /**

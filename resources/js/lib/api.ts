@@ -159,6 +159,114 @@ export const api = {
         return data;
     },
 
+    async generatePodcastScript(
+        projectUuid: string,
+        payload: {
+            idea: string;
+            duration_minutes: number;
+            language_code?: string;
+            podcast_style?: string;
+            host_name?: string;
+            guest_name?: string;
+            tone?: string;
+        },
+    ): Promise<{ job: { uuid: string } }> {
+        const { data } = await http.post(`/api/projects/${projectUuid}/podcast/script`, payload);
+        return data;
+    },
+
+    async generatePodcastAudio(
+        projectUuid: string,
+        payload: {
+            turns: Array<{ speaker: 'host' | 'guest'; emotion: string; text: string }>;
+            host_voice_id: number;
+            guest_voice_id: number;
+            host_name?: string;
+            guest_name?: string;
+        },
+    ): Promise<{ job: { uuid: string } }> {
+        const { data } = await http.post(`/api/projects/${projectUuid}/podcast/audio`, payload);
+        return data;
+    },
+
+    async savePodcastState(
+        projectUuid: string,
+        payload: { title?: string; aspect_ratio?: '16:9' | '9:16'; state: Record<string, unknown> },
+    ): Promise<{ message: string; title: string; podcast_state: Record<string, unknown> }> {
+        const { data } = await http.put(`/api/projects/${projectUuid}/podcast/state`, payload);
+        return data;
+    },
+
+    async generatePodcastTurnImage(
+        projectUuid: string,
+        index: number,
+        prompt?: string,
+    ): Promise<{ asset_uuid: string; image_url: string; image_prompt: string }> {
+        const { data } = await http.post(`/api/projects/${projectUuid}/podcast/turns/${index}/image`, {
+            ...(prompt ? { prompt } : {}),
+        });
+        return data;
+    },
+
+    async uploadPodcastTurnMedia(
+        projectUuid: string,
+        index: number,
+        file: File,
+    ): Promise<{ asset_uuid: string; is_video: boolean; url: string; name: string }> {
+        const form = new FormData();
+        form.append('file', file);
+        const { data } = await http.post(`/api/projects/${projectUuid}/podcast/turns/${index}/media`, form, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+        });
+        return data;
+    },
+
+    async handlePodcastMasterRef(
+        projectUuid: string,
+        role: 'host' | 'guest' | 'studio',
+        mode: 'upload' | 'generate' | 'clear',
+        file?: File,
+        dna?: string,
+    ): Promise<{ asset_uuid: string | null; url: string | null }> {
+        const form = new FormData();
+        form.append('role', role);
+        form.append('mode', mode);
+        if (file) form.append('file', file);
+        if (dna) form.append('dna', dna);
+        const { data } = await http.post(`/api/projects/${projectUuid}/podcast/master-ref`, form, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+        });
+        return data;
+    },
+
+    async getPodcastFlowPacket(projectUuid: string): Promise<Record<string, unknown>> {
+        const { data } = await http.get(`/api/projects/${projectUuid}/podcast/flow-packet`);
+        return data;
+    },
+
+    async getVideoFlowPacket(projectUuid: string): Promise<Record<string, unknown>> {
+        const { data } = await http.get(`/api/projects/${projectUuid}/flow-packet`);
+        return data;
+    },
+
+    async getMotionFlowPacket(projectUuid: string): Promise<Record<string, unknown>> {
+        const { data } = await http.get(`/api/projects/${projectUuid}/motion/flow-packet`);
+        return data;
+    },
+
+    async uploadMotionSceneVideo(
+        projectUuid: string,
+        index: number,
+        file: File,
+    ): Promise<{ asset_uuid: string; video_url: string }> {
+        const form = new FormData();
+        form.append('file', file);
+        const { data } = await http.post(`/api/projects/${projectUuid}/motion/scenes/${index}/video`, form, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+        });
+        return data;
+    },
+
     async saveVisualizerState(
         projectUuid: string,
         payload: { title?: string; aspect_ratio?: string; state: Record<string, unknown>; bg_media?: Array<Record<string, unknown>> },
@@ -468,6 +576,21 @@ export const api = {
         return data;
     },
 
+    async adminSaveGoogleOAuth(payload: {
+        client_id: string;
+        client_secret?: string;
+        redirect_uri?: string;
+        drive_redirect_uri?: string;
+    }): Promise<{ google_oauth: Record<string, unknown>; message: string }> {
+        const { data } = await http.post('/admin/gateway/google-oauth', payload);
+        return data;
+    },
+
+    async adminClearGoogleOAuth(): Promise<{ google_oauth: Record<string, unknown>; message: string }> {
+        const { data } = await http.delete('/admin/gateway/google-oauth');
+        return data;
+    },
+
     async updatePhoneWa(phoneWa: string, name?: string): Promise<{ phone_wa: string; name: string; message: string }> {
         const { data } = await http.post('/api/account/phone-wa', {
             phone_wa: phoneWa,
@@ -557,6 +680,245 @@ export const api = {
 
     async restoreDriveAsset(assetUuid: string): Promise<{ message: string }> {
         const { data } = await http.post(`/api/assets/${assetUuid}/restore-drive`);
+        return data;
+    },
+
+    async createSeries(payload: {
+        project_uuid?: string | null;
+        niche_slug?: string | null;
+        title?: string;
+        topic: string;
+        source_angles: Array<Record<string, unknown>>;
+        language_code: string;
+        aspect_ratio: '16:9' | '9:16';
+        episode_count: number;
+        duration_per_episode: number;
+        auto_generate_outline?: boolean;
+    }): Promise<{ series: Record<string, unknown>; episodes: Array<Record<string, unknown>> }> {
+        const { data } = await http.post('/api/series', payload);
+        return data;
+    },
+
+    async getSeriesStatus(seriesUuid: string): Promise<{ series: Record<string, unknown>; episodes: Array<Record<string, unknown>> }> {
+        const { data } = await http.get(`/api/series/${seriesUuid}/status`);
+        return data;
+    },
+
+    async generateSeriesOutline(seriesUuid: string): Promise<{ series: Record<string, unknown>; episodes: Array<Record<string, unknown>> }> {
+        const { data } = await http.post(`/api/series/${seriesUuid}/outline`);
+        return data;
+    },
+
+    async updateSeries(seriesUuid: string, payload: Record<string, unknown>): Promise<{ series: Record<string, unknown>; episodes: Array<Record<string, unknown>> }> {
+        const { data } = await http.put(`/api/series/${seriesUuid}`, payload);
+        return data;
+    },
+
+    async saveSeriesCharacterDna(seriesUuid: string, payload: Record<string, string>): Promise<{ character_dna: Record<string, string>; updated_shots: number }> {
+        const { data } = await http.post(`/api/series/${seriesUuid}/character-dna`, payload);
+        return data;
+    },
+
+    async appendSeriesParts(seriesUuid: string, additionalCount: number): Promise<{ series: Record<string, unknown>; episodes: Array<Record<string, unknown>> }> {
+        const { data } = await http.post(`/api/series/${seriesUuid}/append`, { additional_count: additionalCount });
+        return data;
+    },
+
+    async buildSeriesEpisodes(seriesUuid: string, partNumbers?: number[]): Promise<{
+        queued_count: number;
+        jobs: Array<{ uuid: string; project_id: number; series_part_number: number | null; status: string }>;
+    }> {
+        const { data } = await http.post(`/api/series/${seriesUuid}/episodes`, {
+            part_numbers: partNumbers && partNumbers.length > 0 ? partNumbers : undefined,
+        });
+        return data;
+    },
+
+    async deleteSeries(seriesUuid: string): Promise<void> {
+        await http.delete(`/api/series/${seriesUuid}`);
+    },
+
+    // Musik AI (MuGen) & Studio Album
+    async listMusicGenerations(): Promise<{ generations: Array<Record<string, unknown>>; credit_balance: number }> {
+        const { data } = await http.get('/api/music/generations');
+        return data;
+    },
+
+    async generateMusicLyrics(prompt: string, title?: string): Promise<{ lyrics: string; title?: string }> {
+        const { data } = await http.post('/api/music/lyrics', { prompt, title });
+        return data;
+    },
+
+    async createMusicGeneration(payload: {
+        mode: 'prompt' | 'lyrics';
+        title?: string;
+        prompt?: string;
+        lyrics?: string;
+        styles?: string;
+        is_instrumental?: boolean;
+        project_uuid?: string;
+        album_track_uuid?: string;
+        source?: 'manual' | 'from_script' | 'album';
+    }): Promise<{ generation: Record<string, unknown>; credit_balance: number; message: string }> {
+        const { data } = await http.post('/api/music/generate', payload);
+        return data;
+    },
+
+    async deleteMusicGeneration(uuid: string): Promise<{ message: string; credit_balance?: number }> {
+        const { data } = await http.delete(`/api/music/generations/${uuid}`);
+        return data;
+    },
+
+    async suggestMusicFromProject(projectUuid: string): Promise<{
+        suggestion: { title: string; mode: 'prompt'; prompt: string; styles: string; is_instrumental: boolean };
+    }> {
+        const { data } = await http.post(`/api/projects/${projectUuid}/music/suggest`);
+        return data;
+    },
+
+    async attachMusicFileToProjectBgm(
+        projectUuid: string,
+        musicFileUuid: string,
+    ): Promise<{ bgm_url: string; bgm_title: string; has_vocals: boolean; warning: string | null; message: string }> {
+        const { data } = await http.post(`/api/projects/${projectUuid}/music/attach/${musicFileUuid}`);
+        return data;
+    },
+
+    async createMusicAlbum(payload: {
+        title: string;
+        theme_idea: string;
+        genre: string;
+        language_code: string;
+        aspect_ratio: '16:9' | '9:16' | '1:1';
+        track_count: number;
+        visual_style_id?: string | null;
+        character_dna?: Record<string, string> | null;
+        auto_plan?: boolean;
+    }): Promise<{ album: Record<string, unknown>; plan_error: string | null; message: string }> {
+        const { data } = await http.post('/api/albums', payload);
+        return data;
+    },
+
+    async getMusicAlbumStatus(albumUuid: string): Promise<{ album: Record<string, unknown> }> {
+        const { data } = await http.get(`/api/albums/${albumUuid}/status`);
+        return data;
+    },
+
+    async generateAlbumPlan(albumUuid: string): Promise<{ album: Record<string, unknown>; message: string }> {
+        const { data } = await http.post(`/api/albums/${albumUuid}/plan`);
+        return data;
+    },
+
+    async generateAllAlbumMusic(albumUuid: string): Promise<{
+        album: Record<string, unknown>;
+        queued_count: number;
+        credit_balance: number;
+        message: string;
+    }> {
+        const { data } = await http.post(`/api/albums/${albumUuid}/generate-all-music`);
+        return data;
+    },
+
+    async getAlbumFlowPacket(albumUuid: string, trackUuid?: string): Promise<Record<string, unknown>> {
+        const { data } = await http.get(`/api/albums/${albumUuid}/flow-packet`, {
+            params: trackUuid ? { track: trackUuid } : undefined,
+        });
+        return data;
+    },
+
+    async compileMusicAlbum(albumUuid: string): Promise<{ album: Record<string, unknown>; message: string }> {
+        const { data } = await http.post(`/api/albums/${albumUuid}/compile`);
+        return data;
+    },
+
+    async deleteMusicAlbum(albumUuid: string): Promise<{ message: string }> {
+        const { data } = await http.delete(`/api/albums/${albumUuid}`);
+        return data;
+    },
+
+    async updateAlbumTrack(trackUuid: string, payload: Record<string, unknown>): Promise<{ album: Record<string, unknown>; message: string }> {
+        const { data } = await http.patch(`/api/album-tracks/${trackUuid}`, payload);
+        return data;
+    },
+
+    async generateTrackMusic(trackUuid: string): Promise<{ album: Record<string, unknown>; credit_balance: number; message: string }> {
+        const { data } = await http.post(`/api/album-tracks/${trackUuid}/generate-music`);
+        return data;
+    },
+
+    async generateTrackClipImages(trackUuid: string): Promise<{ album: Record<string, unknown>; message: string }> {
+        const { data } = await http.post(`/api/album-tracks/${trackUuid}/generate-images`);
+        return data;
+    },
+
+    async uploadTrackAudio(trackUuid: string, file: File): Promise<{ album: Record<string, unknown>; message: string }> {
+        const form = new FormData();
+        form.append('audio', file);
+        const { data } = await http.post(`/api/album-tracks/${trackUuid}/upload-audio`, form);
+        return data;
+    },
+
+    async uploadTrackShotMedia(trackUuid: string, shotIndex: number, file: File): Promise<{ album: Record<string, unknown>; message: string }> {
+        const form = new FormData();
+        form.append('shot_index', String(shotIndex));
+        form.append('file', file);
+        const { data } = await http.post(`/api/album-tracks/${trackUuid}/upload-shot-media`, form);
+        return data;
+    },
+
+    async renderTrackMv(trackUuid: string): Promise<{ album: Record<string, unknown>; video_url: string; message: string }> {
+        const { data } = await http.post(`/api/album-tracks/${trackUuid}/render-mv`);
+        return data;
+    },
+
+    // Admin Musik AI (MuGen)
+    async adminSaveMusicSettings(payload: Record<string, unknown>): Promise<{ music_admin: Record<string, unknown>; message: string }> {
+        const { data } = await http.post('/admin/music/settings', payload);
+        return data;
+    },
+
+    async adminCheckMugenQuota(): Promise<{ quota: Record<string, unknown>; music_admin: Record<string, unknown>; message: string }> {
+        const { data } = await http.post('/admin/music/check-quota');
+        return data;
+    },
+
+    async adminToggleMusicPause(reason?: string): Promise<{ music_admin: Record<string, unknown>; message: string }> {
+        const { data } = await http.post('/admin/music/toggle-pause', { reason });
+        return data;
+    },
+
+    async adminDispatchMusicTick(): Promise<{ music_admin: Record<string, unknown>; message: string }> {
+        const { data } = await http.post('/admin/music/dispatch-tick');
+        return data;
+    },
+
+    async adminStoreMusicPreset(payload: Record<string, unknown>): Promise<{ music_admin: Record<string, unknown>; message: string }> {
+        const { data } = await http.post('/admin/music/presets', payload);
+        return data;
+    },
+
+    async adminDeleteMusicPreset(presetId: number): Promise<{ music_admin: Record<string, unknown>; message: string }> {
+        const { data } = await http.delete(`/admin/music/presets/${presetId}`);
+        return data;
+    },
+
+    async adminStoreMusicBlocklist(payload: Record<string, unknown>): Promise<{ music_admin: Record<string, unknown>; message: string }> {
+        const { data } = await http.post('/admin/music/blocklist', payload);
+        return data;
+    },
+
+    async adminDeleteMusicBlocklist(termId: number): Promise<{ music_admin: Record<string, unknown>; message: string }> {
+        const { data } = await http.delete(`/admin/music/blocklist/${termId}`);
+        return data;
+    },
+
+    async adminRefundMusicGeneration(uuid: string): Promise<{ music_admin: Record<string, unknown>; message: string }> {
+        const { data } = await http.post(`/admin/music/generations/${uuid}/refund`);
+        return data;
+    },
+
+    async adminRetryMusicDownload(uuid: string): Promise<{ music_admin: Record<string, unknown>; message: string }> {
+        const { data } = await http.post(`/admin/music/generations/${uuid}/retry-download`);
         return data;
     },
 };

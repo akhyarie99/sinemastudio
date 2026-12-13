@@ -230,6 +230,8 @@ export interface MotionScene {
         move: string;
     };
     transition_in: string;
+    video_asset_uuid?: string | null;
+    video_url?: string | null;
 }
 
 export type MotionFusionMode = 'none' | 'alternate' | 'kinetic_overlay';

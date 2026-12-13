@@ -238,4 +238,57 @@ it('detects unvocalized Arabic, injects Tashkeel instructions, and adds Harakat 
         ->postJson('/api/tools/arabic-harakat', ['text' => 'بسم الله الرحمن الرحيم'])
         ->assertOk()
         ->assertJsonPath('vocalized_text', 'بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ');
+
+    // Automatically splits inline mixed Indonesian + Arabic onto separate lines (idempotent)
+    $mixed = 'Mari kita resapi firman-Nya: وَاصْبِرْ وَمَا صَبْرُكَ إِلَّا بِاللَّهِ. Dan bersabarlah! Stay strong.';
+    $expected = "Mari kita resapi firman-Nya:\nوَاصْبِرْ وَمَا صَبْرُكَ إِلَّا بِاللَّهِ.\nDan bersabarlah! Stay strong.";
+
+    expect($service::formatMultilingualLines($mixed))->toBe($expected)
+        ->and($service::formatMultilingualLines($expected))->toBe($expected)
+        ->and($service::formatMultilingualLines("بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ.\nوَالْعَصْرِ."))
+        ->toBe("بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ.\nوَالْعَصْرِ.");
+});
+
+it('automatically formats mixed Indonesian, English, and Arabic lines when generating voice scripts', function () {
+    $this->seed(DatabaseSeeder::class);
+
+    Http::fake([
+        'https://generativelanguage.googleapis.com/v1beta/models?*' => Http::response(['models' => []], 200),
+        'https://generativelanguage.googleapis.com/v1beta/models/*:generateContent*' => Http::response([
+            'candidates' => [[
+                'content' => ['parts' => [['text' => json_encode([
+                    'title' => 'Sabar Tiga Bahasa',
+                    'narration' => 'Selamat pagi sahabat, stay strong! Ingatlah firman-Nya: وَاصْبِرْ وَمَا صَبْرُكَ إِلَّا بِاللَّهِ. Semoga harimu berkah.',
+                ])]]],
+            ]],
+        ], 200),
+    ]);
+
+    $owner = User::factory()->create(['credit_balance' => 4]);
+    app(ApiKeyService::class)->store($owner, ApiKeyProvider::Gemini, ['api_key' => 'AIzaVoiceMultiKey0001']);
+
+    $createRes = $this->actingAs($owner)
+        ->postJson('/api/projects', [
+            'type' => 'voice',
+            'topic' => 'Motivasi pagi islami campur Inggris dan ayat Arab',
+            'language_code' => 'id',
+            'duration_minutes' => 1,
+        ])
+        ->assertCreated();
+
+    $uuid = $createRes->json('project.uuid');
+    $project = Project::query()->where('uuid', $uuid)->firstOrFail();
+
+    $this->actingAs($owner)
+        ->postJson("/api/projects/{$uuid}/voice/script", [
+            'idea' => 'Motivasi pagi islami campur Inggris dan ayat Arab',
+            'duration_minutes' => 1,
+            'language_code' => 'id',
+            'tone' => 'Campuran ID + EN + doa Arab',
+        ])
+        ->assertAccepted();
+
+    $project->refresh();
+    expect($project->render_settings['voice_script'] ?? '')
+        ->toBe("Selamat pagi sahabat, stay strong! Ingatlah firman-Nya:\nوَاصْبِرْ وَمَا صَبْرُكَ إِلَّا بِاللَّهِ.\nSemoga harimu berkah.");
 });

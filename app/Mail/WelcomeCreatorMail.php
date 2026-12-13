@@ -24,7 +24,7 @@ final class WelcomeCreatorMail extends Mailable
     public function envelope(): Envelope
     {
         return new Envelope(
-            subject: 'Selamat Datang di Sinema Studio — Akun Anda Aktif!',
+            subject: 'Selamat Datang di Studio Produksi — Akun Anda Aktif!',
         );
     }
 

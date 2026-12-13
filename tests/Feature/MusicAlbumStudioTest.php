@@ -1,0 +1,392 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Domain\Music\Dispatcher\MusicDispatcher;
+use App\Domain\Music\Settings\MusicSettingsService;
+use App\Enums\ApiKeyProvider;
+use App\Enums\UserRole;
+use App\Models\MusicAlbum;
+use App\Models\MusicAlbumTrack;
+use App\Models\MusicGeneration;
+use App\Models\Project;
+use App\Models\User;
+use App\Services\Credits\CreditService;
+use App\Services\Keys\ApiKeyService;
+use Database\Seeders\DatabaseSeeder;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+
+function makeSilenceWavBytes(int $durationMs = 1500, int $sampleRate = 16000): string
+{
+    $numSamples = (int) round(($durationMs / 1000) * $sampleRate);
+    $dataSize = $numSamples * 2;
+    $header = pack(
+        'a4Va4a4VvvVVvva4V',
+        'RIFF',
+        36 + $dataSize,
+        'WAVE',
+        'fmt ',
+        16,
+        1,
+        1,
+        $sampleRate,
+        $sampleRate * 2,
+        2,
+        16,
+        'data',
+        $dataSize,
+    );
+
+    return $header.str_repeat("\x00\x00", $numSamples);
+}
+
+it('moderates prompts before charging, respects max_parallel=2, downloads 2 mp3 files, and refunds on failure or timeout', function () {
+    $this->seed(DatabaseSeeder::class);
+    Queue::fake();
+
+    $settings = app(MusicSettingsService::class);
+    $settings->save([
+        'api_key' => 'mgkey_test_secret_123456',
+        'base_url' => 'https://mugen.dinogreen.id',
+        'enabled' => true,
+        'paused' => false,
+        'max_parallel' => 2,
+        'credit_cost' => 2,
+        'mugen_cost_per_generate_idr' => 1500,
+        'free_trial' => false,
+    ]);
+
+    $user = User::factory()->create(['credit_balance' => 0]);
+    app(CreditService::class)->adjust($user, 10, note: 'Test saldo');
+    $this->actingAs($user);
+
+    // 1. Prompt mengandung artis berhak cipta ditolak sebelum potong kredit
+    $blockedRes = $this->postJson('/api/music/generate', [
+        'mode' => 'prompt',
+        'title' => 'Lagu Pop',
+        'prompt' => 'Lagu pop mirip gaya Taylor Swift di stadion',
+    ]);
+    $blockedRes->assertStatus(422);
+    expect($user->fresh()->credit_balance)->toBe(10);
+    expect(MusicGeneration::query()->where('user_id', $user->id)->where('status', 'blocked')->exists())->toBeTrue();
+
+    // 2. Antrekan 3 lagu -> saldo berkurang 6 (10 -> 4)
+    foreach ([1, 2, 3] as $n) {
+        $okRes = $this->postJson('/api/music/generate', [
+            'mode' => 'prompt',
+            'title' => "Melodi Senja #{$n}",
+            'prompt' => "Lagu akustik instrumental senja menenangkan ke-{$n}",
+            'is_instrumental' => true,
+        ]);
+        $okRes->assertCreated();
+    }
+    expect($user->fresh()->credit_balance)->toBe(4);
+
+    // 3. Dispatcher hanya mengirim max 2 paralel ke MuGen
+    $genCounter = 0;
+    $fakeMp3 = str_repeat('ID3_FAKE_MP3_PAYLOAD_', 60);
+    Http::fake([
+        'https://mugen.dinogreen.id/api/v1/generate' => function () use (&$genCounter) {
+            $genCounter++;
+
+            return Http::response(['task_id' => 'task_'.$genCounter], 200);
+        },
+        'https://mugen.dinogreen.id/api/v1/tasks/task_1' => Http::response([
+            'status' => 'ready',
+            'progress' => 100,
+            'files' => [
+                ['file_id' => 'file_1a', 'duration_seconds' => 120],
+                ['file_id' => 'file_1b', 'duration_seconds' => 122],
+            ],
+        ], 200),
+        'https://mugen.dinogreen.id/api/v1/tasks/task_2' => Http::response([
+            'status' => 'failed',
+            'error' => 'Generation failed on upstream engine',
+        ], 200),
+        'https://mugen.dinogreen.id/api/v1/tasks/task_3' => Http::response([
+            'status' => 'pending',
+            'progress' => 30,
+        ], 200),
+        'https://mugen.dinogreen.id/api/v1/download/*' => Http::response($fakeMp3, 200, ['Content-Type' => 'audio/mpeg']),
+    ]);
+
+    $dispatcher = app(MusicDispatcher::class);
+
+    // Tick 1: submit task_1 dan task_2 (slot max=2 -> task_3 tetap queued)
+    $tick1 = $dispatcher->tick();
+    expect($tick1['submitted'])->toBe(2);
+    expect(MusicGeneration::query()->where('status', 'queued')->count())->toBe(1);
+
+    // Tick 2: poll task_1 (completed + 2 MP3 files) dan task_2 (failed + refund +2 kredit -> saldo 6), serta submit task_3!
+    $tick2 = $dispatcher->tick();
+    expect($tick2['completed'])->toBe(1);
+    expect($tick2['failed'])->toBe(1);
+    expect($tick2['submitted'])->toBe(1);
+    expect($user->fresh()->credit_balance)->toBe(6);
+
+    $gen1 = MusicGeneration::query()->where('mugen_task_id', 'task_1')->with('files.asset')->firstOrFail();
+    expect($gen1->status)->toBe('completed');
+    expect($gen1->files)->toHaveCount(2);
+    expect($gen1->files[0]->asset)->not->toBeNull();
+
+    $gen2 = MusicGeneration::query()->where('mugen_task_id', 'task_2')->firstOrFail();
+    expect($gen2->status)->toBe('failed');
+    expect($gen2->refunded_at)->not->toBeNull();
+
+    // 4. Timeout > 20 menit me-refund task_3 otomatis (saldo 6 -> 8)
+    $gen3 = MusicGeneration::query()->where('mugen_task_id', 'task_3')->firstOrFail();
+    $gen3->forceFill(['submitted_at' => now()->subMinutes(25)])->save();
+    $tick3 = $dispatcher->tick(dispatchNew: false);
+    expect($tick3['timed_out'])->toBe(1);
+    expect($gen3->fresh()->refunded_at)->not->toBeNull();
+    expect($user->fresh()->credit_balance)->toBe(8);
+});
+
+it('pauses dispatcher on MuGen 400 quota exhausted without losing queued jobs or user credits', function () {
+    $this->seed(DatabaseSeeder::class);
+    Queue::fake();
+
+    $settings = app(MusicSettingsService::class);
+    $settings->save([
+        'api_key' => 'mgkey_quota_empty',
+        'enabled' => true,
+        'paused' => false,
+        'max_parallel' => 2,
+        'credit_cost' => 2,
+        'mugen_cost_per_generate_idr' => 1500,
+        'free_trial' => false,
+    ]);
+
+    $user = User::factory()->create(['credit_balance' => 0]);
+    app(CreditService::class)->adjust($user, 5, note: 'Test saldo');
+    $this->actingAs($user);
+
+    $this->postJson('/api/music/generate', [
+        'mode' => 'prompt',
+        'title' => 'Lagu Test Kuota',
+        'prompt' => 'Acoustic morning coffee vibes, instrumental',
+        'is_instrumental' => true,
+    ])->assertCreated();
+
+    Http::fake([
+        'https://mugen.dinogreen.id/api/v1/generate' => Http::response([
+            'detail' => 'Quota habis, silakan topup saldo MuGen Anda.',
+        ], 400),
+    ]);
+
+    $result = app(MusicDispatcher::class)->tick();
+    expect($result['paused'])->toBeTrue();
+    expect($settings->isPaused())->toBeTrue();
+    expect(MusicGeneration::query()->where('user_id', $user->id)->firstOrFail()->status)->toBe('queued');
+});
+
+it('creates AI album plan with character lock, exports Flow extension packet, compiles album MP4 with chapters, and enforces 403 ownership', function () {
+    $this->seed(DatabaseSeeder::class);
+    Queue::fake();
+
+    $user = User::factory()->create(['credit_balance' => 20]);
+    $otherUser = User::factory()->create(['credit_balance' => 20]);
+
+    Http::fake([
+        'https://generativelanguage.googleapis.com/v1beta/models?*' => Http::response(['models' => []], 200),
+        'https://generativelanguage.googleapis.com/v1beta/models/*:generateContent*' => Http::response([
+            'candidates' => [[
+                'content' => ['parts' => [['text' => json_encode([
+                    'character_name' => 'Raka',
+                    'character_visual_summary' => 'Pria muda berjaket denim biru di kota hujan',
+                    'tracks' => [
+                        [
+                            'position' => 1,
+                            'title' => 'Rintik Pertama',
+                            'styles' => 'warm acoustic pop ballad, piano, 78 bpm',
+                            'mugen_prompt' => 'Melancholic acoustic pop song about first rain in the city',
+                            'lyrics' => "[Verse 1]\nHujan turun perlahan\n[Chorus]\nKenangan kembali hadir",
+                            'is_instrumental' => false,
+                            'shots' => [
+                                ['position' => 1, 'visual_prompt' => 'Raka walking under warm streetlamp', 'camera_motion' => 'zoom_in', 'lyric_cue' => 'Hujan turun', 'duration_seconds' => 6],
+                                ['position' => 2, 'visual_prompt' => 'Close up coffee cup by window', 'camera_motion' => 'pan_left', 'lyric_cue' => 'Kenangan', 'duration_seconds' => 6],
+                                ['position' => 3, 'visual_prompt' => 'City lights reflecting on asphalt', 'camera_motion' => 'tilt_up', 'lyric_cue' => 'Kembali', 'duration_seconds' => 6],
+                                ['position' => 4, 'visual_prompt' => 'Smiling calmly at sunrise', 'camera_motion' => 'zoom_out', 'lyric_cue' => 'Hadir', 'duration_seconds' => 6],
+                            ],
+                        ],
+                        [
+                            'position' => 2,
+                            'title' => 'Pelangi Usai Hujan',
+                            'styles' => 'uplifting indie acoustic pop, warm guitar, 94 bpm',
+                            'mugen_prompt' => 'Hopeful uplifting pop song after storm clears',
+                            'lyrics' => "[Verse 1]\nLangit mulai cerah\n[Chorus]\nLangkah baru dimulai",
+                            'is_instrumental' => false,
+                            'shots' => [
+                                ['position' => 1, 'visual_prompt' => 'Golden sunlight over wet street', 'camera_motion' => 'zoom_in', 'lyric_cue' => 'Langit cerah', 'duration_seconds' => 6],
+                                ['position' => 2, 'visual_prompt' => 'Raka smiling on rooftop', 'camera_motion' => 'pan_right', 'lyric_cue' => 'Langkah baru', 'duration_seconds' => 6],
+                                ['position' => 3, 'visual_prompt' => 'Warm breeze through trees', 'camera_motion' => 'static', 'lyric_cue' => 'Dimulai', 'duration_seconds' => 6],
+                                ['position' => 4, 'visual_prompt' => 'Wide skyline sunset', 'camera_motion' => 'zoom_out', 'lyric_cue' => 'Harapan', 'duration_seconds' => 6],
+                            ],
+                        ],
+                    ],
+                ])]]],
+            ]],
+        ], 200),
+    ]);
+
+    app(ApiKeyService::class)->store($user, ApiKeyProvider::Gemini, [
+        'api_key' => 'AIzaSyTestGeminiAlbumKey123456789',
+    ]);
+
+    $this->actingAs($user);
+
+    $createRes = $this->postJson('/api/albums', [
+        'title' => 'Album Hujan & Harapan',
+        'theme_idea' => 'Kisah perjalanan hati melewati hujan hingga mentari pagi',
+        'genre' => 'Acoustic Pop',
+        'language_code' => 'id',
+        'aspect_ratio' => '16:9',
+        'track_count' => 2,
+        'auto_plan' => true,
+    ]);
+    $createRes->assertCreated();
+    $albumUuid = (string) $createRes->json('album.uuid');
+    expect($createRes->json('album.tracks'))->toHaveCount(2);
+    expect((string) $createRes->json('album.character_lock_summary'))->toContain('CHARACTER LOCK');
+
+    // Paket Flow Extension
+    $packetRes = $this->getJson("/api/albums/{$albumUuid}/flow-packet");
+    $packetRes->assertOk()
+        ->assertJsonPath('project_type', 'music_album');
+    expect($packetRes->json('shots'))->toHaveCount(8);
+
+    // Isolasi kepemilikan 403
+    $this->actingAs($otherUser);
+    $this->getJson("/api/albums/{$albumUuid}/status")->assertForbidden();
+    $this->getJson("/api/albums/{$albumUuid}/flow-packet")->assertForbidden();
+
+    // Upload audio WAV singkat ke 2 track dan kompilasi Album MP4 nyata via FFmpeg
+    $this->actingAs($user);
+    $album = MusicAlbum::query()->where('uuid', $albumUuid)->with('tracks')->firstOrFail();
+    $wavBytes = makeSilenceWavBytes(1600);
+
+    foreach ($album->tracks as $track) {
+        $wavFile = UploadedFile::fake()->createWithContent("track_{$track->position}.wav", $wavBytes);
+        $this->post("/api/album-tracks/{$track->uuid}/upload-audio", [
+            'audio' => $wavFile,
+            'duration_seconds' => 2,
+        ])->assertOk();
+    }
+
+    $compileRes = $this->postJson("/api/albums/{$albumUuid}/compile");
+    if ($compileRes->status() !== 200) {
+        test()->fail('Compile failed ('.$compileRes->status().'): '.($compileRes->json('message') ?? $compileRes->content()));
+    }
+    $compileRes->assertOk();
+    expect($compileRes->json('album.status'))->toBe('completed');
+    expect($compileRes->json('album.compiled_url'))->not->toBeNull();
+    expect($compileRes->json('album.compiled_chapters'))->toHaveCount(2);
+    expect($compileRes->json('album.compiled_chapters.0.timestamp'))->toBe('00:00');
+});
+
+it('restricts admin music controls to admin users and syncs /api/v1/me quota', function () {
+    $this->seed(DatabaseSeeder::class);
+
+    $regular = User::factory()->create(['role' => UserRole::User]);
+    $admin = User::factory()->create(['role' => UserRole::Admin]);
+
+    $this->actingAs($regular);
+    $this->postJson('/admin/music/settings', [
+        'enabled' => true,
+        'max_parallel' => 2,
+        'credit_cost' => 2,
+        'mugen_cost_per_generate_idr' => 1500,
+        'free_trial' => false,
+    ])->assertForbidden();
+
+    $this->actingAs($admin);
+    $this->get('/admin')->assertOk();
+
+    $this->postJson('/admin/music/settings', [
+        'api_key' => 'mgkey_admin_test_987654',
+        'base_url' => 'https://mugen.dinogreen.id',
+        'enabled' => true,
+        'max_parallel' => 2,
+        'credit_cost' => 3,
+        'mugen_cost_per_generate_idr' => 1500,
+        'free_trial' => true,
+    ])->assertOk();
+
+    Http::fake([
+        'https://mugen.dinogreen.id/api/v1/me' => Http::response([
+            'tier' => 'pro',
+            'remaining_quota' => 450,
+            'active_tasks' => 1,
+        ], 200),
+    ]);
+
+    $quotaRes = $this->postJson('/admin/music/check-quota');
+    $quotaRes->assertOk()
+        ->assertJsonPath('quota.remaining_quota', 450)
+        ->assertJsonPath('music_admin.settings.masked_api_key', 'mgkey_ad...7654');
+});
+
+it('downloads all completed music files as a ZIP archive and exposes drive backup status cleanly', function () {
+    $this->seed(DatabaseSeeder::class);
+
+    $user = User::factory()->create(['credit_balance' => 10]);
+    $this->actingAs($user);
+
+    $assetService = app(\App\Services\Studio\AssetService::class);
+    $asset1 = $assetService->storeBytes(
+        user: $user,
+        bytes: str_repeat('ID3_FAKE_MP3_1_', 50),
+        kind: \App\Enums\AssetKind::Audio,
+        source: \App\Enums\AssetSource::Mugen,
+        mime: 'audio/mpeg',
+        extension: 'mp3',
+        durationMs: 120000,
+        meta: ['title' => 'Lagu Test Zip'],
+    );
+    $asset2 = $assetService->storeBytes(
+        user: $user,
+        bytes: str_repeat('ID3_FAKE_MP3_2_', 50),
+        kind: \App\Enums\AssetKind::Audio,
+        source: \App\Enums\AssetSource::Mugen,
+        mime: 'audio/mpeg',
+        extension: 'mp3',
+        durationMs: 125000,
+        meta: ['title' => 'Lagu Test Zip'],
+    );
+
+    $gen = MusicGeneration::query()->create([
+        'uuid' => (string) \Illuminate\Support\Str::uuid(),
+        'user_id' => $user->id,
+        'mode' => 'prompt',
+        'title' => 'Lagu Test Zip',
+        'source' => 'manual',
+        'status' => 'completed',
+        'progress' => 100,
+        'completed_at' => now(),
+    ]);
+
+    \App\Models\MusicFile::query()->create([
+        'uuid' => (string) \Illuminate\Support\Str::uuid(),
+        'music_generation_id' => $gen->id,
+        'asset_id' => $asset1->id,
+        'variant' => 1,
+        'mugen_file_id' => 'mgf_zip_1',
+        'duration_seconds' => 120,
+    ]);
+    \App\Models\MusicFile::query()->create([
+        'uuid' => (string) \Illuminate\Support\Str::uuid(),
+        'music_generation_id' => $gen->id,
+        'asset_id' => $asset2->id,
+        'variant' => 2,
+        'mugen_file_id' => 'mgf_zip_2',
+        'duration_seconds' => 125,
+    ]);
+
+    $this->get('/music')->assertOk();
+
+    $zipRes = $this->get('/api/music/download-all-zip?scope=today');
+    $zipRes->assertOk();
+    expect(strtolower((string) $zipRes->headers->get('content-type')))->toContain('zip');
+});

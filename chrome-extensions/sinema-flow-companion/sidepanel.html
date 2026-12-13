@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sinema Flow Companion</title>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            padding: 12px;
+            background: #090d16;
+            color: #e2e8f0;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            font-size: 12px;
+            line-height: 1.45;
+        }
+        .header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid #1e293b;
+        }
+        .brand { font-weight: 800; font-size: 13px; color: #facc15; }
+        .sub { font-size: 11px; color: #94a3b8; }
+        .toolbar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin: 10px 0;
+        }
+        button, .btn-link, select {
+            border: 1px solid #334155;
+            background: #1e293b;
+            color: #e2e8f0;
+            border-radius: 8px;
+            padding: 6px 10px;
+            font-size: 11px;
+            font-weight: 600;
+            text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+        }
+        button, .btn-link { cursor: pointer; }
+        button:hover, .btn-link:hover { background: #334155; }
+        button:disabled { opacity: 0.48; cursor: not-allowed; }
+        select { background: #020617; width: 100%; font-weight: 500; }
+        button.primary {
+            background: #facc15;
+            color: #090d16;
+            border-color: #facc15;
+        }
+        button.primary:hover:not(:disabled) { background: #fde047; }
+        button.violet {
+            background: #a78bfa;
+            color: #090d16;
+            border-color: #a78bfa;
+        }
+        button.violet:hover:not(:disabled) { background: #c4b5fd; }
+        button.success {
+            background: #10b981;
+            color: #090d16;
+            border-color: #10b981;
+        }
+        button.danger {
+            background: rgba(244, 63, 94, 0.16);
+            color: #fda4af;
+            border-color: rgba(244, 63, 94, 0.45);
+        }
+        .card {
+            background: #0f172a;
+            border: 1px solid #1e293b;
+            border-radius: 10px;
+            padding: 10px;
+            margin-bottom: 8px;
+        }
+        .auto-card {
+            background: linear-gradient(155deg, rgba(15, 23, 42, 0.98), rgba(46, 16, 101, 0.25));
+            border: 1px solid rgba(167, 139, 250, 0.35);
+            border-radius: 10px;
+            padding: 10px;
+            margin-bottom: 10px;
+        }
+        .auto-title {
+            font-weight: 800;
+            font-size: 11px;
+            color: #c4b5fd;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            margin-bottom: 8px;
+        }
+        .grid-2 {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 6px;
+            margin-bottom: 8px;
+        }
+        .field-label {
+            display: block;
+            font-size: 10px;
+            color: #94a3b8;
+            margin-bottom: 3px;
+        }
+        .divider {
+            border-top: 1px solid #1e293b;
+            margin: 9px 0;
+        }
+        .lock-box { font-size: 11px; color: #cbd5e1; margin-top: 4px; }
+        .lock-label { color: #facc15; font-weight: 700; }
+        .notice {
+            padding: 8px 10px;
+            border-radius: 8px;
+            font-size: 11px;
+            margin-bottom: 8px;
+            display: none;
+        }
+        .notice.info { display: block; background: rgba(56, 189, 248, 0.14); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.35); }
+        .notice.error { display: block; background: rgba(244, 63, 94, 0.15); color: #fda4af; border: 1px solid rgba(244, 63, 94, 0.35); }
+        .shot-head {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+            margin-bottom: 6px;
+        }
+        .pill {
+            display: inline-block;
+            padding: 2px 7px;
+            border-radius: 999px;
+            font-size: 10px;
+            font-weight: 700;
+            background: #1e293b;
+            color: #facc15;
+        }
+        .pill.done { background: rgba(16, 185, 129, 0.2); color: #6ee7b7; }
+        .shot-thumb {
+            width: 100%;
+            max-height: 110px;
+            object-fit: cover;
+            border-radius: 6px;
+            border: 1px solid #1e293b;
+            margin-bottom: 6px;
+        }
+        .prompt-preview {
+            background: #020617;
+            border: 1px solid #1e293b;
+            border-radius: 6px;
+            padding: 6px;
+            font-size: 11px;
+            color: #cbd5e1;
+            max-height: 70px;
+            overflow-y: auto;
+            margin-bottom: 6px;
+            white-space: pre-wrap;
+        }
+        .actions { display: flex; flex-wrap: wrap; gap: 5px; }
+        .empty {
+            border: 1px dashed #334155;
+            border-radius: 10px;
+            padding: 20px;
+            text-align: center;
+            color: #94a3b8;
+        }
+        #jsonPasteBox {
+            width: 100%;
+            min-height: 80px;
+            background: #020617;
+            color: #e2e8f0;
+            border: 1px solid #334155;
+            border-radius: 8px;
+            padding: 8px;
+            font-size: 11px;
+            margin-bottom: 6px;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <div>
+            <div class="brand">Sinema Flow Companion v1.2.6</div>
+            <div class="sub" id="projectTitle">Menunggu paket JSON dari Sinema Studio…</div>
+        </div>
+        <a class="btn-link" href="https://labs.google/fx/tools/flow" target="_blank" rel="noopener">Google Flow ↗</a>
+    </div>
+
+    <div class="toolbar">
+        <label class="btn-link">
+            <span>Muat File .JSON</span>
+            <input type="file" id="jsonFileInput" accept=".json,application/json" style="display:none" />
+        </label>
+        <button type="button" id="togglePasteBtn">Tempel JSON Manual</button>
+        <button type="button" id="clearQueueBtn">Reset Status</button>
+    </div>
+
+    <div id="pasteContainer" style="display:none; margin-bottom:10px;">
+        <textarea id="jsonPasteBox" placeholder='Tempel isi JSON dari tombol "Unduh Paket JSON" di sini...'></textarea>
+        <button type="button" class="primary" id="applyPasteBtn">Muat Antrian JSON</button>
+    </div>
+
+    <div id="noticeBox" class="notice"></div>
+
+    <div id="automationCard" class="auto-card" style="display:none;">
+        <div class="auto-title">⚡ Otomasi 1-Klik Google Flow</div>
+        <div class="grid-2">
+            <div>
+                <label class="field-label" for="queueDelaySelect">Jeda Kirim Antar Shot</label>
+                <select id="queueDelaySelect">
+                    <option value="8000">8 detik (Cepat)</option>
+                    <option value="12000" selected>12 detik (Aman)</option>
+                    <option value="18000">18 detik (Sangat Aman)</option>
+                </select>
+            </div>
+            <div>
+                <label class="field-label" for="maxParallelSelect">Maks Render Paralel Flow</label>
+                <select id="maxParallelSelect">
+                    <option value="2" selected>Tunggu jika ≥ 2 proses</option>
+                    <option value="3">Tunggu jika ≥ 3 proses</option>
+                    <option value="99">Tanpa batas</option>
+                </select>
+            </div>
+        </div>
+        <div class="actions">
+            <button type="button" class="primary" id="runAllQueueBtn">▶ Auto-Generate Penuh (Isi + →)</button>
+            <button type="button" class="success" id="runAssistedChainBtn">🤝 Auto-Isi Berantai (Klik → Sendiri)</button>
+            <button type="button" class="danger" id="stopQueueBtn" style="display:none;">⏸ Hentikan Antrian</button>
+        </div>
+        <div class="sub" style="margin-top:4px; font-size:10px;">
+            Pakai <strong>Auto-Isi Berantai</strong> bila di browser ber-BOTFLOW tombol → butuh klik fisik (extension otomatis mengisi shot berikutnya tepat setelah Anda klik →).
+        </div>
+
+        <div class="divider"></div>
+
+        <div>
+            <label class="field-label" for="upscaleQualitySelect">Upscale Sebelum Download Semua Hasil</label>
+            <select id="upscaleQualitySelect">
+                <option value="1080p" selected>1080p / 2K — Resolusi Ditingkatkan (Rekomendasi)</option>
+                <option value="4k">4K — Resolusi Ditingkatkan (50 Kredit / klip)</option>
+                <option value="720p">720p — Ukuran Asli (Tanpa Upscale)</option>
+            </select>
+        </div>
+        <div class="actions" style="margin-top: 7px;">
+            <button type="button" class="violet" id="upscaleDownloadAllBtn">⬇ Upscale &amp; Unduh Semua Jadi</button>
+            <button type="button" class="danger" id="stopDownloadBtn" style="display:none;">⏹ Stop Unduh</button>
+        </div>
+        <div id="downloadTargetHint" class="sub" style="margin-top:6px; font-size:10px;">
+            Hasil unduhan otomatis diberi nama urut sesuai naskah (<code>01_...mp4</code>) di subfolder Downloads Chrome.
+        </div>
+
+        <div class="divider"></div>
+
+        <div>
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:6px; margin-bottom:5px;">
+                <span class="field-label" style="margin:0; font-weight:700; color:#7dd3fc;">☁️ Direct-to-Google-Drive (0 MB Beban VPS)</span>
+                <button type="button" id="checkDriveBtn" style="padding:3px 7px; font-size:10px;">Cek Drive</button>
+            </div>
+            <div id="driveStatusText" class="sub" style="margin-bottom:6px; font-size:10px;">
+                Aktifkan untuk langsung mengirim hasil 1080p/4K ke Google Drive akun Anda (proyek tiap user terpisah).
+            </div>
+            <label style="display:flex; align-items:center; gap:6px; font-size:11px; color:#e2e8f0; margin-bottom:4px; cursor:pointer;">
+                <input type="checkbox" id="driveAutoUploadCheck" style="accent-color:#38bdf8;" />
+                <span>Auto-Upload hasil download Flow ke Google Drive</span>
+            </label>
+            <label style="display:flex; align-items:center; gap:6px; font-size:11px; color:#cbd5e1; margin-bottom:6px; cursor:pointer;">
+                <input type="checkbox" id="driveDeleteLocalCheck" style="accent-color:#10b981;" />
+                <span>Hapus file lokal di RDP/PC setelah masuk Drive</span>
+            </label>
+            <div class="actions">
+                <button type="button" id="uploadScriptNotesBtn">📝 Upload Urutan Naskah (.txt) ke Drive</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="masterRefsCard" class="card" style="display:none;">
+        <div style="font-weight:700; color:#facc15; margin-bottom:4px;">Kunci Karakter &amp; Studio (Ingredients Flow)</div>
+        <div id="lockSummary"></div>
+        <div id="masterButtons" class="actions" style="margin-top:6px;"></div>
+    </div>
+
+    <div id="shotsContainer">
+        <div class="empty">
+            Buka <strong>Video AI / Seri / Motion / Podcast</strong> di Sinema Studio, klik <strong>Kirim JSON ke Chrome Extension</strong> atau muat file <code>.json</code> di atas.
+        </div>
+    </div>
+
+    <script src="sidepanel.js"></script>
+</body>
+</html>

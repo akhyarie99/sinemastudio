@@ -151,4 +151,20 @@ class User extends Authenticatable
     {
         return $this->hasOne(UserDriveConnection::class);
     }
+
+    /**
+     * @return HasMany<MusicAlbum, $this>
+     */
+    public function musicAlbums(): HasMany
+    {
+        return $this->hasMany(MusicAlbum::class);
+    }
+
+    /**
+     * @return HasMany<MusicGeneration, $this>
+     */
+    public function musicGenerations(): HasMany
+    {
+        return $this->hasMany(MusicGeneration::class);
+    }
 }

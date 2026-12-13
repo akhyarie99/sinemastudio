@@ -14,7 +14,7 @@ const { t } = useI18n();
 const authStore = useAuthStore();
 const catalogStore = useCatalogStore();
 
-const activeTab = ref<'video' | 'motion' | 'voice' | 'visualizer'>('video');
+const activeTab = ref<'video' | 'motion' | 'voice' | 'visualizer' | 'podcast' | 'music'>('video');
 const nicheQuery = ref('');
 const selectedNiche = ref<NicheItem | null>(null);
 const topic = ref('');
@@ -29,6 +29,16 @@ const showDurationModal = ref(false);
 const chosenAngleIndex = ref<number>(0);
 const durations = [1, 3, 5, 8, 10, 15, 20, 30];
 
+const seriesAngleMode = ref<'all' | 0 | 1 | 2>('all');
+const seriesEpisodeCount = ref<number>(10);
+const seriesDurationPerPart = ref<number>(3);
+const seriesAspect = ref<'16:9' | '9:16'>('16:9');
+const seriesTitle = ref('');
+const busySeries = ref(false);
+const seriesPresets = [3, 5, 10, 15, 20];
+const seriesDurations = [1, 3, 5, 8, 10, 15];
+const seriesPanelEl = ref<HTMLElement | null>(null);
+
 const creatingMotion = ref(false);
 const creatingVoice = ref(false);
 const creatingVisualizer = ref(false);
@@ -37,6 +47,12 @@ const visualizerAspect = ref<'16:9' | '9:16'>('16:9');
 const voiceTopic = ref('');
 const voiceDuration = ref<number>(3);
 const voiceLanguage = ref('id');
+const creatingPodcast = ref(false);
+const podcastTopic = ref('');
+const podcastDuration = ref<number>(3);
+const podcastLanguage = ref('id');
+const podcastAspect = ref<'16:9' | '9:16'>('16:9');
+const podcastStyle = ref('ngobrol_santai');
 const phoneWaInput = ref('');
 const savingPhoneWa = ref(false);
 const phoneWaSaved = ref(false);
@@ -127,6 +143,58 @@ function openDurationPicker(index: number): void {
     showDurationModal.value = true;
 }
 
+function focusSeriesWithAngle(mode: 'all' | 0 | 1 | 2): void {
+    seriesAngleMode.value = mode;
+    if (typeof mode === 'number' && angles.value[mode]?.title && !seriesTitle.value.trim()) {
+        seriesTitle.value = angles.value[mode].title;
+    }
+    seriesPanelEl.value?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
+async function handleCreateSeries(openKeyModal: (provider: 'gemini' | 'cloudflare') => void): Promise<void> {
+    if (!hasGeminiKey.value) {
+        openKeyModal('gemini');
+        return;
+    }
+    if (!topic.value.trim() || angles.value.length === 0 || busySeries.value) {
+        return;
+    }
+
+    const count = Math.max(2, Math.min(50, Math.round(Number(seriesEpisodeCount.value) || 5)));
+    seriesEpisodeCount.value = count;
+    const chosenAngles =
+        seriesAngleMode.value === 'all'
+            ? angles.value
+            : angles.value[seriesAngleMode.value]
+              ? [angles.value[seriesAngleMode.value]]
+              : angles.value;
+
+    busySeries.value = true;
+    errorMsg.value = null;
+    try {
+        const res = await api.createSeries({
+            project_uuid: projectUuid.value,
+            niche_slug: selectedNiche.value?.slug ?? null,
+            title: seriesTitle.value.trim() || undefined,
+            topic: topic.value.trim(),
+            source_angles: chosenAngles as unknown as Array<Record<string, unknown>>,
+            language_code: languageCode.value,
+            aspect_ratio: seriesAspect.value,
+            episode_count: count,
+            duration_per_episode: Number(seriesDurationPerPart.value) || 3,
+            auto_generate_outline: true,
+        });
+        const uuid = String((res.series as { uuid?: string }).uuid ?? '');
+        if (uuid) {
+            router.visit(`/series/${uuid}`);
+        }
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
+    } finally {
+        busySeries.value = false;
+    }
+}
+
 async function handleSelectDuration(minutes: number): Promise<void> {
     if (!projectUuid.value) {
         return;
@@ -201,6 +269,30 @@ async function startVisualizerProject(): Promise<void> {
         errorMsg.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
     } finally {
         creatingVisualizer.value = false;
+    }
+}
+
+async function startPodcastProject(): Promise<void> {
+    if (creatingPodcast.value) {
+        return;
+    }
+    creatingPodcast.value = true;
+    errorMsg.value = null;
+    try {
+        const parsedMinutes = Math.max(0.5, Math.min(15, Number(podcastDuration.value) || 3));
+        const res = await api.createProject({
+            type: 'podcast',
+            topic: podcastTopic.value.trim() || undefined,
+            language_code: podcastLanguage.value,
+            duration_minutes: parsedMinutes,
+            aspect_ratio: podcastAspect.value,
+            podcast_style: podcastStyle.value,
+        });
+        router.visit(`/podcast/${res.project.uuid}`);
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
+    } finally {
+        creatingPodcast.value = false;
     }
 }
 
@@ -348,6 +440,30 @@ onMounted(() => {
                 @click="activeTab = 'visualizer'"
             >
                 {{ t('dashboard.tab_visualizer') }}
+            </button>
+            <button
+                type="button"
+                class="rounded-xl px-4 py-2 text-sm font-semibold transition"
+                :class="
+                    activeTab === 'podcast'
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                "
+                @click="activeTab = 'podcast'"
+            >
+                {{ t('dashboard.tab_podcast') }}
+            </button>
+            <button
+                type="button"
+                class="rounded-xl px-4 py-2 text-sm font-semibold transition"
+                :class="
+                    activeTab === 'music'
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'border border-slate-800 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                "
+                @click="activeTab = 'music'"
+            >
+                🎵 Album &amp; Musik AI
             </button>
             <Link
                 href="/autopilot"
@@ -500,14 +616,152 @@ onMounted(() => {
                                 “{{ angle.hook }}”
                             </blockquote>
                         </div>
+                        <div class="mt-4 flex flex-col gap-2">
+                            <button
+                                type="button"
+                                class="rounded-xl bg-amber-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-amber-300"
+                                @click="openDurationPicker(idx)"
+                            >
+                                {{ t('video_ai.choose_angle') }}
+                            </button>
+                            <button
+                                type="button"
+                                class="rounded-xl border border-violet-500/40 bg-violet-500/10 px-3 py-1.5 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/20"
+                                @click="focusSeriesWithAngle(idx as 0 | 1 | 2)"
+                            >
+                                📚 Kembangkan Jadi Seri
+                            </button>
+                        </div>
+                    </article>
+                </div>
+
+                <div
+                    v-if="angles.length > 0"
+                    ref="seriesPanelEl"
+                    class="rounded-2xl border border-violet-500/35 bg-gradient-to-br from-slate-900/95 via-violet-950/20 to-slate-900/95 p-5 shadow-lg"
+                >
+                    <div class="flex flex-wrap items-start justify-between gap-3">
+                        <div>
+                            <span class="rounded-full bg-violet-500/20 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-violet-300 uppercase">
+                                Mode Seri Berkelanjutan (Part 1 – Part {{ Math.max(2, Math.min(50, Math.round(Number(seriesEpisodeCount) || 5))) }})
+                            </span>
+                            <h3 class="mt-2 text-base font-bold text-slate-100">
+                                📚 Buat Cerita Bersambung Otomatis dari 1 Niche &amp; Topik Ini
+                            </h3>
+                            <p class="mt-1 text-xs leading-relaxed text-slate-400">
+                                Tanpa perlu bolak-balik membuat proyek satu per satu. Tentukan sendiri jumlah episode (2 s/d 50 part), AI akan menyusun alur Part 1–N yang saling menyambung dengan Karakter DNA konsisten.
+                            </p>
+                        </div>
+                        <Link
+                            href="/series"
+                            class="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-[11px] font-medium text-slate-300 hover:bg-slate-800"
+                        >
+                            Lihat Daftar Seri →
+                        </Link>
+                    </div>
+
+                    <div class="mt-4 grid gap-4 md:grid-cols-2">
+                        <div>
+                            <label class="mb-1.5 block text-xs font-medium text-slate-300">Sumber Ide Angle</label>
+                            <div class="flex flex-wrap gap-1.5">
+                                <button
+                                    type="button"
+                                    class="rounded-lg px-3 py-1.5 text-xs font-semibold transition"
+                                    :class="seriesAngleMode === 'all' ? 'bg-violet-400 text-slate-950' : 'border border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800'"
+                                    @click="seriesAngleMode = 'all'"
+                                >
+                                    Gabungan 3 Angle ({{ angles.length }})
+                                </button>
+                                <button
+                                    v-for="(ang, idx) in angles"
+                                    :key="idx"
+                                    type="button"
+                                    class="rounded-lg px-3 py-1.5 text-xs font-semibold transition"
+                                    :class="seriesAngleMode === idx ? 'bg-violet-400 text-slate-950' : 'border border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800'"
+                                    @click="seriesAngleMode = idx as 0 | 1 | 2"
+                                >
+                                    Angle #{{ idx + 1 }}
+                                </button>
+                            </div>
+                        </div>
+
+                        <div>
+                            <label class="mb-1.5 block text-xs font-medium text-slate-300">Judul Seri (opsional)</label>
+                            <input
+                                v-model="seriesTitle"
+                                type="text"
+                                maxlength="180"
+                                placeholder="Kosongkan untuk otomatis dari topik / angle..."
+                                class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-violet-400 focus:outline-none"
+                            />
+                        </div>
+
+                        <div>
+                            <label class="mb-1.5 block text-xs font-medium text-slate-300">Jumlah Part / Seri (Bebas: 2 – 50)</label>
+                            <div class="flex flex-wrap items-center gap-1.5">
+                                <button
+                                    v-for="preset in seriesPresets"
+                                    :key="preset"
+                                    type="button"
+                                    class="rounded-lg px-2.5 py-1.5 text-xs font-semibold transition"
+                                    :class="Number(seriesEpisodeCount) === preset ? 'bg-amber-400 text-slate-950' : 'border border-slate-700 bg-slate-950 text-slate-300 hover:bg-slate-800'"
+                                    @click="seriesEpisodeCount = preset"
+                                >
+                                    {{ preset }} Part
+                                </button>
+                                <input
+                                    v-model.number="seriesEpisodeCount"
+                                    type="number"
+                                    min="2"
+                                    max="50"
+                                    class="w-20 rounded-lg border border-violet-500/50 bg-slate-950 px-2.5 py-1.5 text-center text-xs font-bold text-amber-300 focus:border-amber-400 focus:outline-none"
+                                />
+                                <span class="text-[11px] text-slate-400">part</span>
+                            </div>
+                        </div>
+
+                        <div class="grid grid-cols-2 gap-3">
+                            <div>
+                                <label class="mb-1.5 block text-xs font-medium text-slate-300">Durasi per Part</label>
+                                <select
+                                    v-model.number="seriesDurationPerPart"
+                                    class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                                >
+                                    <option v-for="m in seriesDurations" :key="m" :value="m">
+                                        {{ m }} menit / part
+                                    </option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="mb-1.5 block text-xs font-medium text-slate-300">Rasio Layar</label>
+                                <select
+                                    v-model="seriesAspect"
+                                    class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                                >
+                                    <option value="16:9">16:9 (YouTube Landscape)</option>
+                                    <option value="9:16">9:16 (Shorts / Reels / TikTok)</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80 pt-4">
+                        <p class="text-[11px] text-slate-400">
+                            Setiap part akan memiliki halaman Storyboard, Merger &amp; paket Extension Flow tersendiri yang tetap terhubung ke seri ini.
+                        </p>
                         <button
                             type="button"
-                            class="mt-4 rounded-xl bg-amber-400 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-amber-300"
-                            @click="openDurationPicker(idx)"
+                            :disabled="busySeries"
+                            class="rounded-xl bg-violet-400 px-5 py-2.5 text-xs font-bold text-slate-950 transition hover:bg-violet-300 disabled:opacity-50"
+                            @click="handleCreateSeries(openKeyModal)"
                         >
-                            {{ t('video_ai.choose_angle') }}
+                            {{
+                                busySeries
+                                    ? `⏳ Menyusun Outline Part 1 – ${Math.max(2, Math.min(50, Math.round(Number(seriesEpisodeCount) || 5)))}...`
+                                    : `🚀 Susun Outline Part 1 – ${Math.max(2, Math.min(50, Math.round(Number(seriesEpisodeCount) || 5)))} & Buka Studio Seri →`
+                            }}
                         </button>
-                    </article>
+                    </div>
                 </div>
             </template>
         </section>
@@ -638,7 +892,7 @@ onMounted(() => {
         </section>
 
         <!-- TAB VISUALIZER MUSIK & LIRIK -->
-        <section v-else class="space-y-5">
+        <section v-else-if="activeTab === 'visualizer'" class="space-y-5">
             <div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
                 <div class="flex flex-wrap items-start justify-between gap-3">
                     <div>
@@ -708,6 +962,162 @@ onMounted(() => {
                     >
                         {{ creatingVisualizer ? t('app.loading') : t('dashboard.start_visualizer_btn') }}
                     </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB PODCAST AI (2 KARAKTER) -->
+        <section v-else-if="activeTab === 'podcast'" class="space-y-5">
+            <div class="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                        <h2 class="text-base font-bold text-slate-100">{{ t('dashboard.podcast_card_title') }}</h2>
+                        <p class="mt-1 text-xs leading-relaxed text-slate-400">
+                            {{ t('dashboard.podcast_intro') }}
+                        </p>
+                    </div>
+                    <span class="rounded-full bg-amber-400/15 px-3 py-1 text-[11px] font-semibold text-amber-300">
+                        {{ t('dashboard.podcast_badge') }}
+                    </span>
+                </div>
+
+                <div class="mt-5 grid gap-4 md:grid-cols-12">
+                    <div class="md:col-span-6">
+                        <label class="mb-1.5 block text-xs font-semibold text-slate-300">
+                            {{ t('dashboard.podcast_topic_label') }}
+                        </label>
+                        <input
+                            v-model="podcastTopic"
+                            type="text"
+                            maxlength="300"
+                            :placeholder="t('dashboard.podcast_topic_placeholder')"
+                            class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-xs text-slate-100 placeholder:text-slate-500"
+                        />
+                    </div>
+                    <div class="md:col-span-3">
+                        <label class="mb-1.5 block text-xs font-semibold text-slate-300">
+                            {{ t('dashboard.podcast_style_label') }}
+                        </label>
+                        <select
+                            v-model="podcastStyle"
+                            class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-xs text-slate-100"
+                        >
+                            <option value="ngobrol_santai">Obrolan Santai (2 Sahabat)</option>
+                            <option value="tanya_jawab">Tanya-Jawab / Wawancara</option>
+                            <option value="debat_seru">Diskusi / Debat Sehat</option>
+                            <option value="kajian_islami">Kajian Islami &amp; Hikmah</option>
+                            <option value="storytelling_duo">Storytelling 2 Karakter</option>
+                        </select>
+                    </div>
+                    <div class="md:col-span-3">
+                        <label class="mb-1.5 block text-xs font-semibold text-slate-300">
+                            {{ t('video_ai.language_label') }}
+                        </label>
+                        <select
+                            v-model="podcastLanguage"
+                            class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2.5 text-xs text-slate-100"
+                        >
+                            <option v-for="lang in languages" :key="lang.code" :value="lang.code">
+                                {{ lang.native_name }} ({{ lang.name }})
+                            </option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="mt-4 grid gap-4 md:grid-cols-12">
+                    <div class="md:col-span-7">
+                        <label class="mb-1.5 block text-xs font-semibold text-slate-300">
+                            {{ t('dashboard.voice_duration_label') }}
+                        </label>
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <button
+                                v-for="m in [1, 2, 3, 5, 7, 10]"
+                                :key="m"
+                                type="button"
+                                class="rounded-lg border px-2.5 py-1.5 text-xs font-medium transition"
+                                :class="
+                                    Number(podcastDuration) === m
+                                        ? 'border-amber-400 bg-amber-400/15 text-amber-300'
+                                        : 'border-slate-700 text-slate-300 hover:border-slate-500'
+                                "
+                                @click="podcastDuration = m"
+                            >
+                                {{ t('voice_studio.duration_unit', { min: m }) }}
+                            </button>
+                            <input
+                                v-model.number="podcastDuration"
+                                type="number"
+                                min="0.5"
+                                max="15"
+                                step="0.5"
+                                class="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
+                            />
+                            <span class="text-xs text-slate-400">{{ t('voice_studio.minutes_short') }}</span>
+                        </div>
+                    </div>
+                    <div class="md:col-span-5">
+                        <label class="mb-1.5 block text-xs font-semibold text-slate-300">
+                            {{ t('dashboard.visualizer_aspect_label') }}
+                        </label>
+                        <div class="flex gap-2">
+                            <button
+                                type="button"
+                                class="flex-1 rounded-xl border px-3 py-2 text-xs font-semibold transition"
+                                :class="
+                                    podcastAspect === '16:9'
+                                        ? 'border-amber-400 bg-amber-400/15 text-amber-300'
+                                        : 'border-slate-700 text-slate-300'
+                                "
+                                @click="podcastAspect = '16:9'"
+                            >
+                                16:9 YouTube
+                            </button>
+                            <button
+                                type="button"
+                                class="flex-1 rounded-xl border px-3 py-2 text-xs font-semibold transition"
+                                :class="
+                                    podcastAspect === '9:16'
+                                        ? 'border-amber-400 bg-amber-400/15 text-amber-300'
+                                        : 'border-slate-700 text-slate-300'
+                                "
+                                @click="podcastAspect = '9:16'"
+                            >
+                                9:16 Shorts
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80 pt-4">
+                    <p class="text-xs text-slate-400">{{ t('dashboard.podcast_features_hint') }}</p>
+                    <button
+                        type="button"
+                        :disabled="creatingPodcast"
+                        class="rounded-xl bg-amber-400 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                        @click="startPodcastProject"
+                    >
+                        {{ creatingPodcast ? t('app.loading') : t('dashboard.start_podcast_btn') }}
+                    </button>
+                </div>
+            </div>
+        </section>
+
+        <!-- TAB ALBUM & MUSIK AI -->
+        <section v-if="activeTab === 'music'" class="rounded-2xl border border-slate-800 bg-slate-900/70 p-6">
+            <div class="flex flex-wrap items-center justify-between gap-4">
+                <div class="max-w-2xl space-y-2">
+                    <h2 class="text-lg font-bold text-amber-400">🎵 Studio Musik AI (MuGen) &amp; 1 Ide → Album Video Clip MP4</h2>
+                    <p class="text-xs leading-relaxed text-slate-300">
+                        Buat lagu AI utuh (2 variasi MP3 vokal atau instrumental), buat soundtrack khusus dari naskah Video AI Anda, atau cukup tulis <strong>1 Ide Album</strong> untuk menghasilkan Tracklist lengkap, lirik, prompt musik MuGen, prompt video klip konsisten (Cloudflare Gratis / Google Flow Extension), dan kompilasi otomatis menjadi <strong>1 Album Utuh MP4 + Chapter YouTube</strong>.
+                    </p>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    <Link
+                        href="/music"
+                        class="rounded-xl bg-amber-400 px-5 py-3 text-xs font-extrabold text-slate-950 hover:bg-amber-300"
+                    >
+                        🚀 Buka Studio Musik &amp; Album →
+                    </Link>
                 </div>
             </div>
         </section>

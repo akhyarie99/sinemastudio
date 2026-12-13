@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import { api, extractApiError } from '@/lib/api';
 import { downloadFileFromUrl, safeFilename } from '@/lib/download';
+import { downloadFlowPacketFile, sendPacketToFlowExtension } from '@/lib/flowExtension';
 import { getMotionRenderer } from '@/render/motion/renderers';
 import {
     drawKineticKeywordAccentOverlay,
@@ -360,8 +361,23 @@ function drawPreviewFrame(): void {
         ...(isStickmanStyle.value ? { stickman: stickmanConfig.value } : {}),
     };
     const activeStyle = resolveSceneStyleForFusion(drawPlan, scene, sceneIdx);
-    const drawFn = getMotionRenderer(activeStyle || rendererKey.value);
-    drawFn(ctx, localSec, scene, drawPlan, w, h);
+    const vid = scene.video_url ? motionPreviewVideos.get(sceneIdx) : undefined;
+    if (vid && vid.readyState >= 2) {
+        const dur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 5;
+        const desired = localSec % dur;
+        if (Math.abs(vid.currentTime - desired) > 0.14) {
+            vid.currentTime = desired;
+        }
+        const vw = vid.videoWidth || w;
+        const vh = vid.videoHeight || h;
+        const sc = Math.max(w / vw, h / vh);
+        ctx.fillStyle = '#020617';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(vid, (w - vw * sc) / 2, (h - vh * sc) / 2, vw * sc, vh * sc);
+    } else {
+        const drawFn = getMotionRenderer(activeStyle || rendererKey.value);
+        drawFn(ctx, localSec, scene, drawPlan, w, h);
+    }
 
     if (fusionMode.value === 'kinetic_overlay' && activeStyle !== 'kinetic') {
         drawKineticKeywordAccentOverlay(ctx, localSec, scene, resolveStoryPalette(drawPlan), w, h);
@@ -645,6 +661,97 @@ async function handleRenderMp4(): Promise<void> {
     }
 }
 
+const motionFlowNotice = ref<string | null>(null);
+const motionPreviewVideos = new Map<number, HTMLVideoElement>();
+
+function syncMotionPreviewVideos(): void {
+    plan.value.scenes.forEach((sc, idx) => {
+        if (!sc.video_url) return;
+        const existing = motionPreviewVideos.get(idx);
+        if (existing && existing.src === sc.video_url) return;
+        const vid = document.createElement('video');
+        vid.src = sc.video_url;
+        vid.crossOrigin = 'anonymous';
+        vid.muted = true;
+        vid.playsInline = true;
+        vid.preload = 'auto';
+        vid.addEventListener('loadeddata', () => drawPreviewFrame());
+        motionPreviewVideos.set(idx, vid);
+    });
+}
+
+async function sendMotionToFlow(openExtensionModal: () => void): Promise<void> {
+    errorMessage.value = null;
+    motionFlowNotice.value = null;
+    try {
+        const packet = await api.getMotionFlowPacket(props.project.uuid);
+        const sent = sendPacketToFlowExtension(packet);
+        if (sent) {
+            motionFlowNotice.value = 'Paket JSON adegan Motion berhasil dikirim ke Chrome Extension Sinema Flow Companion!';
+        } else {
+            openExtensionModal();
+            motionFlowNotice.value = 'Extension belum terdeteksi — silakan Download & Pasang dari panduan (atau klik Unduh Paket JSON).';
+        }
+    } catch (err) {
+        errorMessage.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
+    }
+}
+
+async function downloadMotionFlowJson(): Promise<void> {
+    errorMessage.value = null;
+    try {
+        const packet = await api.getMotionFlowPacket(props.project.uuid);
+        downloadFlowPacketFile(packet, props.project.title || 'motion_flow');
+        motionFlowNotice.value = 'File JSON adegan Motion untuk Google Flow berhasil diunduh!';
+    } catch (err) {
+        errorMessage.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
+    }
+}
+
+async function handleUploadMotionSceneVideo(idx: number, event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    errorMessage.value = null;
+    try {
+        const res = await api.uploadMotionSceneVideo(props.project.uuid, idx, file);
+        if (plan.value.scenes[idx]) {
+            plan.value.scenes[idx].video_asset_uuid = res.asset_uuid;
+            plan.value.scenes[idx].video_url = res.video_url;
+            syncMotionPreviewVideos();
+            motionFlowNotice.value = `Klip Flow dipasang pada Adegan #${idx + 1}!`;
+        }
+    } catch (err) {
+        errorMessage.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
+    } finally {
+        input.value = '';
+    }
+}
+
+async function handleBatchUploadMotionVideos(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const files = Array.from(input.files || []).sort((a, b) =>
+        a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),
+    );
+    if (files.length === 0 || plan.value.scenes.length === 0) return;
+    errorMessage.value = null;
+    try {
+        const limit = Math.min(files.length, plan.value.scenes.length);
+        for (let i = 0; i < limit; i++) {
+            motionFlowNotice.value = `Mengunggah klip Motion Flow ${i + 1}/${limit}...`;
+            const res = await api.uploadMotionSceneVideo(props.project.uuid, i, files[i]);
+            plan.value.scenes[i].video_asset_uuid = res.asset_uuid;
+            plan.value.scenes[i].video_url = res.video_url;
+        }
+        syncMotionPreviewVideos();
+        motionFlowNotice.value = `${limit} klip video Flow berhasil dipasang berurutan ke Adegan #1–#${limit}!`;
+    } catch (err) {
+        errorMessage.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
+    } finally {
+        input.value = '';
+    }
+}
+
 watch([orientation, showSubtitle, syncOffsetMs, subtitleTextColor, subtitleHighlightColor, fusionMode, secondaryStyle], () => {
     plan.value = { ...plan.value, orientation: orientation.value };
     drawPreviewFrame();
@@ -743,11 +850,16 @@ onMounted(async () => {
             voices.value.find((v) => v.provider_voice === 'Puck');
         selectedVoiceId.value = puck?.id ?? voices.value[0].id;
     }
+    syncMotionPreviewVideos();
     drawPreviewFrame();
 });
 
 onBeforeUnmount(() => {
     cancelAnimationFrame(rafId);
+    motionPreviewVideos.forEach((v) => {
+        v.pause();
+        v.removeAttribute('src');
+    });
     if (customBgmUrl.value) {
         URL.revokeObjectURL(customBgmUrl.value);
     }
@@ -756,7 +868,7 @@ onBeforeUnmount(() => {
 
 <template>
     <Head :title="t('motion.studio_title')" />
-    <AppLayout>
+    <AppLayout v-slot="{ openExtensionModal }">
         <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
             <div>
                 <Link href="/dashboard" class="text-xs text-amber-300 hover:underline">
@@ -1557,6 +1669,37 @@ onBeforeUnmount(() => {
                 </div>
 
                 <div class="border-t border-slate-800 pt-4">
+                    <div class="mb-3 rounded-xl border border-amber-400/25 bg-slate-950/70 p-3 space-y-2">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <span class="text-[11px] font-bold tracking-wider text-amber-300 uppercase">
+                                Google Flow Extension (Opsional Video AI)
+                            </span>
+                            <div class="flex flex-wrap gap-1.5">
+                                <button
+                                    type="button"
+                                    :disabled="plan.scenes.length === 0"
+                                    class="rounded-lg bg-amber-400 px-2.5 py-1 text-[11px] font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                                    @click="sendMotionToFlow(openExtensionModal)"
+                                >
+                                    🧩 Kirim JSON ke Flow
+                                </button>
+                                <button
+                                    type="button"
+                                    :disabled="plan.scenes.length === 0"
+                                    class="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+                                    @click="downloadMotionFlowJson"
+                                >
+                                    ⬇ Paket JSON
+                                </button>
+                                <label class="cursor-pointer rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/20">
+                                    📤 Upload Batch Video Flow
+                                    <input type="file" multiple accept="video/mp4,video/webm" class="hidden" @change="handleBatchUploadMotionVideos" />
+                                </label>
+                            </div>
+                        </div>
+                        <p v-if="motionFlowNotice" class="text-[11px] text-emerald-300">{{ motionFlowNotice }}</p>
+                    </div>
+
                     <div class="flex items-center justify-between">
                         <h3 class="text-xs font-semibold text-slate-300">
                             {{ t('motion.scenes_count', { count: plan.scenes.length }) }}
@@ -1600,7 +1743,14 @@ onBeforeUnmount(() => {
                         >
                             <div class="flex items-center justify-between font-semibold text-slate-200">
                                 <span>#{{ idx + 1 }} {{ scene.title_big || scene.id }}</span>
-                                <span class="font-mono text-[11px] text-slate-400">{{ (scene.duration_ms / 1000).toFixed(1) }}s</span>
+                                <div class="flex items-center gap-2">
+                                    <span v-if="scene.video_url" class="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[10px] text-emerald-300">Flow MP4 ✓</span>
+                                    <label class="cursor-pointer rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-300 hover:bg-slate-800" @click.stop>
+                                        Upload Video
+                                        <input type="file" accept="video/mp4,video/webm" class="hidden" @change="(e) => handleUploadMotionSceneVideo(idx, e)" />
+                                    </label>
+                                    <span class="font-mono text-[11px] text-slate-400">{{ (scene.duration_ms / 1000).toFixed(1) }}s</span>
+                                </div>
                             </div>
                             <div v-if="isStickmanStyle" class="mt-0.5 flex flex-wrap gap-1 text-[10px] text-amber-300/80">
                                 <span class="rounded bg-slate-900 px-1.5 py-0.5">{{ scene.background?.preset }}</span>

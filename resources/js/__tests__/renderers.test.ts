@@ -37,6 +37,7 @@ function createMockCanvasContext(): CanvasRenderingContext2D {
         bezierCurveTo: vi.fn(),
         setLineDash: vi.fn(),
         arc: vi.fn(),
+        ellipse: vi.fn(),
         roundRect: vi.fn(),
         fill: vi.fn(),
         stroke: vi.fn(),
@@ -406,5 +407,69 @@ describe('motion renderer registry', () => {
         const arChunks = splitIntoSubtitleChunks(arabicScene.narration, 4000, 0, 30, 2);
         drawSubtitle(ctx, 720, 1280, arChunks[0], DEFAULT_SUBTITLE_STYLE, 'bottom', 'medium', 0.5);
         expect((ctx as unknown as { direction?: string }).direction).toBe('rtl');
+
+        // Inline mixed Latin + Arabic narration automatically splits Arabic into its own subtitle chunk
+        const mixedChunks = splitIntoSubtitleChunks(
+            'Mari resapi firman-Nya: وَاصْبِرْ وَمَا صَبْرُكَ إِلَّا بِاللَّهِ. Keep moving forward!',
+            6000,
+            0,
+            42,
+            2,
+        );
+        expect(mixedChunks.map((c) => c.text)).toEqual([
+            'Mari resapi firman-Nya:',
+            'وَاصْبِرْ وَمَا صَبْرُكَ إِلَّا بِاللَّهِ.',
+            'Keep moving forward!',
+        ]);
+    });
+
+    it('renders 2-character Podcast Studio frames in 16:9 and 9:16 with active speaker switch & RTL subtitles', async () => {
+        const { drawPodcastFrame, resolveActiveTurn } = await import('@/render/podcast/renderer');
+        const state = {
+            podcast_style: 'kajian_islami' as const,
+            backdrop_theme: 'islamic_majlis' as const,
+            host_name: 'Dimas',
+            guest_name: 'Nadia',
+            host_voice_id: 1,
+            guest_voice_id: 2,
+            host_avatar: 'pria_peci' as const,
+            guest_avatar: 'wanita_hijab' as const,
+            host_color: '#FACC15',
+            guest_color: '#38BDF8',
+            show_subtitle: true,
+            subtitle_box: false,
+            show_speaker_badge: true,
+            tone: '',
+            turns: [
+                { speaker: 'host' as const, emotion: 'antusias', text: 'Assalamu alaikum Nadia!', start_ms: 0, end_ms: 2500 },
+                { speaker: 'guest' as const, emotion: 'tenang', text: 'وَاصْبِرْ وَمَا صَبْرُكَ إِلَّا بِاللَّهِ.', start_ms: 2680, end_ms: 6000 },
+            ],
+        };
+
+        expect(resolveActiveTurn(state.turns, 1200)?.speaker).toBe('host');
+        expect(resolveActiveTurn(state.turns, 3500)?.speaker).toBe('guest');
+
+        const ctx = createMockCanvasContext();
+        drawPodcastFrame(ctx, { state, title: 'Podcast Uji', timeMs: 1200, width: 1280, height: 720 });
+        expect(ctx.fillText).toHaveBeenCalled();
+
+        drawPodcastFrame(ctx, { state, title: 'Podcast Uji', timeMs: 3500, width: 720, height: 1280 });
+        expect((ctx as unknown as { direction?: string }).direction).toBe('rtl');
+
+        // Storyboard mode renders Ken Burns image keyframe cleanly
+        const storyboardState = {
+            ...state,
+            visual_mode: 'storyboard' as const,
+            turns: [
+                { ...state.turns[0], camera_angle: 'mcu_host' as const, image_url: '/fake/shot1.png' },
+                state.turns[1],
+            ],
+        };
+        const turnMedia = new Map([
+            [0, { kind: 'image' as const, source: {} as CanvasImageSource, width: 1280, height: 720 }],
+        ]);
+        const ctxDrawImg = { ...createMockCanvasContext(), drawImage: vi.fn() } as unknown as CanvasRenderingContext2D;
+        drawPodcastFrame(ctxDrawImg, { state: storyboardState, title: 'Podcast Flow', timeMs: 1200, width: 1280, height: 720, turnMedia });
+        expect(ctxDrawImg.drawImage).toHaveBeenCalled();
     });
 });

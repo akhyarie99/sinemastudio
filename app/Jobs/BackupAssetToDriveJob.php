@@ -31,11 +31,14 @@ final class BackupAssetToDriveJob implements ShouldQueue
 
     public function handle(DriveArchiveService $archiveService): void
     {
-        $asset = Asset::query()->with(['user.driveConnection', 'project'])->find($this->assetId);
+        $asset = Asset::query()->with(['user.driveConnection', 'project.series'])->find($this->assetId);
         if ($asset === null || ! $asset->user->driveConnection?->auto_backup) {
             return;
         }
 
-        $archiveService->backupAsset($asset);
+        $backedUp = $archiveService->backupAsset($asset);
+        if ($backedUp && (int) $asset->user->driveConnection->retention_days === 0) {
+            $archiveService->purgeExpiredLocalFiles($asset->user, overrideRetentionDays: 0);
+        }
     }
 }

@@ -121,8 +121,11 @@ final class DriveArchiveService
         $skippedUnverified = 0;
 
         foreach ($connQuery->get() as $conn) {
-            $retentionDays = $overrideRetentionDays ?? max(7, (int) ($conn->retention_days ?: config('studio.storage.drive_retention_days', 60)));
-            $cutoff = now()->subDays($retentionDays);
+            $rawRetention = $overrideRetentionDays ?? ($conn->retention_days !== null
+                ? (int) $conn->retention_days
+                : (int) config('studio.storage.drive_retention_days', 60));
+            $retentionDays = max(0, $rawRetention);
+            $cutoff = $retentionDays === 0 ? now()->addSecond() : now()->subDays($retentionDays);
 
             $candidates = Asset::query()
                 ->where('user_id', $conn->user_id)

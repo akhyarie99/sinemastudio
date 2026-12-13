@@ -37,7 +37,7 @@ final class GenerateVoiceScriptJob implements ShouldQueue
         $this->onQueue('ai-text');
     }
 
-    public function handle(KeyPool $keyPool, TextProvider $textProvider): void
+    public function handle(KeyPool $keyPool, TextProvider $textProvider, ArabicTashkeelService $tashkeel): void
     {
         $job = GenerationJob::query()->findOrFail($this->generationJobId);
         $job->forceFill([
@@ -87,6 +87,10 @@ final class GenerateVoiceScriptJob implements ShouldQueue
             );
 
             $narration = trim((string) ($result['narration'] ?? ''));
+            if (ArabicTashkeelService::needsTashkeel($narration)) {
+                $narration = $tashkeel->vocalize($user, $narration);
+            }
+            $narration = ArabicTashkeelService::formatMultilingualLines($narration);
             $title = trim((string) ($result['title'] ?? '')) ?: $project->title;
 
             $project->forceFill([

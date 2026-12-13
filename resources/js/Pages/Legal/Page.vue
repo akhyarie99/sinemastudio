@@ -12,7 +12,7 @@ defineProps<{
     <Head :title="title" />
     <main class="min-h-screen bg-slate-950 px-6 py-12 text-slate-100">
         <div class="mx-auto max-w-3xl rounded-2xl border border-slate-800 bg-slate-900/80 p-8">
-            <Link href="/" class="text-xs font-semibold text-amber-300 hover:underline">← Sinema Studio</Link>
+            <Link href="/" class="text-xs font-semibold text-amber-300 hover:underline">← Studio Produksi</Link>
             <h1 class="mt-3 text-2xl font-bold text-amber-400">{{ title }}</h1>
             <div class="mt-6 space-y-5">
                 <section v-for="(sec, idx) in sections" :key="idx">

@@ -21,7 +21,7 @@ final class PrivacyController extends Controller
             'kind' => 'terms',
             'title' => 'Ketentuan Penggunaan',
             'sections' => [
-                ['heading' => '1. Kepemilikan Konten & Hak Cipta', 'body' => 'Pengguna bertanggung jawab penuh atas topik, naskah, gambar, audio, dan klip video yang diunggah maupun dihasilkan di Sinema Studio. Jangan mengunggah materi berhak cipta tanpa izin pemiliknya.'],
+                ['heading' => '1. Kepemilikan Konten & Hak Cipta', 'body' => 'Pengguna bertanggung jawab penuh atas topik, naskah, gambar, audio, dan klip video yang diunggah maupun dihasilkan di Studio Produksi. Jangan mengunggah materi berhak cipta tanpa izin pemiliknya.'],
                 ['heading' => '2. Penggunaan API Key Pihak Ketiga', 'body' => 'API key Google Gemini dan Cloudflare Workers AI yang Anda simpan dienkripsi di server dan hanya digunakan untuk menjalankan antrean generate atas permintaan Anda.'],
                 ['heading' => '3. Kredit & Pembayaran', 'body' => 'Kredit yang dibeli berlaku selamanya dan tidak hangus. Kegagalan pemrosesan pada layanan berbayar (Gambar Pro / Image-to-Video) otomatis mengembalikan kredit Anda ke saldo.'],
             ],
@@ -34,7 +34,7 @@ final class PrivacyController extends Controller
             'kind' => 'privacy',
             'title' => 'Kebijakan Privasi',
             'sections' => [
-                ['heading' => '1. Data yang Dikumpulkan', 'body' => 'Kami menyimpan nama, alamat email Google, avatar, data proyek, serta riwayat mutasi kredit untuk menjalankan layanan Sinema Studio.'],
+                ['heading' => '1. Data yang Dikumpulkan', 'body' => 'Kami menyimpan nama, alamat email Google, avatar, data proyek, serta riwayat mutasi kredit untuk menjalankan layanan Studio Produksi.'],
                 ['heading' => '2. Perlindungan Kredensial', 'body' => 'API key pengguna disimpan terenkripsi menggunakan AES-256 (Laravel Crypt), tidak pernah dikirim kembali ke browser, dan tidak pernah dicatat dalam log aplikasi.'],
                 ['heading' => '3. Ekspor & Penghapusan Akun', 'body' => 'Anda berhak mengekspor salinan data proyek maupun menghapus akun kapan saja; seluruh aset dan identitas akan dianonimkan atau dihapus permanen paling lambat 30 hari.'],
             ],

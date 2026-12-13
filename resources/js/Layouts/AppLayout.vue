@@ -4,6 +4,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import AnnouncementModal from '@/Components/AnnouncementModal.vue';
 import HelpTutorialModal from '@/Components/HelpTutorialModal.vue';
+import InstallExtensionModal from '@/Components/InstallExtensionModal.vue';
 import InstallGuideModal from '@/Components/InstallGuideModal.vue';
 import KeyModal from '@/Components/KeyModal.vue';
 import TopupModal from '@/Components/TopupModal.vue';
@@ -22,6 +23,7 @@ const keyProvider = ref<ApiKeyProviderName>('gemini');
 const showAnnouncementModal = ref(false);
 const showTopupModal = ref(false);
 const showHelpModal = ref(false);
+const showExtensionModal = ref(false);
 
 const sharedAuthUser = computed(() => (page.props.auth as { user: AuthUser | null } | undefined)?.user ?? null);
 const needsWaOnboarding = computed(
@@ -79,7 +81,11 @@ function toggleLocale(): void {
     authStore.setLocale(next);
 }
 
-defineExpose({ openKeyModal, openTopup: () => (showTopupModal.value = true) });
+defineExpose({
+    openKeyModal,
+    openTopup: () => (showTopupModal.value = true),
+    openExtensionModal: () => (showExtensionModal.value = true),
+});
 </script>
 
 <template>
@@ -87,8 +93,8 @@ defineExpose({ openKeyModal, openTopup: () => (showTopupModal.value = true) });
         <header class="sticky top-0 z-40 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md">
             <div class="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3">
                 <div class="flex items-center gap-3">
-                    <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-400 text-sm font-black text-slate-950">
-                        S
+                    <span class="flex h-8 w-8 items-center justify-center rounded-lg bg-amber-400 text-xs font-black text-slate-950">
+                        SP
                     </span>
                     <span class="text-base font-bold tracking-tight text-amber-400">{{ t('app.name') }}</span>
                 </div>
@@ -120,6 +126,14 @@ defineExpose({ openKeyModal, openTopup: () => (showTopupModal.value = true) });
 
                     <button
                         type="button"
+                        class="rounded-lg border border-amber-400/35 bg-amber-400/10 px-3 py-1.5 font-medium text-amber-300 hover:bg-amber-400/20"
+                        @click="showExtensionModal = true"
+                    >
+                        🧩 Pasang Extension Flow
+                    </button>
+
+                    <button
+                        type="button"
                         class="flex items-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-400/10 px-3 py-1.5 font-semibold text-amber-300 hover:bg-amber-400/20"
                         @click="showTopupModal = true"
                     >
@@ -137,6 +151,20 @@ defineExpose({ openKeyModal, openTopup: () => (showTopupModal.value = true) });
                         <span class="rounded-full bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300">
                             {{ authStore.user?.project_count ?? 0 }}
                         </span>
+                    </Link>
+
+                    <Link
+                        href="/series"
+                        class="flex items-center gap-1.5 rounded-lg border border-violet-500/35 bg-violet-500/10 px-3 py-1.5 font-medium text-violet-200 hover:bg-violet-500/20"
+                    >
+                        <span>📚 Seri Video</span>
+                    </Link>
+
+                    <Link
+                        href="/music"
+                        class="flex items-center gap-1.5 rounded-lg border border-sky-500/35 bg-sky-500/10 px-3 py-1.5 font-medium text-sky-200 hover:bg-sky-500/20"
+                    >
+                        <span>🎵 Musik &amp; Album</span>
                     </Link>
 
                     <Link
@@ -221,7 +249,11 @@ defineExpose({ openKeyModal, openTopup: () => (showTopupModal.value = true) });
         </header>
 
         <main class="mx-auto max-w-7xl px-4 pt-6 pb-24">
-            <slot :open-key-modal="openKeyModal" :open-topup="() => (showTopupModal = true)" />
+            <slot
+                :open-key-modal="openKeyModal"
+                :open-topup="() => (showTopupModal = true)"
+                :open-extension-modal="() => (showExtensionModal = true)"
+            />
         </main>
 
         <a
@@ -258,6 +290,8 @@ defineExpose({ openKeyModal, openTopup: () => (showTopupModal.value = true) });
         />
 
         <InstallGuideModal :open="pwaStore.showInstallGuide" @close="pwaStore.showInstallGuide = false" />
+
+        <InstallExtensionModal :open="showExtensionModal" @close="showExtensionModal = false" />
 
         <WhatsAppOnboardingModal
             :open="needsWaOnboarding"

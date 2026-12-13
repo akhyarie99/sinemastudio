@@ -18,6 +18,8 @@ use App\Models\Shot;
 use App\Models\User;
 use App\Models\VisualStyle;
 use App\Models\Voice;
+use App\Services\Podcast\PodcastStudioService;
+use App\Services\Studio\ArabicTashkeelService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -36,7 +38,7 @@ final class ProjectController extends Controller
 
         $projects = Project::query()
             ->where('user_id', $user->id)
-            ->with(['niche:id,slug,name', 'motionStyle:id,slug,name', 'assets:id,uuid,project_id,drive_file_id,drive_web_url,purged_from_vps_at'])
+            ->with(['niche:id,slug,name', 'motionStyle:id,slug,name', 'series:id,uuid,title', 'assets:id,uuid,project_id,drive_file_id,drive_web_url,purged_from_vps_at'])
             ->withCount('scenes')
             ->latest('updated_at')
             ->get()
@@ -54,6 +56,9 @@ final class ProjectController extends Controller
                     'updated_at' => $p->updated_at,
                     'niche' => $p->niche,
                     'motion_style' => $p->motionStyle,
+                    'series_uuid' => $p->series?->uuid,
+                    'series_title' => $p->series?->title,
+                    'series_part_number' => $p->series_part_number,
                     'backed_up_count' => $backedCount,
                     'archived_asset_uuid' => $archivedAsset?->uuid,
                     'archived_drive_url' => $archivedAsset?->drive_web_url,
@@ -93,12 +98,13 @@ final class ProjectController extends Controller
 
     public function store(Request $request): JsonResponse
     {
-        /** @var array{type: string, title?: string|null, niche_slug?: string|null, motion_style_slug?: string|null, topic?: string|null, language_code?: string|null, duration_minutes?: float|null, aspect_ratio?: string|null, source_project_uuid?: string|null} $validated */
+        /** @var array{type: string, title?: string|null, niche_slug?: string|null, motion_style_slug?: string|null, podcast_style?: string|null, topic?: string|null, language_code?: string|null, duration_minutes?: float|null, aspect_ratio?: string|null, source_project_uuid?: string|null} $validated */
         $validated = $request->validate([
-            'type' => ['required', Rule::in(['video', 'motion', 'voice', 'visualizer'])],
+            'type' => ['required', Rule::in(['video', 'motion', 'voice', 'visualizer', 'podcast'])],
             'title' => ['nullable', 'string', 'max:200'],
             'niche_slug' => ['nullable', 'string', 'max:60'],
             'motion_style_slug' => ['nullable', 'string', 'max:60'],
+            'podcast_style' => ['nullable', Rule::in(['ngobrol_santai', 'tanya_jawab', 'debat_seru', 'kajian_islami', 'storytelling_duo'])],
             'topic' => ['nullable', 'string', 'max:500'],
             'language_code' => ['nullable', 'string', 'max:8'],
             'duration_minutes' => ['nullable', 'numeric', 'min:0.5', 'max:30'],
@@ -119,7 +125,7 @@ final class ProjectController extends Controller
 
         $defaultStyle = VisualStyle::query()->where('slug', 'sinematik-realistis')->first();
         $defaultVoice = Voice::query()->where('slug', match ($type) {
-            ProjectType::Motion => 'dimas',
+            ProjectType::Motion, ProjectType::Podcast => 'dimas',
             ProjectType::Voice => 'nadia',
             default => 'bima',
         })->first();
@@ -155,7 +161,8 @@ final class ProjectController extends Controller
             $languageCode = $source->language_code ?: $languageCode;
             $durationMinutes = $durationMinutes ?? (float) $source->duration_minutes;
 
-            $lyricLines = preg_split('/(?<=[.!?])\s+|\r?\n/', trim($sourceScript)) ?: [];
+            $formattedScript = ArabicTashkeelService::formatMultilingualLines(trim($sourceScript));
+            $lyricLines = preg_split('/(?<=[.!?])\s+|\r?\n/', $formattedScript) ?: [];
             $lyricText = implode("\n", array_values(array_filter(array_map('trim', $lyricLines))));
 
             $renderSettings = [
@@ -164,7 +171,7 @@ final class ProjectController extends Controller
                 'visualizer_audio_duration_ms' => $audioDurationMs,
                 'visualizer_state' => [
                     'tt1' => $source->title,
-                    'tt2' => 'Sinema Studio',
+                    'tt2' => 'Studio Produksi',
                     'lyr' => $lyricText,
                     'pb' => 'card',
                     'pbt' => true,
@@ -173,11 +180,22 @@ final class ProjectController extends Controller
             ];
         }
 
+        if ($type === ProjectType::Podcast) {
+            $renderSettings = [
+                'podcast_state' => PodcastStudioService::defaultState(
+                    ! empty($validated['podcast_style'])
+                        ? ['podcast_style' => $validated['podcast_style']]
+                        : null
+                ),
+            ];
+        }
+
         if ($title === '') {
             $fallbackTitle = match ($type) {
                 ProjectType::Motion => 'Proyek Motion Baru',
                 ProjectType::Voice => 'Proyek Studio VO Baru',
                 ProjectType::Visualizer => 'Visualizer Musik Baru',
+                ProjectType::Podcast => 'Podcast AI 2 Karakter Baru',
                 default => 'Proyek Video Baru',
             };
             $title = $topic !== '' ? Str::limit($topic, 80, '') : $fallbackTitle;
@@ -193,7 +211,7 @@ final class ProjectController extends Controller
             'language_code' => $languageCode,
             'duration_minutes' => (float) ($durationMinutes ?? match ($type) {
                 ProjectType::Motion => 1.0,
-                ProjectType::Voice, ProjectType::Visualizer => 3.0,
+                ProjectType::Voice, ProjectType::Visualizer, ProjectType::Podcast => 3.0,
                 default => 5.0,
             }),
             'visual_style_id' => $defaultStyle?->id,

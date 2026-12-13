@@ -7,6 +7,7 @@ namespace App\Providers;
 use App\Enums\GenerationJobStatus;
 use App\Models\GenerationJob;
 use App\Models\SiteSetting;
+use App\Services\Storage\GoogleOAuthSettingsService;
 use App\Providers\Ai\CloudflareImageProvider;
 use App\Providers\Ai\Contracts\ImageProvider;
 use App\Providers\Ai\Contracts\TextProvider;
@@ -34,6 +35,8 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        GoogleOAuthSettingsService::applyConfig();
+
         Feature::define('pro-generation', function (): bool {
             $setting = SiteSetting::getValue('pro_generation_enabled', ['enabled' => true]);
 

@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Project;
 use App\Enums\AssetKind;
 use App\Enums\ProjectType;
 use App\Http\Controllers\Controller;
+use App\Models\Asset;
 use App\Models\Project;
 use App\Models\User;
 use App\Services\Studio\AssetService;
@@ -40,6 +41,7 @@ final class VideoAiController extends Controller
             'niche',
             'visualStyle',
             'voice',
+            'series:id,uuid,title',
             'scenes.voiceAsset',
             'scenes.shots.imageAsset',
             'scenes.shots.videoAsset',
@@ -152,6 +154,90 @@ final class VideoAiController extends Controller
             'message' => 'Kunci Karakter (DNA) berhasil disimpan dan diterapkan.',
             'character_dna' => $project->fresh()?->character_dna,
             'updated_shots' => $updatedShots,
+        ]);
+    }
+
+    public function flowPacket(Request $request, Project $project): JsonResponse
+    {
+        Gate::authorize('view', $project);
+
+        if ($project->type !== ProjectType::Video) {
+            abort(404);
+        }
+
+        $project->load([
+            'visualStyle',
+            'series:id,title',
+            'scenes.shots.imageAsset',
+            'scenes.shots.userAsset',
+            'scenes.shots.videoAsset',
+        ]);
+
+        $dna = is_array($project->character_dna) ? $project->character_dna : [];
+        $charLockText = $this->characterDnaService->buildLockBlock($dna);
+        if ($charLockText === '' && $project->topic) {
+            $charLockText = "Consistent main character and setting for: {$project->topic}";
+        }
+
+        $hostRefUrl = null;
+        if ($project->character_ref_asset_id !== null) {
+            $refAsset = Asset::query()->find($project->character_ref_asset_id);
+            if ($refAsset !== null) {
+                $hostRefUrl = $this->assetService->signedUrl($refAsset);
+            }
+        }
+
+        $styleName = $project->visualStyle?->name ?? 'Cinematic Realistic';
+        $shots = [];
+        $counter = 1;
+
+        foreach ($project->scenes as $scene) {
+            $sceneShots = $scene->shots;
+            $perShotDur = max(2500, (int) round(($scene->voice_duration_ms ?: 12000) / max(1, $sceneShots->count())));
+
+            foreach ($sceneShots as $shot) {
+                $pad = str_pad((string) $counter, 2, '0', STR_PAD_LEFT);
+                $imgAsset = $shot->userAsset ?? $shot->imageAsset;
+                $camera = (string) ($shot->camera_effect ?? 'zoom_in');
+                $basePrompt = trim((string) ($shot->video_prompt ?: ($shot->image_prompt_en ?: $shot->image_prompt)));
+                $flowPrompt = trim("{$basePrompt}. Visual style: {$styleName}. Camera motion: {$camera}. Maintain identical character appearance, face, outfit, and lighting.");
+
+                $shots[] = [
+                    'index' => $counter,
+                    'shot_id' => $shot->id,
+                    'scene_id' => $scene->id,
+                    'filename' => "shot_{$pad}.mp4",
+                    'image_filename' => "shot_{$pad}.png",
+                    'speaker' => 'narrator',
+                    'speaker_name' => $scene->title,
+                    'emotion' => $scene->emotion_note ?: 'cinematic',
+                    'camera_angle' => $camera,
+                    'duration_ms' => (int) ($shot->duration_ms ?: $perShotDur),
+                    'image_url' => $imgAsset !== null ? $this->assetService->signedUrl($imgAsset) : null,
+                    'video_url' => $shot->videoAsset !== null ? $this->assetService->signedUrl($shot->videoAsset) : null,
+                    'flow_prompt' => $flowPrompt,
+                    'text' => (string) $scene->narration,
+                ];
+                $counter++;
+            }
+        }
+
+        return response()->json([
+            'schema_version' => 1,
+            'project_type' => 'video',
+            'project_uuid' => $project->uuid,
+            'title' => $project->title,
+            'series_title' => $project->series?->title,
+            'aspect_ratio' => $project->aspect_ratio,
+            'studio_origin' => $request->getSchemeAndHttpHost(),
+            'character_lock' => [
+                'host' => $charLockText,
+                'studio' => "{$styleName} — {$project->topic}",
+            ],
+            'master_images' => [
+                'host_ref_url' => $hostRefUrl,
+            ],
+            'shots' => $shots,
         ]);
     }
 }

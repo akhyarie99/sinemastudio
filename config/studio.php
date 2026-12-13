@@ -44,7 +44,7 @@ return [
         'signed_url_ttl_minutes' => 120,
         'trash_retention_days' => 30,
         'drive_retention_days' => (int) env('DRIVE_RETENTION_DAYS', 60),
-        'drive_root_folder' => env('DRIVE_ROOT_FOLDER', 'Sinema Studio Backup'),
+        'drive_root_folder' => env('DRIVE_ROOT_FOLDER', 'Studio Produksi Backup'),
         'max_upload_bytes' => [
             'image' => 10 * 1024 * 1024,
             'ref' => 5 * 1024 * 1024,

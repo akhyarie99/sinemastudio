@@ -3,19 +3,25 @@
 declare(strict_types=1);
 
 use App\Http\Controllers\Admin\AdminController;
+use App\Http\Controllers\Admin\AdminMusicController;
 use App\Http\Controllers\AssetController;
 use App\Http\Controllers\Auth\GoogleAuthController;
 use App\Http\Controllers\Autopilot\AutopilotController;
 use App\Http\Controllers\Batch\BatchController;
 use App\Http\Controllers\CatalogController;
 use App\Http\Controllers\Credit\CreditController;
+use App\Http\Controllers\ExtensionController;
 use App\Http\Controllers\JobStatusController;
 use App\Http\Controllers\Key\ApiKeyController;
 use App\Http\Controllers\Motion\MotionController;
+use App\Http\Controllers\Music\MusicAlbumController;
+use App\Http\Controllers\Music\MusicController;
+use App\Http\Controllers\Podcast\PodcastController;
 use App\Http\Controllers\PreferenceController;
 use App\Http\Controllers\PrivacyController;
 use App\Http\Controllers\Project\MergerController;
 use App\Http\Controllers\Project\ProjectController;
+use App\Http\Controllers\Project\SeriesController;
 use App\Http\Controllers\Project\VideoAiController;
 use App\Http\Controllers\Render\RenderController;
 use App\Http\Controllers\Scene\SceneController;
@@ -116,10 +122,17 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
     Route::get('/motion/{project}', [MotionController::class, 'show'])->name('motion.show');
     Route::get('/voice/{project}', [VoiceStudioController::class, 'show'])->name('voice.show');
     Route::get('/visualizer/{project}', [VisualizerController::class, 'show'])->name('visualizer.show');
+    Route::get('/podcast/{project}', [PodcastController::class, 'show'])->name('podcast.show');
+    Route::get('/extensions/sinema-flow-companion.zip', [ExtensionController::class, 'downloadFlowCompanion'])
+        ->name('extensions.flow_companion');
     Route::get('/autopilot', [AutopilotController::class, 'index'])->name('autopilot.index');
     Route::get('/auth/google-drive/redirect', [GoogleDriveController::class, 'redirect'])->name('auth.google_drive.redirect');
     Route::get('/auth/google-drive/callback', [GoogleDriveController::class, 'callback'])->name('auth.google_drive.callback');
     Route::get('/projects', [ProjectController::class, 'page'])->name('projects.page');
+    Route::get('/series', [SeriesController::class, 'index'])->name('series.index');
+    Route::get('/series/{series}', [SeriesController::class, 'show'])->name('series.show');
+    Route::get('/music', [MusicController::class, 'index'])->name('music.index');
+    Route::get('/albums/{album}', [MusicAlbumController::class, 'show'])->name('albums.show');
     Route::get('/projects/{project}/storyboard', [VideoAiController::class, 'storyboard'])->name('projects.storyboard');
     Route::get('/projects/{project}/merger', [MergerController::class, 'show'])->name('projects.merger');
 
@@ -136,6 +149,19 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
         Route::get('/gateway/wa-status', [AdminController::class, 'waDeviceStatus'])->name('admin.gateway.wa_status');
         Route::post('/gateway/test-email', [AdminController::class, 'testEmail'])->name('admin.gateway.test_email');
         Route::post('/gateway/test-wa', [AdminController::class, 'testWa'])->name('admin.gateway.test_wa');
+        Route::post('/gateway/google-oauth', [AdminController::class, 'saveGoogleOAuth'])->name('admin.gateway.google_oauth');
+        Route::delete('/gateway/google-oauth', [AdminController::class, 'clearGoogleOAuth'])->name('admin.gateway.google_oauth.clear');
+
+        Route::post('/music/settings', [AdminMusicController::class, 'saveSettings'])->name('admin.music.settings');
+        Route::post('/music/check-quota', [AdminMusicController::class, 'checkQuota'])->name('admin.music.check_quota');
+        Route::post('/music/toggle-pause', [AdminMusicController::class, 'togglePause'])->name('admin.music.toggle_pause');
+        Route::post('/music/dispatch-tick', [AdminMusicController::class, 'dispatchTick'])->name('admin.music.dispatch_tick');
+        Route::post('/music/presets', [AdminMusicController::class, 'storePreset'])->name('admin.music.presets.store');
+        Route::delete('/music/presets/{preset}', [AdminMusicController::class, 'destroyPreset'])->name('admin.music.presets.destroy');
+        Route::post('/music/blocklist', [AdminMusicController::class, 'storeBlocklist'])->name('admin.music.blocklist.store');
+        Route::delete('/music/blocklist/{term}', [AdminMusicController::class, 'destroyBlocklist'])->name('admin.music.blocklist.destroy');
+        Route::post('/music/generations/{generation}/refund', [AdminMusicController::class, 'refundGeneration'])->name('admin.music.generations.refund');
+        Route::post('/music/generations/{generation}/retry-download', [AdminMusicController::class, 'retryDownload'])->name('admin.music.generations.retry_download');
     });
 
     Route::middleware('throttle:api')->prefix('api')->group(function (): void {
@@ -166,6 +192,14 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
                 ->name('api.projects.angles');
             Route::post('/projects/{project}/script', [VideoAiController::class, 'generateScript'])
                 ->name('api.projects.script');
+            Route::post('/series', [SeriesController::class, 'store'])
+                ->name('api.series.store');
+            Route::post('/series/{series}/outline', [SeriesController::class, 'generateOutline'])
+                ->name('api.series.outline');
+            Route::post('/series/{series}/append', [SeriesController::class, 'appendParts'])
+                ->name('api.series.append');
+            Route::post('/series/{series}/episodes', [SeriesController::class, 'buildEpisodes'])
+                ->name('api.series.episodes');
             Route::post('/scenes/{scene}/voice', [SceneController::class, 'generateVoice'])
                 ->name('api.scenes.voice');
             Route::post('/shots/{shot}/image', [ShotController::class, 'generateImage'])
@@ -191,7 +225,23 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
 
             Route::post('/projects/{project}/visualizer/sync', [VisualizerController::class, 'syncLyrics'])
                 ->name('api.visualizer.sync');
+
+            Route::post('/projects/{project}/podcast/script', [PodcastController::class, 'generateScript'])
+                ->name('api.podcast.script');
+            Route::post('/projects/{project}/podcast/audio', [PodcastController::class, 'generateAudio'])
+                ->name('api.podcast.audio');
+            Route::post('/projects/{project}/podcast/turns/{index}/image', [PodcastController::class, 'generateTurnImage'])
+                ->name('api.podcast.turn_image');
+            Route::post('/projects/{project}/podcast/master-ref', [PodcastController::class, 'handleMasterRef'])
+                ->name('api.podcast.master_ref');
         });
+
+        Route::put('/projects/{project}/podcast/state', [PodcastController::class, 'saveState'])
+            ->name('api.podcast.state');
+        Route::post('/projects/{project}/podcast/turns/{index}/media', [PodcastController::class, 'uploadTurnMedia'])
+            ->name('api.podcast.turn_media');
+        Route::get('/projects/{project}/podcast/flow-packet', [PodcastController::class, 'flowPacket'])
+            ->name('api.podcast.flow_packet');
 
         Route::put('/projects/{project}/visualizer/state', [VisualizerController::class, 'saveState'])
             ->name('api.visualizer.state');
@@ -202,8 +252,19 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
         Route::post('/projects/{project}/visualizer/logo', [VisualizerController::class, 'uploadLogo'])
             ->name('api.visualizer.logo');
 
+        Route::get('/series/{series}/status', [SeriesController::class, 'status'])
+            ->name('api.series.status');
+        Route::put('/series/{series}', [SeriesController::class, 'update'])
+            ->name('api.series.update');
+        Route::delete('/series/{series}', [SeriesController::class, 'destroy'])
+            ->name('api.series.destroy');
+        Route::post('/series/{series}/character-dna', [SeriesController::class, 'saveCharacterDna'])
+            ->name('api.series.character_dna');
+
         Route::post('/projects/{project}/character-dna', [VideoAiController::class, 'saveCharacterDna'])
             ->name('api.projects.character_dna');
+        Route::get('/projects/{project}/flow-packet', [VideoAiController::class, 'flowPacket'])
+            ->name('api.projects.flow_packet');
         Route::patch('/scenes/{scene}', [SceneController::class, 'update'])->name('api.scenes.update');
         Route::patch('/shots/{shot}', [ShotController::class, 'update'])->name('api.shots.update');
         Route::post('/shots/{shot}/upload', [ShotController::class, 'upload'])->name('api.shots.upload');
@@ -216,6 +277,10 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
             ->name('api.motion.upload_audio');
         Route::put('/projects/{project}/motion/plan', [MotionController::class, 'updatePlan'])
             ->name('api.motion.plan.update');
+        Route::get('/projects/{project}/motion/flow-packet', [MotionController::class, 'flowPacket'])
+            ->name('api.motion.flow_packet');
+        Route::post('/projects/{project}/motion/scenes/{index}/video', [MotionController::class, 'uploadSceneVideo'])
+            ->name('api.motion.scene_video');
 
         Route::get('/jobs/{job}', [JobStatusController::class, 'show'])->name('api.jobs.show');
 
@@ -257,9 +322,55 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
         Route::post('/autopilot/items/{item}/cancel', [AutopilotController::class, 'cancelItem'])->name('api.autopilot.items.cancel');
 
         Route::patch('/drive/settings', [GoogleDriveController::class, 'updateSettings'])->name('api.drive.settings');
+        Route::get('/drive/upload-session', [GoogleDriveController::class, 'uploadSession'])->name('api.drive.upload_session');
         Route::post('/drive/backup-now', [GoogleDriveController::class, 'backupNow'])->name('api.drive.backup_now');
         Route::post('/drive/purge-now', [GoogleDriveController::class, 'purgeNow'])->name('api.drive.purge_now');
         Route::delete('/drive/disconnect', [GoogleDriveController::class, 'disconnect'])->name('api.drive.disconnect');
         Route::post('/assets/{asset}/restore-drive', [GoogleDriveController::class, 'restoreAsset'])->name('api.assets.restore_drive');
+
+        // Musik AI (MuGen) & Studio Album + Video Clip
+        Route::get('/music/generations', [MusicController::class, 'listGenerations'])->name('api.music.index');
+        Route::get('/music/download-all-zip', [MusicController::class, 'downloadAllZip'])->name('api.music.download_all_zip');
+        Route::post('/music/lyrics', [MusicController::class, 'generateLyrics'])
+            ->middleware('throttle:generate')
+            ->name('api.music.lyrics');
+        Route::post('/music/generate', [MusicController::class, 'store'])
+            ->middleware('throttle:generate')
+            ->name('api.music.store');
+        Route::get('/music/generations/{generation}', [MusicController::class, 'show'])->name('api.music.show');
+        Route::delete('/music/generations/{generation}', [MusicController::class, 'destroy'])->name('api.music.destroy');
+        Route::post('/projects/{project}/music/suggest', [MusicController::class, 'suggestFromProject'])
+            ->middleware('throttle:generate')
+            ->name('api.projects.music.suggest');
+        Route::post('/projects/{project}/music/attach/{musicFile}', [MusicController::class, 'attachToProjectBgm'])
+            ->name('api.projects.music.attach_bgm');
+
+        Route::post('/albums', [MusicAlbumController::class, 'store'])
+            ->middleware('throttle:generate')
+            ->name('api.albums.store');
+        Route::get('/albums/{album}/status', [MusicAlbumController::class, 'status'])->name('api.albums.status');
+        Route::post('/albums/{album}/plan', [MusicAlbumController::class, 'generatePlan'])
+            ->middleware('throttle:generate')
+            ->name('api.albums.plan');
+        Route::post('/albums/{album}/generate-all-music', [MusicAlbumController::class, 'generateAllTracksMusic'])
+            ->middleware('throttle:generate')
+            ->name('api.albums.generate_all_music');
+        Route::get('/albums/{album}/flow-packet', [MusicAlbumController::class, 'flowPacket'])->name('api.albums.flow_packet');
+        Route::post('/albums/{album}/compile', [MusicAlbumController::class, 'compileAlbum'])->name('api.albums.compile');
+        Route::delete('/albums/{album}', [MusicAlbumController::class, 'destroy'])->name('api.albums.destroy');
+
+        Route::patch('/album-tracks/{track}', [MusicAlbumController::class, 'updateTrack'])->name('api.album_tracks.update');
+        Route::post('/album-tracks/{track}/generate-music', [MusicAlbumController::class, 'generateTrackMusic'])
+            ->middleware('throttle:generate')
+            ->name('api.album_tracks.generate_music');
+        Route::post('/album-tracks/{track}/generate-images', [MusicAlbumController::class, 'generateTrackClipImages'])
+            ->middleware('throttle:generate')
+            ->name('api.album_tracks.generate_images');
+        Route::post('/album-tracks/{track}/upload-audio', [MusicAlbumController::class, 'uploadTrackAudio'])
+            ->name('api.album_tracks.upload_audio');
+        Route::post('/album-tracks/{track}/upload-shot-media', [MusicAlbumController::class, 'uploadTrackShotMedia'])
+            ->name('api.album_tracks.upload_shot_media');
+        Route::post('/album-tracks/{track}/render-mv', [MusicAlbumController::class, 'renderSingleTrack'])
+            ->name('api.album_tracks.render_mv');
     });
 });

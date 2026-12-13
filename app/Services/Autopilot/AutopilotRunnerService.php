@@ -424,6 +424,7 @@ final class AutopilotRunnerService
         if (ArabicTashkeelService::needsTashkeel($narration)) {
             $narration = $this->arabicTashkeel->vocalize($user, $narration);
         }
+        $narration = ArabicTashkeelService::formatMultilingualLines($narration);
 
         $this->updateStep($item, 'Menyintesis audio VO (.WAV)...');
         $voice = Voice::query()->findOrFail((int) ($project->voice_id ?? Voice::query()->value('id')));
@@ -567,7 +568,7 @@ final class AutopilotRunnerService
                     'project_id' => $project->id,
                     'position' => $idx + 1,
                     'title' => (string) ($sData['title'] ?? 'Adegan '.($idx + 1)),
-                    'narration' => (string) ($sData['narration'] ?? ''),
+                    'narration' => ArabicTashkeelService::formatMultilingualLines((string) ($sData['narration'] ?? '')),
                     'emotion_note' => (string) ($sData['emotion_note'] ?? ''),
                     'voice_status' => 'pending',
                 ]);
@@ -592,7 +593,7 @@ final class AutopilotRunnerService
                 'seo' => [
                     'title' => $project->title,
                     'description' => (string) ($scriptRes['seo_description'] ?? $project->title),
-                    'tags' => is_array($scriptRes['seo_tags'] ?? null) ? $scriptRes['seo_tags'] : ['SinemaStudio', 'VideoAI'],
+                    'tags' => is_array($scriptRes['seo_tags'] ?? null) ? $scriptRes['seo_tags'] : ['StudioProduksi', 'VideoAI'],
                 ],
             ])->save();
         });
@@ -656,6 +657,7 @@ final class AutopilotRunnerService
         if (ArabicTashkeelService::needsTashkeel($narration)) {
             $narration = $this->arabicTashkeel->vocalize($user, $narration);
         }
+        $narration = ArabicTashkeelService::formatMultilingualLines($narration);
 
         $this->updateStep($item, 'Membuat audio VO Motion (.WAV)...');
         $voice = Voice::query()->findOrFail((int) ($project->voice_id ?? Voice::query()->value('id')));

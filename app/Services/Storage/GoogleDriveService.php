@@ -28,6 +28,8 @@ final class GoogleDriveService
             throw new RuntimeException('Refresh token Google Drive tidak tersedia. Silakan hubungkan ulang.');
         }
 
+        GoogleOAuthSettingsService::applyConfig();
+
         $clientId = (string) config('services.google.client_id');
         $clientSecret = (string) config('services.google.client_secret');
         if ($clientId === '' || $clientSecret === '') {
@@ -66,7 +68,7 @@ final class GoogleDriveService
 
     public function ensureFolder(string $accessToken, string $folderName, ?string $parentId = null): string
     {
-        $safeName = str_replace("'", "\\'", trim($folderName) ?: 'Sinema Studio');
+        $safeName = str_replace("'", "\\'", trim($folderName) ?: 'Studio Produksi');
         $q = "mimeType='application/vnd.google-apps.folder' and name='{$safeName}' and trashed=false";
         if ($parentId !== null && $parentId !== '') {
             $q .= " and '{$parentId}' in parents";
@@ -112,15 +114,15 @@ final class GoogleDriveService
     }
 
     /**
-     * @return array{file_id: string, web_url: string}
+     * Resolve an access token and ensure the Drive folder hierarchy exists for a project (and optional series).
+     *
+     * @return array{access_token: string, folder_id: string, folder_path: string}
      */
-    public function uploadAsset(UserDriveConnection $conn, Asset $asset, ?string $projectTitle = null): array
-    {
-        $disk = Storage::disk($asset->disk);
-        if (! $disk->exists($asset->path)) {
-            throw new RuntimeException('Berkas lokal asset tidak ditemukan untuk diunggah ke Drive.');
-        }
-
+    public function ensureProjectFolderPath(
+        UserDriveConnection $conn,
+        ?string $projectTitle = null,
+        ?string $seriesTitle = null,
+    ): array {
         $accessToken = $this->ensureAccessToken($conn);
 
         $rootName = (string) config('studio.storage.drive_root_folder', 'Sinema Studio Backup');
@@ -130,11 +132,45 @@ final class GoogleDriveService
             $conn->forceFill(['folder_id' => $rootFolderId])->save();
         }
 
+        $pathParts = [$rootName];
         $targetFolderId = $rootFolderId;
+
+        $seriesSub = Str::limit(trim((string) $seriesTitle), 80, '');
+        if ($seriesSub !== '') {
+            $targetFolderId = $this->ensureFolder($accessToken, $seriesSub, $targetFolderId);
+            $pathParts[] = $seriesSub;
+        }
+
         $subName = Str::limit(trim((string) $projectTitle), 80, '');
         if ($subName !== '') {
-            $targetFolderId = $this->ensureFolder($accessToken, $subName, $rootFolderId);
+            $targetFolderId = $this->ensureFolder($accessToken, $subName, $targetFolderId);
+            $pathParts[] = $subName;
         }
+
+        return [
+            'access_token' => $accessToken,
+            'folder_id' => $targetFolderId,
+            'folder_path' => implode(' / ', $pathParts),
+        ];
+    }
+
+    /**
+     * @return array{file_id: string, web_url: string}
+     */
+    public function uploadAsset(UserDriveConnection $conn, Asset $asset, ?string $projectTitle = null): array
+    {
+        $disk = Storage::disk($asset->disk);
+        if (! $disk->exists($asset->path)) {
+            throw new RuntimeException('Berkas lokal asset tidak ditemukan untuk diunggah ke Drive.');
+        }
+
+        $folderInfo = $this->ensureProjectFolderPath(
+            $conn,
+            $projectTitle,
+            $asset->project?->series?->title,
+        );
+        $accessToken = $folderInfo['access_token'];
+        $targetFolderId = $folderInfo['folder_id'];
 
         $filename = basename($asset->path);
         $bytes = (string) $disk->get($asset->path);

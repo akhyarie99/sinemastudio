@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import { api, extractApiError } from '@/lib/api';
 import { downloadFileFromUrl, safeFilename } from '@/lib/download';
+import { downloadFlowPacketFile, sendPacketToFlowExtension } from '@/lib/flowExtension';
 import { useCatalogStore } from '@/stores/catalog';
 import type { BatchItem, SceneItem, ShotItem } from '@/types/studio';
 
@@ -27,6 +28,8 @@ interface StoryboardProjectProp {
         thumbnail_prompt?: string;
     } | null;
     niche: { name: string } | null;
+    series_part_number?: number | null;
+    series?: { uuid: string; title: string } | null;
 }
 
 const props = defineProps<{
@@ -39,6 +42,8 @@ const { t } = useI18n();
 const catalogStore = useCatalogStore();
 
 const scenes = ref<SceneItem[]>(props.scenes);
+const flowNotice = ref<string | null>(null);
+const uploadingFlowBatch = ref(false);
 const collapsedIds = ref<number[]>([]);
 const selectedVoiceIds = ref<number[]>(props.scenes.filter((s) => s.voice_status !== 'ready').map((s) => s.id));
 const selectedShotIds = ref<number[]>(
@@ -297,6 +302,61 @@ function toggleFoldAll(fold: boolean): void {
     collapsedIds.value = fold ? scenes.value.map((s) => s.id) : [];
 }
 
+async function sendStoryboardToFlow(openExtensionModal: () => void): Promise<void> {
+    errorMessage.value = null;
+    flowNotice.value = null;
+    try {
+        const packet = await api.getVideoFlowPacket(props.project.uuid);
+        const sent = sendPacketToFlowExtension(packet);
+        if (sent) {
+            flowNotice.value = 'Paket JSON Storyboard berhasil dikirim ke Chrome Extension Sinema Flow Companion!';
+        } else {
+            openExtensionModal();
+            flowNotice.value = 'Extension belum terpasang di Chrome — silakan Download & Pasang dari panduan (atau klik Unduh Paket JSON).';
+        }
+    } catch (err) {
+        errorMessage.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
+    }
+}
+
+async function downloadStoryboardJson(): Promise<void> {
+    errorMessage.value = null;
+    try {
+        const packet = await api.getVideoFlowPacket(props.project.uuid);
+        downloadFlowPacketFile(packet, props.project.title || 'video_ai_flow');
+        flowNotice.value = 'File JSON antrian Shot untuk Google Flow berhasil diunduh!';
+    } catch (err) {
+        errorMessage.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
+    }
+}
+
+async function handleBatchUploadFlowVideos(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const files = Array.from(input.files || []).sort((a, b) =>
+        a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }),
+    );
+    const allShots = scenes.value.flatMap((s) => s.shots);
+    if (files.length === 0 || allShots.length === 0) return;
+
+    uploadingFlowBatch.value = true;
+    errorMessage.value = null;
+    flowNotice.value = null;
+    try {
+        const limit = Math.min(files.length, allShots.length);
+        for (let i = 0; i < limit; i++) {
+            flowNotice.value = `Mengunggah klip Flow ${i + 1}/${limit} (${files[i].name})...`;
+            await api.uploadShotMedia(allShots[i].id, files[i]);
+        }
+        flowNotice.value = `${limit} klip video hasil Flow terpasang ke Shot #1–#${limit}. Silakan buka Merger!`;
+        router.reload({ only: ['scenes'] });
+    } catch (err) {
+        errorMessage.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
+    } finally {
+        uploadingFlowBatch.value = false;
+        input.value = '';
+    }
+}
+
 onMounted(() => {
     catalogStore.ensureLoaded();
     if (batch.value && batch.value.status === 'running') {
@@ -311,12 +371,21 @@ onBeforeUnmount(() => {
 
 <template>
     <Head :title="t('video_ai.storyboard_title', { count: scenes.length })" />
-    <AppLayout>
+    <AppLayout v-slot="{ openExtensionModal }">
         <div class="mb-5 flex flex-wrap items-center justify-between gap-3">
             <div>
-                <Link href="/dashboard" class="text-xs text-amber-300 hover:underline">
-                    {{ t('video_ai.back_ideas') }}
-                </Link>
+                <div class="flex flex-wrap items-center gap-3 text-xs">
+                    <Link
+                        v-if="project.series"
+                        :href="`/series/${project.series.uuid}`"
+                        class="rounded-lg border border-violet-500/40 bg-violet-500/15 px-2.5 py-1 font-semibold text-violet-200 hover:bg-violet-500/25"
+                    >
+                        ← Kembali ke Seri: {{ project.series.title }} (Part {{ project.series_part_number }})
+                    </Link>
+                    <Link href="/dashboard" class="text-amber-300 hover:underline">
+                        {{ t('video_ai.back_ideas') }}
+                    </Link>
+                </div>
                 <h1 class="mt-1 text-xl font-bold text-slate-100">
                     {{ t('video_ai.storyboard_title', { count: scenes.length }) }}
                 </h1>
@@ -325,14 +394,43 @@ onBeforeUnmount(() => {
                     <span class="rounded-full bg-slate-800 px-2.5 py-0.5">{{ project.duration_minutes }} mnt</span>
                 </div>
             </div>
-            <Link
-                :href="`/projects/${project.uuid}/merger`"
-                class="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
-            >
-                {{ t('video_ai.open_merger') }}
-            </Link>
+            <div class="flex flex-wrap items-center gap-2">
+                <button
+                    type="button"
+                    class="rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-amber-300"
+                    @click="sendStoryboardToFlow(openExtensionModal)"
+                >
+                    🧩 Kirim JSON ke Extension Flow
+                </button>
+                <button
+                    type="button"
+                    class="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-800"
+                    @click="downloadStoryboardJson"
+                >
+                    ⬇ Paket JSON
+                </button>
+                <label class="cursor-pointer rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20">
+                    {{ uploadingFlowBatch ? 'Mengunggah...' : '📤 Upload Batch Video Flow' }}
+                    <input type="file" multiple accept="video/mp4,video/webm,image/*" class="hidden" @change="handleBatchUploadFlowVideos" />
+                </label>
+                <Link
+                    :href="`/music?project=${project.uuid}`"
+                    class="rounded-xl border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs font-semibold text-sky-300 hover:bg-sky-500/20"
+                >
+                    🎵 Buat Musik Latar AI
+                </Link>
+                <Link
+                    :href="`/projects/${project.uuid}/merger`"
+                    class="rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                >
+                    {{ t('video_ai.open_merger') }}
+                </Link>
+            </div>
         </div>
 
+        <div v-if="flowNotice" class="mb-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-300">
+            {{ flowNotice }}
+        </div>
         <div v-if="errorMessage" class="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
             {{ errorMessage }}
         </div>

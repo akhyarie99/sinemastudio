@@ -98,7 +98,7 @@ final class GoogleDriveController extends Controller
             if ($accessToken !== '' && empty($conn->folder_id)) {
                 $folderId = $this->driveService->ensureFolder(
                     $accessToken,
-                    (string) config('studio.storage.drive_root_folder', 'Sinema Studio Backup'),
+                    (string) config('studio.storage.drive_root_folder', 'Studio Produksi Backup'),
                 );
                 $conn->forceFill(['folder_id' => $folderId])->save();
             }
@@ -121,7 +121,7 @@ final class GoogleDriveController extends Controller
         /** @var array{auto_backup?: bool, retention_days?: int} $validated */
         $validated = $request->validate([
             'auto_backup' => ['sometimes', 'boolean'],
-            'retention_days' => ['sometimes', Rule::in([30, 60, 90])],
+            'retention_days' => ['sometimes', Rule::in([0, 1, 7, 30, 60, 90])],
         ]);
 
         $conn->forceFill([
@@ -170,6 +170,45 @@ final class GoogleDriveController extends Controller
             'result' => $res,
             'storage_used_bytes' => $freshUser !== null ? $freshUser->storage_used_bytes : $user->storage_used_bytes,
             'message' => "Arsip VPS selesai: {$res['purged']} berkas lama dibersihkan ({$freedMb} MB bebas).",
+        ]);
+    }
+
+    public function uploadSession(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $conn = $user->driveConnection;
+        if ($conn === null) {
+            return response()->json([
+                'connected' => false,
+                'message' => 'Google Drive belum terhubung. Buka halaman Proyek Saya lalu klik Hubungkan Google Drive.',
+            ], 422);
+        }
+
+        $validated = $request->validate([
+            'folder_name' => ['nullable', 'string', 'max:120'],
+            'series_title' => ['nullable', 'string', 'max:120'],
+        ]);
+
+        try {
+            $session = $this->driveService->ensureProjectFolderPath(
+                $conn,
+                $validated['folder_name'] ?? null,
+                $validated['series_title'] ?? null,
+            );
+        } catch (\Throwable $e) {
+            return response()->json([
+                'connected' => false,
+                'message' => $e->getMessage(),
+            ], 422);
+        }
+
+        return response()->json([
+            'connected' => true,
+            'drive_email' => $conn->drive_email,
+            'access_token' => $session['access_token'],
+            'folder_id' => $session['folder_id'],
+            'folder_path' => $session['folder_path'],
         ]);
     }
 

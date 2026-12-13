@@ -32,6 +32,21 @@ export const DEFAULT_SUBTITLE_STYLE: SubtitleCanvasStyle = {
     shadow: 'rgba(0,0,0,0.92)',
 };
 
+function splitMixedScriptLine(line: string): string[] {
+    const hasArabic = /[\u0600-\u06FF]/.test(line);
+    const hasLatin = /[A-Za-z\u00C0-\u024F]/.test(line);
+    if (!hasArabic || !hasLatin) {
+        return [line];
+    }
+
+    const parts = line
+        .split(/((?:[«"(]\s*)?[\u0600-\u06FF](?:[\u0600-\u06FF\u064B-\u065F\u0670،؛؟ـ]+|\s+(?=[\u0600-\u06FF]))*(?:\s*[.!؟،؛»")]+)?)/)
+        .map((p) => p.trim())
+        .filter(Boolean);
+
+    return parts.length > 0 ? parts : [line];
+}
+
 export function splitIntoSubtitleChunks(
     narration: string,
     totalDurationMs: number,
@@ -39,15 +54,26 @@ export function splitIntoSubtitleChunks(
     maxCharsPerLine = 42,
     maxLines = 2,
 ): SubtitleChunk[] {
-    const clean = narration.replace(/\s+/g, ' ').trim();
-    if (!clean || totalDurationMs <= 0) {
+    const rawLines = narration
+        .replace(/\r\n?/g, '\n')
+        .split(/\n+/)
+        .map((l) => l.replace(/\s+/g, ' ').trim())
+        .filter(Boolean);
+
+    if (rawLines.length === 0 || totalDurationMs <= 0) {
         return [];
     }
 
-    const sentences = clean
-        .split(/(?<=[.!?…])\s+/)
-        .map((s) => s.trim())
-        .filter(Boolean);
+    const sentences: string[] = [];
+    for (const rawLine of rawLines) {
+        for (const segment of splitMixedScriptLine(rawLine)) {
+            const subSentences = segment
+                .split(/(?<=[.!?…])\s+/)
+                .map((s) => s.trim())
+                .filter(Boolean);
+            sentences.push(...subSentences);
+        }
+    }
 
     const rawChunks: string[][] = [];
     const maxChunkChars = maxCharsPerLine * maxLines;

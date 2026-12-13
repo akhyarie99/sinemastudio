@@ -15,4 +15,5 @@ enum GenerationJobType: string
     case MotionScript = 'motion_script';
     case MotionPlan = 'motion_plan';
     case VoiceScript = 'voice_script';
+    case PodcastScript = 'podcast_script';
 }

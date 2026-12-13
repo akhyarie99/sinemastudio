@@ -63,9 +63,9 @@ final class RegistrationNotificationService
             return;
         }
 
-        $message = "*SELAMAT DATANG DI SINEMA STUDIO*\n\n"
+        $message = "*SELAMAT DATANG DI STUDIO PRODUKSI*\n\n"
             ."Halo Kak *{$user->name}*,\n"
-            ."Akun Sinema Studio Anda telah aktif.\n\n"
+            ."Akun Studio Produksi Anda telah aktif.\n\n"
             ."Email Login: {$user->email}\n"
             ."Bonus Kredit: *{$user->credit_balance} Kredit*\n\n"
             ."Mulai berkarya langsung melalui Dashboard:\n"
@@ -86,7 +86,7 @@ final class RegistrationNotificationService
         $waText = $user->phone_wa ?: '(Belum diisi)';
 
         if (is_string($adminPhone) && trim($adminPhone) !== '') {
-            $msg = "*{$headline} — Sinema Studio*\n\n"
+            $msg = "*{$headline} — Studio Produksi*\n\n"
                 ."Nama: *{$user->name}*\n"
                 ."Email: {$user->email}\n"
                 ."No WA: {$waText}\n"

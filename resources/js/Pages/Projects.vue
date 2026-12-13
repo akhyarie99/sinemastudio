@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head, Link, router } from '@inertiajs/vue3';
+import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import AppLayout from '@/Layouts/AppLayout.vue';
@@ -7,7 +7,7 @@ import { api, extractApiError } from '@/lib/api';
 
 interface ProjectRow {
     uuid: string;
-    type: 'video' | 'motion' | 'voice' | 'visualizer';
+    type: 'video' | 'motion' | 'voice' | 'visualizer' | 'podcast';
     title: string;
     duration_minutes: number;
     progress_pct: number;
@@ -15,6 +15,9 @@ interface ProjectRow {
     updated_at: string;
     niche: { name: string } | null;
     motion_style: { name: string } | null;
+    series_uuid?: string | null;
+    series_title?: string | null;
+    series_part_number?: number | null;
     backed_up_count?: number;
     archived_asset_uuid?: string | null;
     archived_drive_url?: string | null;
@@ -38,6 +41,8 @@ const props = defineProps<{
 }>();
 
 const { t } = useI18n();
+const page = usePage();
+const isAdmin = computed(() => ((page.props.auth as { user?: { role?: string } } | undefined)?.user?.role ?? '') === 'admin');
 const errorMsg = ref<string | null>(null);
 const driveMsg = ref<string | null>(null);
 const driveBusy = ref(false);
@@ -56,6 +61,9 @@ function projectUrl(p: ProjectRow): string {
     }
     if (p.type === 'visualizer') {
         return `/visualizer/${p.uuid}`;
+    }
+    if (p.type === 'podcast') {
+        return `/podcast/${p.uuid}`;
     }
     return `/projects/${p.uuid}/storyboard`;
 }
@@ -219,7 +227,7 @@ async function handleRestoreProjectArchive(assetUuid: string): Promise<void> {
                         </span>
                     </div>
                     <p class="mt-1 text-slate-400">
-                        File video/VO baru dicadangkan ke Drive pribadi Anda. Setelah melewati masa retensi (2–3 bulan) &amp; terverifikasi aman di Drive, berkas lokal VPS dibersihkan otomatis dan tombol unduh diarahkan ke Google Drive.
+                        File video/VO baru dicadangkan ke Drive pribadi Anda. Setelah melewati masa retensi yang dipilih (0 hari – 3 bulan) &amp; terverifikasi aman di Drive, berkas lokal VPS dibersihkan otomatis dan tombol unduh diarahkan ke Google Drive.
                     </p>
                     <p v-if="drive_stats" class="mt-1 text-[11px] text-slate-500">
                         Tersimpan di Drive: {{ drive_stats.backed_up_count }} aset · Diarsipkan dari VPS: {{ drive_stats.archived_count }} aset
@@ -235,8 +243,15 @@ async function handleRestoreProjectArchive(assetUuid: string): Promise<void> {
                     >
                         ☁️ Hubungkan Google Drive
                     </a>
-                    <span v-else-if="!driveConn" class="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-400">
-                        Kredensial Google OAuth server belum diatur
+                    <span v-else-if="!driveConn" class="inline-flex flex-wrap items-center gap-2 rounded-lg border border-slate-700 px-3 py-1.5 text-slate-400">
+                        <span>Kredensial Google OAuth server belum diatur</span>
+                        <Link
+                            v-if="isAdmin"
+                            href="/admin"
+                            class="font-semibold text-amber-300 underline hover:text-amber-200"
+                        >
+                            ⚙️ Atur Sekarang di Panel Admin →
+                        </Link>
                     </span>
                     <template v-else>
                         <button
@@ -279,6 +294,9 @@ async function handleRestoreProjectArchive(assetUuid: string): Promise<void> {
                         class="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 text-slate-100"
                         @change="handleDriveSettingsUpdate"
                     >
+                        <option :value="0">Segera hapus setelah ter-backup (0 hari — Hemat VPS)</option>
+                        <option :value="1">1 hari (24 jam)</option>
+                        <option :value="7">7 hari (1 minggu)</option>
                         <option :value="30">30 hari (1 bulan)</option>
                         <option :value="60">60 hari (2 bulan)</option>
                         <option :value="90">90 hari (3 bulan)</option>
@@ -310,6 +328,13 @@ async function handleRestoreProjectArchive(assetUuid: string): Promise<void> {
                     <p class="mt-1 text-xs text-slate-400">
                         {{ p.niche?.name ?? p.motion_style?.name ?? 'Studio' }} · {{ p.duration_minutes }} mnt · {{ p.scenes_count }} adegan
                     </p>
+                    <Link
+                        v-if="p.series_uuid"
+                        :href="`/series/${p.series_uuid}`"
+                        class="mt-1.5 inline-block rounded-full border border-violet-500/35 bg-violet-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/25"
+                    >
+                        📚 Seri: {{ p.series_title }} · Part {{ p.series_part_number }}
+                    </Link>
                     <div class="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
                         <div class="h-full bg-emerald-400" :style="{ width: `${p.progress_pct}%` }" />
                     </div>

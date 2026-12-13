@@ -1,0 +1,584 @@
+<script setup lang="ts">
+import { Head, Link } from '@inertiajs/vue3';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import AppLayout from '@/Layouts/AppLayout.vue';
+import { api, extractApiError } from '@/lib/api';
+import { downloadFileFromUrl, safeFilename } from '@/lib/download';
+import { sendPacketToFlowExtension } from '@/lib/flowExtension';
+import { useAuthStore } from '@/stores/auth';
+
+interface TrackShot {
+    position: number;
+    visual_prompt: string;
+    camera_motion: string;
+    lyric_cue?: string;
+    duration_seconds?: number;
+    image_asset_id?: number | null;
+    image_url?: string | null;
+    video_asset_id?: number | null;
+    video_url?: string | null;
+}
+
+interface TrackMusicFile {
+    id: number;
+    uuid: string;
+    variant: number;
+    duration_seconds: number | null;
+    url: string | null;
+}
+
+interface TrackItem {
+    id: number;
+    uuid: string;
+    position: number;
+    title: string;
+    lyrics: string | null;
+    mugen_prompt: string | null;
+    styles: string | null;
+    is_instrumental: boolean;
+    status: string;
+    selected_music_file_id: number | null;
+    selected_audio_url: string | null;
+    rendered_mv_url: string | null;
+    video_clips: TrackShot[];
+    generations: Array<{
+        uuid: string;
+        status: string;
+        progress: number;
+        error_message: string | null;
+        files: TrackMusicFile[];
+    }>;
+}
+
+interface ChapterItem {
+    position: number;
+    title: string;
+    timestamp: string;
+    duration_seconds: number;
+}
+
+interface AlbumData {
+    uuid: string;
+    title: string;
+    theme_idea: string;
+    genre: string;
+    language_code: string;
+    aspect_ratio: string;
+    track_count: number;
+    character_lock_summary: string | null;
+    status: string;
+    error_message: string | null;
+    compiled_url: string | null;
+    compiled_chapters: ChapterItem[];
+    tracks: TrackItem[];
+}
+
+const props = defineProps<{
+    album: AlbumData;
+    music_config: { enabled: boolean; paused: boolean; has_api_key: boolean; credit_cost: number };
+    presets: Array<{ id: number; name: string; styles: string; is_instrumental_default: boolean }>;
+}>();
+
+const authStore = useAuthStore();
+const album = ref<AlbumData>(props.album);
+const noticeMsg = ref<string | null>(null);
+const errorMsg = ref<string | null>(null);
+const busyAction = ref<string | null>(null);
+const copiedChapters = ref(false);
+
+const hasActiveTasks = computed(() =>
+    album.value.tracks.some((t) =>
+        ['music_queued', 'music_generating'].includes(t.status) ||
+        t.generations.some((g) => ['queued', 'submitting', 'pending', 'processing', 'downloading'].includes(g.status)),
+    ),
+);
+
+const readyAudioCount = computed(() => album.value.tracks.filter((t) => Boolean(t.selected_audio_url)).length);
+
+const youtubeChaptersText = computed(() =>
+    (album.value.compiled_chapters ?? []).map((c) => `${c.timestamp} ${c.title}`).join('\n'),
+);
+
+let pollTimer: number | null = null;
+
+async function refreshAlbum(): Promise<void> {
+    try {
+        const res = await api.getMusicAlbumStatus(album.value.uuid);
+        album.value = res.album as unknown as AlbumData;
+    } catch {
+        // silent poll
+    }
+}
+
+function ensurePolling(): void {
+    if (pollTimer !== null) return;
+    pollTimer = window.setInterval(async () => {
+        if (!hasActiveTasks.value) {
+            if (pollTimer !== null) {
+                clearInterval(pollTimer);
+                pollTimer = null;
+            }
+            return;
+        }
+        await refreshAlbum();
+    }, 5000);
+}
+
+async function handleRegeneratePlan(): Promise<void> {
+    busyAction.value = 'plan';
+    errorMsg.value = null;
+    noticeMsg.value = null;
+    try {
+        const res = await api.generateAlbumPlan(album.value.uuid);
+        album.value = res.album as unknown as AlbumData;
+        noticeMsg.value = res.message;
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message;
+    } finally {
+        busyAction.value = null;
+    }
+}
+
+async function handleGenerateAllMusic(): Promise<void> {
+    busyAction.value = 'all_music';
+    errorMsg.value = null;
+    noticeMsg.value = null;
+    try {
+        const res = await api.generateAllAlbumMusic(album.value.uuid);
+        album.value = res.album as unknown as AlbumData;
+        if (authStore.user && typeof res.credit_balance === 'number') {
+            authStore.user.credit_balance = res.credit_balance;
+        }
+        noticeMsg.value = res.message;
+        ensurePolling();
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message;
+    } finally {
+        busyAction.value = null;
+    }
+}
+
+async function handleGenerateTrackMusic(track: TrackItem): Promise<void> {
+    busyAction.value = `music_${track.uuid}`;
+    errorMsg.value = null;
+    noticeMsg.value = null;
+    try {
+        const res = await api.generateTrackMusic(track.uuid);
+        album.value = res.album as unknown as AlbumData;
+        if (authStore.user && typeof res.credit_balance === 'number') {
+            authStore.user.credit_balance = res.credit_balance;
+        }
+        noticeMsg.value = res.message;
+        ensurePolling();
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message;
+    } finally {
+        busyAction.value = null;
+    }
+}
+
+async function handleSaveTrack(track: TrackItem): Promise<void> {
+    busyAction.value = `save_${track.uuid}`;
+    errorMsg.value = null;
+    try {
+        const res = await api.updateAlbumTrack(track.uuid, {
+            title: track.title,
+            styles: track.styles,
+            mugen_prompt: track.mugen_prompt,
+            lyrics: track.lyrics,
+            is_instrumental: track.is_instrumental,
+        });
+        album.value = res.album as unknown as AlbumData;
+        noticeMsg.value = res.message;
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message;
+    } finally {
+        busyAction.value = null;
+    }
+}
+
+async function handleSelectVariant(track: TrackItem, fileId: number): Promise<void> {
+    errorMsg.value = null;
+    try {
+        const res = await api.updateAlbumTrack(track.uuid, { selected_music_file_id: fileId });
+        album.value = res.album as unknown as AlbumData;
+        noticeMsg.value = `Varian audio untuk Track #${track.position} dipilih.`;
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message;
+    }
+}
+
+async function handleGenerateCloudflareImages(track: TrackItem): Promise<void> {
+    busyAction.value = `cf_${track.uuid}`;
+    errorMsg.value = null;
+    noticeMsg.value = null;
+    try {
+        const res = await api.generateTrackClipImages(track.uuid);
+        album.value = res.album as unknown as AlbumData;
+        noticeMsg.value = res.message;
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message;
+    } finally {
+        busyAction.value = null;
+    }
+}
+
+async function handleUploadTrackAudio(track: TrackItem, ev: Event): Promise<void> {
+    const file = (ev.target as HTMLInputElement).files?.[0];
+    if (!file) return;
+    busyAction.value = `up_audio_${track.uuid}`;
+    errorMsg.value = null;
+    try {
+        const res = await api.uploadTrackAudio(track.uuid, file);
+        album.value = res.album as unknown as AlbumData;
+        noticeMsg.value = res.message;
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message;
+    } finally {
+        busyAction.value = null;
+    }
+}
+
+async function handleUploadShotMedia(track: TrackItem, shotIdx: number, ev: Event): Promise<void> {
+    const file = (ev.target as HTMLInputElement).files?.[0];
+    if (!file) return;
+    busyAction.value = `up_shot_${track.uuid}_${shotIdx}`;
+    errorMsg.value = null;
+    try {
+        const res = await api.uploadTrackShotMedia(track.uuid, shotIdx, file);
+        album.value = res.album as unknown as AlbumData;
+        noticeMsg.value = res.message;
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message;
+    } finally {
+        busyAction.value = null;
+    }
+}
+
+async function handleSendToFlow(
+    openExtensionModal: () => void,
+    track?: TrackItem,
+): Promise<void> {
+    errorMsg.value = null;
+    try {
+        const packet = await api.getAlbumFlowPacket(album.value.uuid, track?.uuid);
+        const result = await sendPacketToFlowExtension(packet);
+        if (!result.installed) {
+            noticeMsg.value = `Paket JSON ${track ? `Track #${track.position}` : 'Album'} diunduh! Pasang Sinema Flow Companion atau muat JSON-nya.`;
+            openExtensionModal();
+            return;
+        }
+        noticeMsg.value = track
+            ? `Track #${track.position} (${track.title}) dikirim ke Sinema Flow Companion!`
+            : `Seluruh shot Album (${album.value.tracks.length} track) dikirim ke Sinema Flow Companion!`;
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message;
+    }
+}
+
+async function handleRenderTrackMv(track: TrackItem): Promise<void> {
+    busyAction.value = `mv_${track.uuid}`;
+    errorMsg.value = null;
+    noticeMsg.value = null;
+    try {
+        const res = await api.renderTrackMv(track.uuid);
+        album.value = res.album as unknown as AlbumData;
+        noticeMsg.value = res.message;
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message;
+    } finally {
+        busyAction.value = null;
+    }
+}
+
+async function handleCompileAlbum(): Promise<void> {
+    busyAction.value = 'compile';
+    errorMsg.value = null;
+    noticeMsg.value = null;
+    try {
+        const res = await api.compileMusicAlbum(album.value.uuid);
+        album.value = res.album as unknown as AlbumData;
+        noticeMsg.value = res.message;
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message;
+    } finally {
+        busyAction.value = null;
+    }
+}
+
+async function copyChapters(): Promise<void> {
+    if (!youtubeChaptersText.value) return;
+    await navigator.clipboard.writeText(youtubeChaptersText.value);
+    copiedChapters.value = true;
+    setTimeout(() => (copiedChapters.value = false), 2000);
+}
+
+onMounted(() => {
+    if (hasActiveTasks.value) {
+        ensurePolling();
+    }
+});
+
+onBeforeUnmount(() => {
+    if (pollTimer !== null) {
+        clearInterval(pollTimer);
+    }
+});
+</script>
+
+<template>
+    <Head :title="`Album: ${album.title}`" />
+    <AppLayout v-slot="{ openExtensionModal }">
+        <div class="mb-5 flex flex-wrap items-start justify-between gap-3">
+            <div>
+                <Link href="/music" class="text-xs text-amber-300 hover:underline">← Kembali ke Musik AI &amp; Album</Link>
+                <h1 class="mt-1 text-xl font-bold text-slate-100">💿 {{ album.title }}</h1>
+                <p class="mt-0.5 text-xs text-slate-400">
+                    {{ album.genre }} • {{ album.tracks.length }} Track • Rasio {{ album.aspect_ratio }} • Audio Siap:
+                    <strong class="text-emerald-300">{{ readyAudioCount }}/{{ album.tracks.length }}</strong>
+                </p>
+                <p v-if="album.character_lock_summary" class="mt-1 text-[11px] text-violet-300">
+                    🔒 {{ album.character_lock_summary }}
+                </p>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+                <button
+                    type="button"
+                    :disabled="busyAction === 'plan'"
+                    class="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-50"
+                    @click="handleRegeneratePlan"
+                >
+                    {{ busyAction === 'plan' ? 'Menyusun...' : '🤖 Susun Ulang Tracklist AI' }}
+                </button>
+                <button
+                    type="button"
+                    :disabled="busyAction === 'all_music'"
+                    class="rounded-xl bg-sky-400 px-3.5 py-2 font-bold text-slate-950 hover:bg-sky-300 disabled:opacity-50"
+                    @click="handleGenerateAllMusic"
+                >
+                    {{ busyAction === 'all_music' ? 'Mengantrekan...' : '🎵 Generate Semua Lagu (MuGen)' }}
+                </button>
+                <button
+                    type="button"
+                    class="rounded-xl bg-amber-400 px-3.5 py-2 font-bold text-slate-950 hover:bg-amber-300"
+                    @click="handleSendToFlow(openExtensionModal)"
+                >
+                    🧩 Kirim Semua Shot ke Google Flow
+                </button>
+                <button
+                    type="button"
+                    :disabled="busyAction === 'compile' || readyAudioCount === 0"
+                    class="rounded-xl bg-emerald-500 px-4 py-2 font-extrabold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                    @click="handleCompileAlbum"
+                >
+                    {{ busyAction === 'compile' ? 'Merender Album MP4...' : '🎬 Kompilasi 1 Album Utuh MP4' }}
+                </button>
+            </div>
+        </div>
+
+        <div v-if="noticeMsg" class="mb-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-300">
+            {{ noticeMsg }}
+        </div>
+        <div v-if="errorMsg || album.error_message" class="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+            {{ errorMsg || album.error_message }}
+        </div>
+
+        <!-- HASIL KOMPILASI ALBUM UTUH MP4 -->
+        <section
+            v-if="album.compiled_url"
+            class="mb-6 grid gap-4 rounded-2xl border border-emerald-500/35 bg-emerald-950/20 p-5 text-xs lg:grid-cols-12"
+        >
+            <div class="lg:col-span-7">
+                <h2 class="mb-2 text-sm font-bold text-emerald-300">🎉 Hasil Kompilasi Album Utuh (MP4 Siap Upload YouTube)</h2>
+                <video :src="album.compiled_url" controls class="max-h-[340px] w-full rounded-xl border border-slate-800 bg-black" />
+                <div class="mt-3 flex flex-wrap gap-2">
+                    <button
+                        type="button"
+                        class="rounded-xl bg-emerald-500 px-4 py-2 font-bold text-slate-950 hover:bg-emerald-400"
+                        @click="downloadFileFromUrl(album.compiled_url!, safeFilename(album.title + '_full_album', 'mp4'))"
+                    >
+                        ⬇️ Unduh Album Utuh (.MP4)
+                    </button>
+                </div>
+            </div>
+            <div class="space-y-2 lg:col-span-5">
+                <div class="flex items-center justify-between">
+                    <h3 class="font-bold text-slate-200">⏱️ Chapter YouTube Otomatis</h3>
+                    <button
+                        type="button"
+                        class="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-amber-300 hover:bg-slate-800"
+                        @click="copyChapters"
+                    >
+                        {{ copiedChapters ? 'Tersalin ✓' : '📋 Copy Chapter' }}
+                    </button>
+                </div>
+                <pre class="max-h-60 overflow-auto rounded-xl border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] text-slate-300">{{ youtubeChaptersText }}</pre>
+            </div>
+        </section>
+
+        <!-- DAFTAR TRACK + VIDEO KLIP -->
+        <div class="space-y-5">
+            <section
+                v-for="track in album.tracks"
+                :key="track.uuid"
+                class="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 text-xs"
+            >
+                <div class="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
+                    <div class="flex items-center gap-2">
+                        <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-amber-400 font-black text-slate-950">
+                            {{ track.position }}
+                        </span>
+                        <input
+                            v-model="track.title"
+                            type="text"
+                            class="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-sm font-bold text-slate-100"
+                        />
+                        <span class="rounded-full bg-slate-800 px-2.5 py-0.5 text-[10px] font-semibold uppercase text-slate-300">
+                            {{ track.status }}
+                        </span>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button
+                            type="button"
+                            :disabled="busyAction === `save_${track.uuid}`"
+                            class="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-200 hover:bg-slate-800"
+                            @click="handleSaveTrack(track)"
+                        >
+                            💾 Simpan Edit
+                        </button>
+                        <button
+                            type="button"
+                            :disabled="busyAction === `music_${track.uuid}`"
+                            class="rounded-lg bg-sky-400 px-3 py-1.5 font-bold text-slate-950 hover:bg-sky-300 disabled:opacity-50"
+                            @click="handleGenerateTrackMusic(track)"
+                        >
+                            🎵 Generate Lagu Track #{{ track.position }}
+                        </button>
+                        <label class="cursor-pointer rounded-lg border border-slate-700 px-3 py-1.5 text-slate-200 hover:bg-slate-800">
+                            📤 Upload MP3
+                            <input type="file" accept="audio/*" class="hidden" @change="handleUploadTrackAudio(track, $event)" />
+                        </label>
+                    </div>
+                </div>
+
+                <div class="grid gap-5 lg:grid-cols-12">
+                    <!-- Kolom Kiri: Lirik & Audio Lagu -->
+                    <div class="space-y-3 lg:col-span-5">
+                        <label class="block">
+                            <span class="mb-1 block font-semibold text-slate-400">Tag Gaya Musik (MuGen)</span>
+                            <input
+                                v-model="track.styles"
+                                type="text"
+                                class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-slate-100"
+                            />
+                        </label>
+                        <label class="flex items-center gap-2 text-slate-300">
+                            <input v-model="track.is_instrumental" type="checkbox" class="rounded border-slate-600 text-amber-400" />
+                            <span>Instrumental Saja</span>
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block font-semibold text-slate-400">Lirik Lagu</span>
+                            <textarea
+                                v-model="track.lyrics"
+                                rows="6"
+                                class="w-full rounded-lg border border-slate-700 bg-slate-950 p-2.5 text-slate-100"
+                            />
+                        </label>
+
+                        <!-- Audio Variasi dari MuGen -->
+                        <div class="space-y-2 rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                            <div class="flex items-center justify-between">
+                                <span class="font-bold text-amber-300">🎧 Audio Track Terpilih</span>
+                                <span v-if="track.selected_audio_url" class="text-[11px] text-emerald-400">Siap Kompilasi ✓</span>
+                            </div>
+                            <audio v-if="track.selected_audio_url" :src="track.selected_audio_url" controls class="h-8 w-full" />
+
+                            <div v-for="g in track.generations" :key="g.uuid" class="space-y-1.5 border-t border-slate-800 pt-2">
+                                <div class="flex items-center justify-between text-[11px]">
+                                    <span class="text-slate-400">Status MuGen: <strong class="text-amber-300">{{ g.status }} ({{ g.progress }}%)</strong></span>
+                                    <span v-if="g.error_message" class="text-rose-300">{{ g.error_message }}</span>
+                                </div>
+                                <div v-for="f in g.files" :key="f.uuid" class="flex flex-wrap items-center gap-2 rounded-lg bg-slate-900 p-2">
+                                    <button
+                                        type="button"
+                                        class="rounded-md px-2 py-1 text-[11px] font-bold"
+                                        :class="track.selected_music_file_id === f.id ? 'bg-emerald-500 text-slate-950' : 'border border-slate-700 text-slate-300'"
+                                        @click="handleSelectVariant(track, f.id)"
+                                    >
+                                        {{ track.selected_music_file_id === f.id ? `✓ Varian #${f.variant} Dipakai` : `Pakai Varian #${f.variant}` }}
+                                    </button>
+                                    <audio v-if="f.url" :src="f.url" controls class="h-7 flex-1" />
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Kolom Kanan: Video Klip (4 Shot + Cloudflare + Flow + Render MV Single) -->
+                    <div class="space-y-3 lg:col-span-7">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <h3 class="font-bold text-slate-200">🎬 Adegan Video Klip Track #{{ track.position }} ({{ track.video_clips.length }} Shot)</h3>
+                            <div class="flex flex-wrap gap-1.5">
+                                <button
+                                    type="button"
+                                    :disabled="busyAction === `cf_${track.uuid}`"
+                                    class="rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/20 disabled:opacity-50"
+                                    @click="handleGenerateCloudflareImages(track)"
+                                >
+                                    {{ busyAction === `cf_${track.uuid}` ? 'Membuat Gambar...' : '🖼️ Buat Gambar Gratis (Cloudflare)' }}
+                                </button>
+                                <button
+                                    type="button"
+                                    class="rounded-lg bg-amber-400/20 px-2.5 py-1 text-[11px] font-bold text-amber-300 hover:bg-amber-400/30"
+                                    @click="handleSendToFlow(openExtensionModal, track)"
+                                >
+                                    🧩 Kirim Track ke Flow
+                                </button>
+                                <button
+                                    type="button"
+                                    :disabled="busyAction === `mv_${track.uuid}` || !track.selected_audio_url"
+                                    class="rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                                    @click="handleRenderTrackMv(track)"
+                                >
+                                    {{ busyAction === `mv_${track.uuid}` ? 'Merender...' : '🎬 Render MV Single' }}
+                                </button>
+                            </div>
+                        </div>
+
+                        <div v-if="track.rendered_mv_url" class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-2.5">
+                            <span class="font-semibold text-emerald-300">✓ Single Video Klip MP4 Siap!</span>
+                            <button
+                                type="button"
+                                class="rounded-lg bg-emerald-500 px-3 py-1 font-bold text-slate-950"
+                                @click="downloadFileFromUrl(track.rendered_mv_url!, safeFilename(track.title + '_mv', 'mp4'))"
+                            >
+                                ⬇️ Unduh Single MV (.MP4)
+                            </button>
+                        </div>
+
+                        <div class="grid gap-3 sm:grid-cols-2">
+                            <div
+                                v-for="(shot, idx) in track.video_clips"
+                                :key="idx"
+                                class="space-y-2 rounded-xl border border-slate-800 bg-slate-950/70 p-3"
+                            >
+                                <div class="flex items-center justify-between text-[11px]">
+                                    <span class="font-bold text-amber-300">Shot #{{ shot.position || idx + 1 }} • {{ shot.camera_motion }}</span>
+                                    <label class="cursor-pointer rounded border border-slate-700 px-2 py-0.5 text-[10px] text-slate-300 hover:bg-slate-800">
+                                        📤 Upload Video/Gambar
+                                        <input type="file" accept="video/mp4,video/webm,image/*" class="hidden" @change="handleUploadShotMedia(track, idx, $event)" />
+                                    </label>
+                                </div>
+                                <video v-if="shot.video_url" :src="shot.video_url" controls class="h-28 w-full rounded-lg bg-black object-cover" />
+                                <img v-else-if="shot.image_url" :src="shot.image_url" alt="" class="h-28 w-full rounded-lg object-cover" />
+                                <p v-if="shot.lyric_cue" class="text-[11px] italic text-sky-300">“{{ shot.lyric_cue }}”</p>
+                                <p class="line-clamp-3 text-[11px] text-slate-400">{{ shot.visual_prompt }}</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+        </div>
+    </AppLayout>
+</template>

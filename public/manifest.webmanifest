@@ -1,7 +1,7 @@
 {
-  "name": "Sinema Studio",
-  "short_name": "Sinema Studio",
-  "description": "Studio produksi video YouTube sinematik & animasi Motion berbasis AI di browser.",
+  "name": "Studio Produksi",
+  "short_name": "Studio Produksi",
+  "description": "Studio produksi video AI, animasi Motion, podcast, voice over & musik album berbasis browser (studioproduksi.my.id).",
   "start_url": "/dashboard",
   "scope": "/",
   "display": "standalone",

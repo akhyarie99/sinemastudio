@@ -153,7 +153,7 @@ async function handleGeminiSync(): Promise<void> {
         emit('status', 'Menyiapkan audio 16 kHz mono…');
         const audioBuf = await props.getAudioBuffer();
         const compact = await audioBufferToCompactWavBase64(audioBuf);
-        emit('status', 'Menghubungkan ke Gemini (via API Key Pool Sinema Studio)…');
+        emit('status', 'Menghubungkan ke Gemini (via API Key Pool Studio Produksi)…');
         const res = await api.syncVisualizerLyrics(props.projectUuid, {
             audio_base64: compact.b64,
             mode: geminiMode.value,

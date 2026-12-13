@@ -46,7 +46,7 @@ it('backs up assets to Google Drive, purges expired VPS files safely, redirects 
             'expires_in' => 3600,
         ], 200),
         'https://www.googleapis.com/drive/v3/files?*' => Http::response([
-            'files' => [['id' => 'drv-folder-1', 'name' => 'Sinema Studio Backup']],
+            'files' => [['id' => 'drv-folder-1', 'name' => 'Studio Produksi Backup']],
         ], 200),
         'https://www.googleapis.com/drive/v3/files/*' => function ($request) {
             if (($request['alt'] ?? null) === 'media') {
@@ -136,4 +136,69 @@ it('backs up assets to Google Drive, purges expired VPS files safely, redirects 
     $this->actingAs($owner)
         ->get('/projects')
         ->assertOk();
+
+    // Direct-to-Drive upload-session endpoint returns scoped folder hierarchy & token only to owner
+    $sessionRes = $this->actingAs($owner)
+        ->getJson('/api/drive/upload-session?folder_name=Part+1&series_title=Seri+Misteri')
+        ->assertOk();
+    expect($sessionRes->json('connected'))->toBeTrue()
+        ->and($sessionRes->json('access_token'))->toBe('fake-access-token')
+        ->and($sessionRes->json('folder_path'))->toBe('Studio Produksi Backup / Seri Misteri / Part 1');
+
+    // Unconnected user cannot mint another user's Drive session
+    $this->actingAs($otherUser)
+        ->getJson('/api/drive/upload-session')
+        ->assertStatus(422);
+
+    // Quick retention 0 days (immediately purge after verified backup) frees remaining VPS bytes cleanly
+    $this->actingAs($owner)
+        ->patchJson('/api/drive/settings', ['retention_days' => 0, 'auto_backup' => true])
+        ->assertOk()
+        ->assertJsonPath('drive_connection.retention_days', 0);
+
+    $purgeZero = $this->actingAs($owner)
+        ->postJson('/api/drive/purge-now')
+        ->assertOk();
+    expect($purgeZero->json('result.purged'))->toBeGreaterThanOrEqual(1)
+        ->and($owner->fresh()->storage_used_bytes)->toBe(0);
+});
+
+it('lets admin configure Google OAuth credentials via Admin Panel without editing .env and blocks non-admin', function () {
+    config([
+        'services.google.client_id' => null,
+        'services.google.client_secret' => null,
+    ]);
+
+    $admin = User::factory()->create(['role' => \App\Enums\UserRole::Admin]);
+    $regular = User::factory()->create(['role' => \App\Enums\UserRole::User]);
+
+    $this->actingAs($regular)
+        ->postJson('/admin/gateway/google-oauth', [
+            'client_id' => 'test-oauth-client-id.apps.googleusercontent.com',
+            'client_secret' => 'GOCSPX-secret-123456',
+        ])
+        ->assertForbidden();
+
+    $saveRes = $this->actingAs($admin)
+        ->postJson('/admin/gateway/google-oauth', [
+            'client_id' => 'test-oauth-client-id.apps.googleusercontent.com',
+            'client_secret' => 'GOCSPX-secret-123456',
+            'redirect_uri' => 'http://127.0.0.1:8010/auth/google/callback',
+            'drive_redirect_uri' => 'http://127.0.0.1:8010/auth/google-drive/callback',
+        ])
+        ->assertOk();
+
+    expect($saveRes->json('google_oauth.configured'))->toBeTrue()
+        ->and($saveRes->json('google_oauth.source'))->toBe('admin_panel')
+        ->and($saveRes->json('google_oauth.has_secret'))->toBeTrue()
+        ->and($saveRes->json('google_oauth.client_secret_hint'))->not->toContain('secret-123456')
+        ->and(config('services.google.client_id'))->toBe('test-oauth-client-id.apps.googleusercontent.com')
+        ->and(config('services.google.drive_redirect'))->toBe('http://127.0.0.1:8010/auth/google-drive/callback');
+
+    // Stored in SiteSetting encrypted
+    $raw = \App\Models\SiteSetting::getValue('google_oauth');
+    expect($raw['client_secret_encrypted'] ?? '')->not->toBeEmpty()
+        ->and($raw['client_secret_encrypted'] ?? '')->not->toBe('GOCSPX-secret-123456');
+
+    $this->actingAs($admin)->get('/admin')->assertOk();
 });

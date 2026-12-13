@@ -83,11 +83,18 @@ final class GenerateMotionScriptJob implements ShouldQueue
                 },
             );
 
+            $narration = trim((string) ($result['narration'] ?? ''));
+            if (ArabicTashkeelService::needsTashkeel($narration)) {
+                $narration = app(ArabicTashkeelService::class)->vocalize($user, $narration);
+            }
+            $narration = ArabicTashkeelService::formatMultilingualLines($narration);
+            $result['narration'] = $narration;
+
             $project->forceFill([
                 'title' => (string) ($result['title'] ?? $project->title),
                 'topic' => $idea,
                 'render_settings' => array_merge($project->render_settings ?? [], [
-                    'motion_script' => (string) ($result['narration'] ?? ''),
+                    'motion_script' => $narration,
                 ]),
             ])->save();
 

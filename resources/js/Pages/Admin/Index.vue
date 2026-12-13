@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head, router } from '@inertiajs/vue3';
+import { Head, Link, router } from '@inertiajs/vue3';
 import { computed, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import AppLayout from '@/Layouts/AppLayout.vue';
@@ -43,10 +43,63 @@ const props = defineProps<{
         wa_configured: boolean;
         wa_admin_phone: string;
     };
+    google_oauth: {
+        configured: boolean;
+        source: 'admin_panel' | 'env' | 'none';
+        client_id: string;
+        has_secret: boolean;
+        client_secret_hint: string;
+        redirect_uri: string;
+        drive_redirect_uri: string;
+        suggested_login_redirect: string;
+        suggested_drive_redirect: string;
+    };
+    music_admin: {
+        settings: {
+            enabled: boolean;
+            has_api_key: boolean;
+            masked_api_key: string;
+            base_url: string;
+            paused: boolean;
+            pause_reason: string | null;
+            max_parallel: number;
+            credit_cost: number;
+            mugen_cost_per_generate_idr: number;
+            free_trial: boolean;
+            last_quota: Record<string, unknown> | null;
+            last_quota_checked_at: string | null;
+        };
+        stats: {
+            total_generations: number;
+            completed_count: number;
+            failed_count: number;
+            active_count: number;
+            albums_count: number;
+            total_credits_used: number;
+            estimated_mugen_spend_idr: number;
+        };
+        presets: Array<{ id: number; name: string; styles: string; description: string | null; is_instrumental_default: boolean }>;
+        blocklist: Array<{ id: number; term: string; type: string; action: string }>;
+        recent_generations: Array<{
+            uuid: string;
+            title: string | null;
+            mode: string;
+            source: string;
+            status: string;
+            progress: number;
+            credit_cost: number;
+            refunded_at: string | null;
+            mugen_task_id: string | null;
+            error_message: string | null;
+            files_count: number;
+            user_email: string | null;
+            created_at: string | null;
+        }>;
+    };
 }>();
 
 const { t } = useI18n();
-const tab = ref<'users' | 'orders' | 'errors' | 'catalog' | 'gateway'>('users');
+const tab = ref<'users' | 'orders' | 'errors' | 'catalog' | 'gateway' | 'music'>('users');
 const proFlag = ref(props.pro_enabled);
 const annTitle = ref('');
 const annBody = ref('');
@@ -76,6 +129,28 @@ const testWaPhone = ref(props.gateway_status.wa_admin_phone || '');
 const testWaMessage = ref('');
 const waDeviceInfo = ref<string | null>(null);
 const busyGateway = ref(false);
+
+const oauthState = ref(props.google_oauth);
+const oauthClientId = ref(props.google_oauth.client_id || '');
+const oauthClientSecret = ref('');
+const oauthLoginRedirect = ref(props.google_oauth.redirect_uri || props.google_oauth.suggested_login_redirect);
+const oauthDriveRedirect = ref(props.google_oauth.drive_redirect_uri || props.google_oauth.suggested_drive_redirect);
+const showOauthSecret = ref(false);
+const copiedField = ref<string | null>(null);
+
+const musicAdmin = ref(props.music_admin);
+const musicForm = ref({
+    api_key: '',
+    base_url: props.music_admin.settings.base_url || 'https://mugen.dinogreen.id',
+    enabled: props.music_admin.settings.enabled,
+    max_parallel: props.music_admin.settings.max_parallel || 2,
+    credit_cost: props.music_admin.settings.credit_cost || 2,
+    mugen_cost_per_generate_idr: props.music_admin.settings.mugen_cost_per_generate_idr || 1500,
+    free_trial: props.music_admin.settings.free_trial,
+});
+const busyMusic = ref(false);
+const newPreset = ref({ name: '', styles: '', description: '', is_instrumental_default: false });
+const newBlockTerm = ref({ term: '', type: 'artist', action: 'block' });
 
 const filteredUsers = computed(() => {
     const q = userSearch.value.trim().toLowerCase();
@@ -240,6 +315,200 @@ async function sendTestWa(): Promise<void> {
         busyGateway.value = false;
     }
 }
+
+async function copyRedirectUrl(value: string, key: string): Promise<void> {
+    if (!value) return;
+    await navigator.clipboard.writeText(value);
+    copiedField.value = key;
+    setTimeout(() => {
+        if (copiedField.value === key) copiedField.value = null;
+    }, 2000);
+}
+
+async function saveGoogleOAuth(): Promise<void> {
+    if (!oauthClientId.value.trim()) {
+        feedbackMsg.value = { type: 'error', text: 'Google Client ID wajib diisi.' };
+        return;
+    }
+    busyGateway.value = true;
+    feedbackMsg.value = null;
+    try {
+        const res = await api.adminSaveGoogleOAuth({
+            client_id: oauthClientId.value.trim(),
+            client_secret: oauthClientSecret.value.trim() || undefined,
+            redirect_uri: oauthLoginRedirect.value.trim() || undefined,
+            drive_redirect_uri: oauthDriveRedirect.value.trim() || undefined,
+        });
+        oauthState.value = res.google_oauth as typeof props.google_oauth;
+        oauthClientSecret.value = '';
+        feedbackMsg.value = { type: 'success', text: res.message };
+    } catch (err) {
+        feedbackMsg.value = { type: 'error', text: extractApiError(err).message };
+    } finally {
+        busyGateway.value = false;
+    }
+}
+
+async function clearGoogleOAuth(): Promise<void> {
+    if (!window.confirm('Hapus pengaturan Google OAuth yang disimpan di Panel Admin?')) {
+        return;
+    }
+    busyGateway.value = true;
+    feedbackMsg.value = null;
+    try {
+        const res = await api.adminClearGoogleOAuth();
+        oauthState.value = res.google_oauth as typeof props.google_oauth;
+        oauthClientId.value = oauthState.value.client_id || '';
+        oauthClientSecret.value = '';
+        feedbackMsg.value = { type: 'success', text: res.message };
+    } catch (err) {
+        feedbackMsg.value = { type: 'error', text: extractApiError(err).message };
+    } finally {
+        busyGateway.value = false;
+    }
+}
+
+async function saveMusicSettings(): Promise<void> {
+    busyMusic.value = true;
+    feedbackMsg.value = null;
+    try {
+        const res = await api.adminSaveMusicSettings({
+            ...musicForm.value,
+            api_key: musicForm.value.api_key.trim() || undefined,
+        });
+        musicAdmin.value = res.music_admin as typeof props.music_admin;
+        musicForm.value.api_key = '';
+        feedbackMsg.value = { type: 'success', text: res.message };
+    } catch (err) {
+        feedbackMsg.value = { type: 'error', text: extractApiError(err).message };
+    } finally {
+        busyMusic.value = false;
+    }
+}
+
+async function checkMugenQuota(): Promise<void> {
+    busyMusic.value = true;
+    feedbackMsg.value = null;
+    try {
+        const res = await api.adminCheckMugenQuota();
+        musicAdmin.value = res.music_admin as typeof props.music_admin;
+        feedbackMsg.value = { type: 'success', text: res.message };
+    } catch (err) {
+        feedbackMsg.value = { type: 'error', text: extractApiError(err).message };
+    } finally {
+        busyMusic.value = false;
+    }
+}
+
+async function toggleMusicPause(): Promise<void> {
+    busyMusic.value = true;
+    feedbackMsg.value = null;
+    try {
+        const res = await api.adminToggleMusicPause();
+        musicAdmin.value = res.music_admin as typeof props.music_admin;
+        feedbackMsg.value = { type: 'success', text: res.message };
+    } catch (err) {
+        feedbackMsg.value = { type: 'error', text: extractApiError(err).message };
+    } finally {
+        busyMusic.value = false;
+    }
+}
+
+async function dispatchMusicTick(): Promise<void> {
+    busyMusic.value = true;
+    feedbackMsg.value = null;
+    try {
+        const res = await api.adminDispatchMusicTick();
+        musicAdmin.value = res.music_admin as typeof props.music_admin;
+        feedbackMsg.value = { type: 'success', text: res.message };
+    } catch (err) {
+        feedbackMsg.value = { type: 'error', text: extractApiError(err).message };
+    } finally {
+        busyMusic.value = false;
+    }
+}
+
+async function addMusicPreset(): Promise<void> {
+    if (!newPreset.value.name.trim() || !newPreset.value.styles.trim()) return;
+    busyMusic.value = true;
+    try {
+        const res = await api.adminStoreMusicPreset(newPreset.value);
+        musicAdmin.value = res.music_admin as typeof props.music_admin;
+        newPreset.value = { name: '', styles: '', description: '', is_instrumental_default: false };
+        feedbackMsg.value = { type: 'success', text: res.message };
+    } catch (err) {
+        feedbackMsg.value = { type: 'error', text: extractApiError(err).message };
+    } finally {
+        busyMusic.value = false;
+    }
+}
+
+async function removeMusicPreset(id: number): Promise<void> {
+    busyMusic.value = true;
+    try {
+        const res = await api.adminDeleteMusicPreset(id);
+        musicAdmin.value = res.music_admin as typeof props.music_admin;
+        feedbackMsg.value = { type: 'success', text: res.message };
+    } catch (err) {
+        feedbackMsg.value = { type: 'error', text: extractApiError(err).message };
+    } finally {
+        busyMusic.value = false;
+    }
+}
+
+async function addMusicBlockTerm(): Promise<void> {
+    if (!newBlockTerm.value.term.trim()) return;
+    busyMusic.value = true;
+    try {
+        const res = await api.adminStoreMusicBlocklist(newBlockTerm.value);
+        musicAdmin.value = res.music_admin as typeof props.music_admin;
+        newBlockTerm.value = { term: '', type: 'artist', action: 'block' };
+        feedbackMsg.value = { type: 'success', text: res.message };
+    } catch (err) {
+        feedbackMsg.value = { type: 'error', text: extractApiError(err).message };
+    } finally {
+        busyMusic.value = false;
+    }
+}
+
+async function removeMusicBlockTerm(id: number): Promise<void> {
+    busyMusic.value = true;
+    try {
+        const res = await api.adminDeleteMusicBlocklist(id);
+        musicAdmin.value = res.music_admin as typeof props.music_admin;
+        feedbackMsg.value = { type: 'success', text: res.message };
+    } catch (err) {
+        feedbackMsg.value = { type: 'error', text: extractApiError(err).message };
+    } finally {
+        busyMusic.value = false;
+    }
+}
+
+async function refundMusicGen(uuid: string): Promise<void> {
+    busyMusic.value = true;
+    try {
+        const res = await api.adminRefundMusicGeneration(uuid);
+        musicAdmin.value = res.music_admin as typeof props.music_admin;
+        feedbackMsg.value = { type: 'success', text: res.message };
+    } catch (err) {
+        feedbackMsg.value = { type: 'error', text: extractApiError(err).message };
+    } finally {
+        busyMusic.value = false;
+    }
+}
+
+async function retryMusicDownload(uuid: string): Promise<void> {
+    busyMusic.value = true;
+    try {
+        const res = await api.adminRetryMusicDownload(uuid);
+        musicAdmin.value = res.music_admin as typeof props.music_admin;
+        feedbackMsg.value = { type: 'success', text: res.message };
+    } catch (err) {
+        feedbackMsg.value = { type: 'error', text: extractApiError(err).message };
+    } finally {
+        busyMusic.value = false;
+    }
+}
 </script>
 
 <template>
@@ -298,6 +567,14 @@ async function sendTestWa(): Promise<void> {
                 @click="tab = k"
             >
                 {{ t(`admin.${k}_tab`) }}
+            </button>
+            <button
+                type="button"
+                class="rounded-xl px-3.5 py-2 font-semibold"
+                :class="tab === 'music' ? 'bg-amber-400 text-slate-950' : 'border border-slate-800 bg-slate-900 text-slate-300'"
+                @click="tab = 'music'"
+            >
+                🎵 Musik AI (MuGen)
             </button>
         </div>
 
@@ -422,6 +699,185 @@ async function sendTestWa(): Promise<void> {
         </div>
 
         <div v-else class="grid gap-4 lg:grid-cols-2">
+            <!-- Google OAuth & Google Drive Setup Card -->
+            <div class="grid gap-5 rounded-2xl border border-sky-500/35 bg-slate-900/80 p-5 text-xs lg:col-span-2 lg:grid-cols-2">
+                <div class="space-y-3">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                            <h2 class="text-sm font-bold text-slate-100">☁️ Google OAuth &amp; Google Drive (SaaS Backup + Direct Flow)</h2>
+                            <p class="mt-0.5 text-[11px] text-slate-400">
+                                Isi sekali dari Panel Admin agar tombol <strong>Hubungkan Google Drive</strong> aktif tanpa edit file <code>.env</code>.
+                            </p>
+                        </div>
+                        <span
+                            class="rounded-full px-2.5 py-0.5 text-[10px] font-bold"
+                            :class="oauthState.configured ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'"
+                        >
+                            {{
+                                oauthState.configured
+                                    ? oauthState.source === 'admin_panel'
+                                        ? 'Aktif (Panel Admin)'
+                                        : 'Aktif (.env)'
+                                    : 'Belum Diisi'
+                            }}
+                        </span>
+                    </div>
+
+                    <label class="block">
+                        <span class="mb-1 block text-slate-300">Google Client ID</span>
+                        <input
+                            v-model="oauthClientId"
+                            type="text"
+                            placeholder="1234567890-xxxx.apps.googleusercontent.com"
+                            class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-slate-100 focus:border-sky-400 focus:outline-none"
+                        />
+                    </label>
+
+                    <label class="block">
+                        <div class="mb-1 flex items-center justify-between">
+                            <span class="text-slate-300">
+                                Google Client Secret
+                                <span v-if="oauthState.has_secret" class="ml-1 text-[10px] text-emerald-300">
+                                    (Tersimpan: {{ oauthState.client_secret_hint }})
+                                </span>
+                            </span>
+                            <button type="button" class="text-[11px] text-sky-300 hover:underline" @click="showOauthSecret = !showOauthSecret">
+                                {{ showOauthSecret ? 'Sembunyikan' : 'Tampilkan' }}
+                            </button>
+                        </div>
+                        <input
+                            v-model="oauthClientSecret"
+                            :type="showOauthSecret ? 'text' : 'password'"
+                            :placeholder="oauthState.has_secret ? 'Kosongkan jika tidak ingin mengganti secret lama' : 'GOCSPX-xxxxxxxxxxxxxxxxxxxx'"
+                            class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-slate-100 focus:border-sky-400 focus:outline-none"
+                        />
+                    </label>
+
+                    <div class="space-y-2">
+                        <div>
+                            <span class="mb-1 block text-slate-400">Authorized Redirect URI #1 — Login Google</span>
+                            <div class="flex gap-1.5">
+                                <input
+                                    v-model="oauthLoginRedirect"
+                                    type="url"
+                                    class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-[11px] text-slate-200"
+                                />
+                                <button
+                                    type="button"
+                                    class="shrink-0 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[11px] text-slate-200 hover:bg-slate-700"
+                                    @click="copyRedirectUrl(oauthLoginRedirect, 'login')"
+                                >
+                                    {{ copiedField === 'login' ? 'Disalin ✓' : '📋 Copy' }}
+                                </button>
+                            </div>
+                        </div>
+
+                        <div>
+                            <span class="mb-1 block text-slate-400">Authorized Redirect URI #2 — Google Drive Backup</span>
+                            <div class="flex gap-1.5">
+                                <input
+                                    v-model="oauthDriveRedirect"
+                                    type="url"
+                                    class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-[11px] text-slate-200"
+                                />
+                                <button
+                                    type="button"
+                                    class="shrink-0 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[11px] text-slate-200 hover:bg-slate-700"
+                                    @click="copyRedirectUrl(oauthDriveRedirect, 'drive')"
+                                >
+                                    {{ copiedField === 'drive' ? 'Disalin ✓' : '📋 Copy' }}
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                            type="button"
+                            :disabled="busyGateway"
+                            class="rounded-xl bg-sky-400 px-4 py-2 font-bold text-slate-950 hover:bg-sky-300 disabled:opacity-50"
+                            @click="saveGoogleOAuth"
+                        >
+                            💾 Simpan Kredensial Google OAuth
+                        </button>
+                        <Link
+                            v-if="oauthState.configured"
+                            href="/projects"
+                            class="rounded-xl bg-emerald-500 px-3.5 py-2 font-bold text-slate-950 hover:bg-emerald-400"
+                        >
+                            ☁️ Uji Hubungkan Drive di Proyek Saya →
+                        </Link>
+                        <button
+                            v-if="oauthState.source === 'admin_panel'"
+                            type="button"
+                            :disabled="busyGateway"
+                            class="rounded-xl border border-rose-500/40 px-3 py-2 text-rose-300 hover:bg-rose-500/10 disabled:opacity-50"
+                            @click="clearGoogleOAuth"
+                        >
+                            Hapus
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Step-by-step Google Cloud Console Guide -->
+                <div class="rounded-xl border border-slate-800 bg-slate-950/75 p-4">
+                    <h3 class="mb-2 text-xs font-bold text-amber-300">📖 Langkah Membuat Kredensial Google Drive &amp; Login (5 Menit):</h3>
+                    <ol class="list-inside list-decimal space-y-2 text-[11px] leading-relaxed text-slate-300">
+                        <li>
+                            <strong>Buat / Pilih Project:</strong> Buka
+                            <a
+                                href="https://console.cloud.google.com/projectcreate"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                class="font-semibold text-sky-300 underline hover:text-sky-200"
+                            >
+                                Google Cloud — Buat Project ↗
+                            </a>
+                            lalu beri nama misalnya <code>Studio Produksi</code>.
+                        </li>
+                        <li>
+                            <strong>Aktifkan Google Drive API:</strong> Buka
+                            <a
+                                href="https://console.cloud.google.com/apis/library/drive.googleapis.com"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                class="font-semibold text-sky-300 underline hover:text-sky-200"
+                            >
+                                Google Drive API Library ↗
+                            </a>
+                            lalu klik tombol biru <strong>Enable</strong>.
+                        </li>
+                        <li>
+                            <strong>Atur Layar Izin (OAuth Consent):</strong> Buka
+                            <a
+                                href="https://console.cloud.google.com/apis/credentials/consent"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                class="font-semibold text-sky-300 underline hover:text-sky-200"
+                            >
+                                OAuth Consent Screen ↗
+                            </a>
+                            → pilih <strong>External</strong> → isi App name &amp; email Anda. Jika status masih <em>Testing</em>, tambahkan email Gmail Anda pada bagian <strong>Test users</strong>.
+                        </li>
+                        <li>
+                            <strong>Buat Client ID &amp; Secret:</strong> Buka
+                            <a
+                                href="https://console.cloud.google.com/apis/credentials"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                class="font-semibold text-sky-300 underline hover:text-sky-200"
+                            >
+                                Google Cloud Credentials ↗
+                            </a>
+                            → klik <strong>+ Create Credentials → OAuth client ID</strong> → pilih Application type: <strong>Web application</strong>.
+                        </li>
+                        <li>
+                            <strong>Tempel Kedua Redirect URI:</strong> Salin <strong>Redirect URI #1</strong> &amp; <strong>#2</strong> di sebelah kiri (pakai tombol Copy) ke kolom <em>Authorized redirect URIs</em> di Google Cloud → klik <strong>Create</strong> → salin <strong>Client ID</strong> &amp; <strong>Client Secret</strong> ke form ini dan klik Simpan.
+                        </li>
+                    </ol>
+                </div>
+            </div>
+
             <!-- Resend Email Test Card -->
             <div class="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/70 p-4 text-xs">
                 <div class="flex items-center justify-between">
@@ -510,6 +966,219 @@ async function sendTestWa(): Promise<void> {
                 >
                     Kirim WA Tes via WaResponder
                 </button>
+            </div>
+        </div>
+
+        <!-- TAB MUSIK AI (MUGEN) -->
+        <div v-if="tab === 'music'" class="space-y-5 text-xs">
+            <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div class="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+                    <p class="text-slate-400">Total Lagu / Album</p>
+                    <p class="mt-1 text-xl font-bold text-slate-100">
+                        {{ musicAdmin.stats.total_generations }} Lagu • {{ musicAdmin.stats.albums_count }} Album
+                    </p>
+                </div>
+                <div class="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+                    <p class="text-slate-400">Selesai / Antre / Gagal</p>
+                    <p class="mt-1 text-xl font-bold text-emerald-400">
+                        {{ musicAdmin.stats.completed_count }} / {{ musicAdmin.stats.active_count }} / {{ musicAdmin.stats.failed_count }}
+                    </p>
+                </div>
+                <div class="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+                    <p class="text-slate-400">Total Kredit Terpakai</p>
+                    <p class="mt-1 text-xl font-bold text-amber-300">{{ musicAdmin.stats.total_credits_used }} Kredit</p>
+                </div>
+                <div class="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
+                    <p class="text-slate-400">Estimasi Biaya MuGen</p>
+                    <p class="mt-1 text-xl font-bold text-sky-300">Rp {{ musicAdmin.stats.estimated_mugen_spend_idr.toLocaleString('id-ID') }}</p>
+                </div>
+            </div>
+
+            <div class="grid gap-4 lg:grid-cols-2">
+                <!-- Konfigurasi MuGen -->
+                <div class="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <h2 class="font-bold text-amber-300">⚙️ Konfigurasi API MuGen v1</h2>
+                        <span
+                            class="rounded-full px-2.5 py-0.5 text-[10px] font-bold"
+                            :class="musicAdmin.settings.has_api_key ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'"
+                        >
+                            {{ musicAdmin.settings.has_api_key ? `Terpasang (${musicAdmin.settings.masked_api_key})` : 'API Key Belum Diisi' }}
+                        </span>
+                    </div>
+
+                    <div class="grid gap-3 sm:grid-cols-2">
+                        <label class="block sm:col-span-2">
+                            <span class="mb-1 block text-slate-400">API Key MuGen (kosongkan jika tidak ingin mengubah)</span>
+                            <input
+                                v-model="musicForm.api_key"
+                                type="password"
+                                :placeholder="musicAdmin.settings.has_api_key ? 'Tersimpan terenkripsi — ketik untuk mengganti' : 'mgkey_live_...'"
+                                class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
+                            />
+                        </label>
+                        <label class="block sm:col-span-2">
+                            <span class="mb-1 block text-slate-400">Base URL MuGen</span>
+                            <input v-model="musicForm.base_url" type="url" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100" />
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-slate-400">Biaya User (Kredit / Lagu)</span>
+                            <input v-model.number="musicForm.credit_cost" type="number" min="1" max="100" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100" />
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-slate-400">Harga Modal MuGen (Rp / Generate)</span>
+                            <input v-model.number="musicForm.mugen_cost_per_generate_idr" type="number" min="0" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100" />
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block text-slate-400">Maks Paralel MuGen (1–2)</span>
+                            <input v-model.number="musicForm.max_parallel" type="number" min="1" max="2" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100" />
+                        </label>
+                        <div class="flex flex-col justify-end gap-1.5">
+                            <label class="flex items-center gap-2 text-slate-200">
+                                <input v-model="musicForm.enabled" type="checkbox" class="rounded border-slate-600 text-amber-400" />
+                                <span>Aktifkan Fitur Musik AI</span>
+                            </label>
+                            <label class="flex items-center gap-2 text-slate-200">
+                                <input v-model="musicForm.free_trial" type="checkbox" class="rounded border-slate-600 text-amber-400" />
+                                <span>Gratis 1 Lagu Uji Coba Baru</span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-wrap gap-2 pt-2">
+                        <button
+                            type="button"
+                            :disabled="busyMusic"
+                            class="rounded-xl bg-amber-400 px-4 py-2 font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                            @click="saveMusicSettings"
+                        >
+                            💾 Simpan Pengaturan MuGen
+                        </button>
+                        <button
+                            type="button"
+                            :disabled="busyMusic"
+                            class="rounded-xl border border-sky-500/40 bg-sky-500/10 px-3 py-2 font-semibold text-sky-300 hover:bg-sky-500/20 disabled:opacity-50"
+                            @click="checkMugenQuota"
+                        >
+                            🔄 Cek Kuota (/api/v1/me)
+                        </button>
+                        <button
+                            type="button"
+                            :disabled="busyMusic"
+                            class="rounded-xl px-3 py-2 font-bold disabled:opacity-50"
+                            :class="musicAdmin.settings.paused ? 'bg-emerald-500 text-slate-950' : 'border border-rose-500/40 bg-rose-500/15 text-rose-300'"
+                            @click="toggleMusicPause"
+                        >
+                            {{ musicAdmin.settings.paused ? '▶ Lanjutkan Antrean' : '⏸ Jeda Antrean' }}
+                        </button>
+                        <button
+                            type="button"
+                            :disabled="busyMusic"
+                            class="rounded-xl border border-slate-700 px-3 py-2 text-slate-200 hover:bg-slate-800"
+                            @click="dispatchMusicTick"
+                        >
+                            ⚡ Proses Antrean Sekarang
+                        </button>
+                    </div>
+
+                    <div v-if="musicAdmin.settings.paused" class="rounded-lg bg-rose-950/50 p-2.5 text-rose-200">
+                        Status Jeda: {{ musicAdmin.settings.pause_reason || 'Dijeda oleh admin' }}
+                    </div>
+                    <pre v-if="musicAdmin.settings.last_quota" class="max-h-36 overflow-auto rounded-lg bg-slate-950 p-2.5 font-mono text-[11px] text-slate-300">{{ JSON.stringify(musicAdmin.settings.last_quota, null, 2) }}</pre>
+                </div>
+
+                <!-- Presets & Blocklist -->
+                <div class="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+                    <div>
+                        <h3 class="mb-2 font-bold text-slate-100">🎹 Preset Gaya Musik ({{ musicAdmin.presets.length }})</h3>
+                        <div class="grid gap-2 sm:grid-cols-3">
+                            <input v-model="newPreset.name" type="text" placeholder="Nama Preset" class="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100" />
+                            <input v-model="newPreset.styles" type="text" placeholder="Tag gaya (Inggris)" class="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100 sm:col-span-2" />
+                        </div>
+                        <button type="button" :disabled="busyMusic" class="mt-2 rounded-lg bg-slate-800 px-3 py-1.5 font-semibold text-amber-300 hover:bg-slate-700" @click="addMusicPreset">
+                            + Tambah Preset
+                        </button>
+                        <div class="mt-2 max-h-32 space-y-1 overflow-auto">
+                            <div v-for="p in musicAdmin.presets" :key="p.id" class="flex items-center justify-between gap-2 rounded bg-slate-950 px-2.5 py-1">
+                                <span class="truncate"><strong>{{ p.name }}:</strong> {{ p.styles }}</span>
+                                <button type="button" class="text-rose-400 hover:underline" @click="removeMusicPreset(p.id)">Hapus</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="border-t border-slate-800 pt-3">
+                        <h3 class="mb-2 font-bold text-slate-100">🛡 Blocklist Moderasi ({{ musicAdmin.blocklist.length }})</h3>
+                        <div class="flex flex-wrap gap-2">
+                            <input v-model="newBlockTerm.term" type="text" placeholder="Nama artis / kata terlarang" class="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100" />
+                            <select v-model="newBlockTerm.type" class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-100">
+                                <option value="artist">Artis</option>
+                                <option value="nsfw">NSFW</option>
+                                <option value="hate">Hate</option>
+                                <option value="custom">Lainnya</option>
+                            </select>
+                            <button type="button" :disabled="busyMusic" class="rounded-lg bg-rose-500/20 px-3 py-1.5 font-semibold text-rose-200 hover:bg-rose-500/30" @click="addMusicBlockTerm">
+                                + Blokir
+                            </button>
+                        </div>
+                        <div class="mt-2 flex max-h-28 flex-wrap gap-1.5 overflow-auto">
+                            <span v-for="b in musicAdmin.blocklist" :key="b.id" class="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-950 px-2 py-0.5 text-[11px]">
+                                {{ b.term }} ({{ b.type }})
+                                <button type="button" class="text-rose-400" @click="removeMusicBlockTerm(b.id)">×</button>
+                            </span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Riwayat Generasi Lagu -->
+            <div class="overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+                <h3 class="mb-3 font-bold text-slate-100">📜 Riwayat Generasi Musik AI Terbaru</h3>
+                <table class="w-full text-left">
+                    <thead>
+                        <tr class="border-b border-slate-800 text-slate-400">
+                            <th class="py-2">Judul / User</th>
+                            <th class="py-2">Status</th>
+                            <th class="py-2">Task MuGen</th>
+                            <th class="py-2">Kredit</th>
+                            <th class="py-2 text-right">Aksi</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr v-for="g in musicAdmin.recent_generations" :key="g.uuid" class="border-b border-slate-800/60">
+                            <td class="py-2">
+                                <p class="font-semibold text-slate-100">{{ g.title || '-' }}</p>
+                                <p class="text-[11px] text-slate-400">{{ g.user_email }} • {{ g.source }} ({{ g.files_count }} file)</p>
+                                <p v-if="g.error_message" class="text-[11px] text-rose-300">{{ g.error_message }}</p>
+                            </td>
+                            <td class="py-2 uppercase">{{ g.status }} ({{ g.progress }}%)</td>
+                            <td class="py-2 font-mono text-[11px] text-slate-400">{{ g.mugen_task_id || '-' }}</td>
+                            <td class="py-2">
+                                {{ g.credit_cost }}
+                                <span v-if="g.refunded_at" class="text-emerald-300">(Refund ✓)</span>
+                            </td>
+                            <td class="py-2 text-right">
+                                <div class="flex justify-end gap-1.5">
+                                    <button
+                                        v-if="g.mugen_task_id"
+                                        type="button"
+                                        class="rounded border border-sky-500/40 px-2 py-1 text-sky-300 hover:bg-sky-500/10"
+                                        @click="retryMusicDownload(g.uuid)"
+                                    >
+                                        Unduh Ulang
+                                    </button>
+                                    <button
+                                        v-if="g.credit_cost > 0 && !g.refunded_at && g.status !== 'completed'"
+                                        type="button"
+                                        class="rounded border border-amber-400/40 px-2 py-1 text-amber-300 hover:bg-amber-400/10"
+                                        @click="refundMusicGen(g.uuid)"
+                                    >
+                                        Refund Kredit
+                                    </button>
+                                </div>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
             </div>
         </div>
 

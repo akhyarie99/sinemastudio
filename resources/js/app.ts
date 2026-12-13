@@ -5,7 +5,7 @@ import { createPinia } from 'pinia';
 import { i18n } from '@/lib/i18n';
 import { usePwaStore } from '@/stores/pwa';
 
-const appName = import.meta.env.VITE_APP_NAME || 'Sinema Studio';
+const appName = import.meta.env.VITE_APP_NAME || 'Studio Produksi';
 
 createInertiaApp({
     title: (title) => (title ? `${title} — ${appName}` : appName),

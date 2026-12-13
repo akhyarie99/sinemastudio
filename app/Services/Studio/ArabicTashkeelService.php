@@ -55,7 +55,63 @@ final class ArabicTashkeelService
             return '';
         }
 
-        return ' Wajib tambahkan harakat / tashkeel bahasa Arab yang lengkap, akurat, dan jelas (التشكيل الكامل: Fathah, Kasrah, Dammah, Sukun, Shaddah, Tanwin) pada setiap kata berbahasa Arab atau kutipan doa/ayat agar terbaca fasih oleh Voice Over TTS (jangan menulis Arab gundul tanpa harakat). ';
+        return ' Wajib tambahkan harakat / tashkeel bahasa Arab yang lengkap, akurat, dan jelas (التشكيل الكامل: Fathah, Kasrah, Dammah, Sukun, Shaddah, Tanwin) pada setiap kata berbahasa Arab atau kutipan doa/ayat agar terbaca fasih oleh Voice Over TTS (jangan menulis Arab gundul tanpa harakat). '
+            .'Jika naskah mencampur huruf Latin (Indonesia/Inggris) dengan tulisan Arab, WAJIB tempatkan setiap kalimat/kutipan Arab di baris tersendiri (pisahkan dengan baris baru sebelum dan sesudah teks Arab). ';
+    }
+
+    /**
+     * Separate Arabic script blocks onto their own lines whenever a line mixes Latin (ID/EN) and Arabic text,
+     * so scripts are immediately clean for Voice Studio and RTL/LTR subtitles without manual line breaks.
+     */
+    public static function formatMultilingualLines(string $text): string
+    {
+        $normalized = str_replace(["\r\n", "\r"], "\n", $text);
+        if (trim($normalized) === '' || ! self::hasArabic($normalized)) {
+            return $text;
+        }
+
+        $lines = explode("\n", $normalized);
+        $formatted = [];
+
+        foreach ($lines as $line) {
+            $trimmed = trim($line);
+            if ($trimmed === '') {
+                $formatted[] = '';
+
+                continue;
+            }
+
+            $hasLatin = preg_match('/\p{Latin}/u', $trimmed) === 1;
+            if (! $hasLatin || ! self::hasArabic($trimmed)) {
+                $formatted[] = $trimmed;
+
+                continue;
+            }
+
+            $parts = preg_split(
+                '/((?:[«"(]\s*)?\p{Arabic}(?:[\p{Arabic}\p{M}،؛؟ـ]+|\s+(?=[\p{Arabic}\p{M}]))*(?:\s*[.!؟،؛»")]+)?)/u',
+                $trimmed,
+                -1,
+                PREG_SPLIT_DELIM_CAPTURE | PREG_SPLIT_NO_EMPTY,
+            );
+
+            if ($parts === false) {
+                $formatted[] = $trimmed;
+
+                continue;
+            }
+
+            foreach ($parts as $part) {
+                $piece = trim($part);
+                if ($piece !== '') {
+                    $formatted[] = $piece;
+                }
+            }
+        }
+
+        $result = implode("\n", $formatted);
+
+        return trim((string) preg_replace("/\n{3,}/", "\n\n", $result));
     }
 
     /**
@@ -93,6 +149,6 @@ final class ArabicTashkeelService
 
         $out = trim((string) ($result['vocalized_text'] ?? ''));
 
-        return $out !== '' ? $out : $clean;
+        return self::formatMultilingualLines($out !== '' ? $out : $clean);
     }
 }

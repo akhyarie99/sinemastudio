@@ -15,6 +15,7 @@ use App\Models\UserApiKey;
 use App\Providers\Ai\Contracts\TextProvider;
 use App\Services\Keys\KeyPool;
 use App\Services\Studio\ArabicTashkeelService;
+use App\Services\Studio\CharacterDnaService;
 use App\Services\Studio\StudioScriptService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -71,6 +72,23 @@ final class GenerateScriptJob implements ShouldQueue
             $styleName = $project->visualStyle !== null ? $project->visualStyle->name : 'Sinematik Realistis';
             $styleSuffix = $project->visualStyle !== null ? $project->visualStyle->thumbnail_suffix : '';
 
+            $seriesNote = '';
+            $seriesContext = is_array($angle['series_context'] ?? null) ? $angle['series_context'] : null;
+            if ($seriesContext !== null) {
+                $partNum = (int) ($seriesContext['part'] ?? 1);
+                $totalParts = (int) ($seriesContext['total_parts'] ?? 1);
+                $prevSummary = trim((string) ($seriesContext['previous_summary'] ?? ''));
+                $epSummary = trim((string) ($seriesContext['episode_summary'] ?? ''));
+                $cliff = trim((string) ($seriesContext['cliffhanger'] ?? ''));
+                $seriesNote = " KONTEKS CERITA BERSERI: Ini adalah Part {$partNum} dari {$totalParts} episode berkesinambungan. "
+                    .($prevSummary !== '' ? "Ringkasan episode sebelumnya: {$prevSummary}. " : 'Ini episode pembuka seri. ')
+                    .($epSummary !== '' ? "Fokus plot Part {$partNum}: {$epSummary}. " : '')
+                    .($partNum < $totalParts && $cliff !== ''
+                        ? "Akhiri adegan terakhir dengan jembatan/cliffhanger ke Part berikutnya: {$cliff}. "
+                        : 'Ini episode penutup/klimaks seri, berikan resolusi kuat. ')
+                    .'Jangan mengulang detail yang sudah dibahas di episode sebelumnya; lanjutkan cerita secara berurutan.';
+            }
+
             /** @var list<array<string, mixed>> $allScenes */
             $allScenes = [];
             $previousSummary = 'Belum ada (ini adegan pembuka).';
@@ -82,7 +100,7 @@ final class GenerateScriptJob implements ShouldQueue
                 $arabicRule = ArabicTashkeelService::promptInstruction($project->language_code, $nicheName.' '.$angle['title']);
 
                 $system = "Penulis naskah dokumenter YouTube. Niche: {$nicheName}. {$nichePrompt} Gaya visual: {$styleName}. "
-                    ."Judul terpilih: {$angle['title']}. Sudut pandang: {$angle['perspective']}. Hook: {$angle['hook']}. "
+                    ."Judul terpilih: {$angle['title']}. Sudut pandang: {$angle['perspective']}. Hook: {$angle['hook']}.{$seriesNote} "
                     .$arabicRule
                     ."Durasi total: {$minutes} menit → {$totalScenes} adegan, ±{$wordsPerScene} kata narasi/adegan. "
                     .'Aturan: adegan 1 memakai hook; tiap adegan membahas subtopik BERBEDA (tanpa pengulangan atau judul duplikat); '
@@ -169,7 +187,11 @@ final class GenerateScriptJob implements ShouldQueue
                 ),
             );
 
-            DB::transaction(function () use ($project, $allScenes, $seoResult): void {
+            $lockBlock = is_array($project->character_dna) && $project->character_dna !== []
+                ? app(CharacterDnaService::class)->buildLockBlock($project->character_dna)
+                : '';
+
+            DB::transaction(function () use ($project, $allScenes, $seoResult, $lockBlock): void {
                 $project->scenes()->delete();
 
                 foreach ($allScenes as $sIdx => $sceneData) {
@@ -177,14 +199,15 @@ final class GenerateScriptJob implements ShouldQueue
                         'project_id' => $project->id,
                         'position' => $sIdx + 1,
                         'title' => (string) ($sceneData['title'] ?? 'Adegan '.($sIdx + 1)),
-                        'narration' => (string) ($sceneData['narration'] ?? ''),
+                        'narration' => ArabicTashkeelService::formatMultilingualLines((string) ($sceneData['narration'] ?? '')),
                         'voice_status' => 'empty',
                     ]);
 
                     $shots = is_array($sceneData['shots'] ?? null) ? array_values($sceneData['shots']) : [];
                     for ($shIdx = 0; $shIdx < 4; $shIdx++) {
                         $shotData = is_array($shots[$shIdx] ?? null) ? $shots[$shIdx] : [];
-                        $prompt = (string) ($shotData['visual_prompt'] ?? $scene->title.' visual shot '.($shIdx + 1));
+                        $basePrompt = (string) ($shotData['visual_prompt'] ?? $scene->title.' visual shot '.($shIdx + 1));
+                        $prompt = $lockBlock !== '' ? trim("{$lockBlock} {$basePrompt}") : $basePrompt;
 
                         $cameraPool = ['zoom_in', 'pan_right', 'zoom_out', 'pan_left', 'tilt_up', 'tilt_down'];
                         Shot::query()->create([

@@ -116,6 +116,84 @@ final class GeminiProvider implements TextProvider, TtsProvider
     }
 
     /**
+     * Synthesize a multi-turn 2-speaker podcast dialogue and return both combined WAV audio and per-turn timings.
+     *
+     * @param  list<array{speaker: string, voice: Voice, text: string}>  $turns
+     * @param  (callable(int, int): void)|null  $onProgress
+     * @return array{audio: AudioResult, timings: list<array{start_ms: int, end_ms: int}>}
+     */
+    public function synthesizeDialogue(
+        array $turns,
+        UserApiKey $key,
+        ?callable $onProgress = null,
+    ): array {
+        $secret = $key->decryptedSecret();
+        $apiKey = trim($secret['api_key'] ?? '');
+        if ($apiKey === '') {
+            throw new ProviderKeyException('API key Gemini kosong.', 'KEY_INVALID');
+        }
+
+        $model = $this->resolveModel(AiModelKind::Tts, 'gemini-3.8-flash-tts');
+        $cleanTurns = array_values(array_filter($turns, fn (array $t): bool => trim((string) ($t['text'] ?? '')) !== ''));
+        $totalTurns = count($cleanTurns);
+
+        if ($totalTurns === 0) {
+            throw new ProviderKeyException('Naskah dialog podcast tidak boleh kosong.', 'EMPTY_DIALOGUE', retryable: false, statusCode: 422);
+        }
+
+        $sampleRate = 24000;
+        $bytesPerSecond = $sampleRate * 2;
+        $pcmSegments = [];
+        $timings = [];
+        $cursorMs = 0;
+        $previousSpeaker = null;
+
+        foreach ($cleanTurns as $idx => $turn) {
+            if ($onProgress !== null) {
+                $onProgress($idx + 1, $totalTurns);
+            }
+
+            if ($idx > 0) {
+                $gapMs = $previousSpeaker === $turn['speaker'] ? 90 : 180;
+                $gapSamples = (int) round($sampleRate * ($gapMs / 1000));
+                $pcmSegments[] = str_repeat("\0", $gapSamples * 2);
+                $cursorMs += $gapMs;
+
+                if (! app()->runningUnitTests()) {
+                    usleep(1_200_000);
+                }
+            }
+
+            $rawPcm = $this->callTtsApi($model, $apiKey, $turn['voice']->provider_voice, trim((string) $turn['text']));
+            $trimmedPcm = $this->trimPcmSilence($rawPcm, $sampleRate, 35, 110);
+            $turnDurationMs = max(250, (int) round((strlen($trimmedPcm) / $bytesPerSecond) * 1000));
+
+            $pcmSegments[] = $trimmedPcm;
+            $timings[] = [
+                'start_ms' => $cursorMs,
+                'end_ms' => $cursorMs + $turnDurationMs,
+            ];
+
+            $cursorMs += $turnDurationMs;
+            $previousSpeaker = $turn['speaker'];
+        }
+
+        $combinedPcm = implode('', $pcmSegments);
+        $wavBytes = $this->wrapPcmInWav($combinedPcm, $sampleRate, 1, 16);
+        $totalDurationMs = max(1000, (int) round((strlen($combinedPcm) / $bytesPerSecond) * 1000));
+
+        return [
+            'audio' => new AudioResult(
+                bytes: $wavBytes,
+                mime: 'audio/wav',
+                durationMs: $totalDurationMs,
+                extension: 'wav',
+            ),
+            'timings' => $timings,
+        ];
+    }
+
+    /**
      * @param  array<string, mixed>  $schema
      */
     private function callTextApi(string $model, string $apiKey, string $system, string $user, array $schema): string

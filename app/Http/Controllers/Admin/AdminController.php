@@ -17,6 +17,7 @@ use App\Models\SiteSetting;
 use App\Models\TopupOrder;
 use App\Models\User;
 use App\Services\Credits\CreditService;
+use App\Services\Storage\GoogleOAuthSettingsService;
 use App\Services\WaResponderService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -34,6 +35,8 @@ final class AdminController extends Controller
     public function __construct(
         private readonly CreditService $creditService,
         private readonly WaResponderService $waResponder,
+        private readonly GoogleOAuthSettingsService $googleOAuthSettings,
+        private readonly AdminMusicController $adminMusicController,
     ) {
     }
 
@@ -73,6 +76,8 @@ final class AdminController extends Controller
                 'wa_configured' => ! empty(config('services.wa_responder.token')),
                 'wa_admin_phone' => (string) config('services.wa_responder.admin_phone', ''),
             ],
+            'google_oauth' => $this->googleOAuthSettings->maskedStatus($request),
+            'music_admin' => $this->adminMusicController->summaryPayload(),
         ]);
     }
 
@@ -272,9 +277,9 @@ final class AdminController extends Controller
             'message' => ['nullable', 'string', 'max:2000'],
         ]);
 
-        $subject = trim((string) ($validated['subject'] ?? '')) ?: 'Uji Coba Email Gateway (Resend) — Sinema Studio';
+        $subject = trim((string) ($validated['subject'] ?? '')) ?: 'Uji Coba Email Gateway (Resend) — Studio Produksi';
         $body = trim((string) ($validated['message'] ?? ''))
-            ?: "Halo,\n\nIni adalah pesan uji coba dari Panel Admin Sinema Studio untuk memastikan pengiriman email melalui Resend berjalan normal.\n\nSalam,\nTim Sinema Studio";
+            ?: "Halo,\n\nIni adalah pesan uji coba dari Panel Admin Studio Produksi untuk memastikan pengiriman email melalui Resend berjalan normal.\n\nSalam,\nTim Studio Produksi";
 
         try {
             Mail::to($validated['email'])->send(new AdminDiagnosticMail($subject, $body));
@@ -298,7 +303,7 @@ final class AdminController extends Controller
         ]);
 
         $message = trim((string) ($validated['message'] ?? ''))
-            ?: "*Uji Coba WhatsApp Gateway — Sinema Studio*\n\nKoneksi gateway crm.waresponder.com telah aktif dan siap mengirim notifikasi otomatis.";
+            ?: "*Uji Coba WhatsApp Gateway — Studio Produksi*\n\nKoneksi gateway crm.waresponder.com telah aktif dan siap mengirim notifikasi otomatis.";
 
         $res = $this->waResponder->sendMessage($validated['phone'], $message);
         if (! $res['success']) {
@@ -312,6 +317,46 @@ final class AdminController extends Controller
                 ? 'Simulasi WA berhasil (WA_RESPONDER_TOKEN belum diisi).'
                 : "Pesan WhatsApp uji coba berhasil dikirim ke {$validated['phone']}.",
             'result' => $res,
+        ]);
+    }
+
+    public function saveGoogleOAuth(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'client_id' => ['required', 'string', 'min:10', 'max:255'],
+            'client_secret' => ['nullable', 'string', 'max:255'],
+            'redirect_uri' => ['nullable', 'url', 'max:255'],
+            'drive_redirect_uri' => ['nullable', 'url', 'max:255'],
+        ]);
+
+        $existingStatus = $this->googleOAuthSettings->maskedStatus($request);
+        $plainSecret = trim((string) ($validated['client_secret'] ?? ''));
+        if ($plainSecret === '' && ! $existingStatus['has_secret']) {
+            return response()->json([
+                'message' => 'Google Client Secret wajib diisi untuk pengaturan awal.',
+            ], 422);
+        }
+
+        $this->googleOAuthSettings->save(
+            clientId: $validated['client_id'],
+            plainSecret: $plainSecret !== '' ? $plainSecret : null,
+            redirectUri: $validated['redirect_uri'] ?? null,
+            driveRedirectUri: $validated['drive_redirect_uri'] ?? null,
+        );
+
+        return response()->json([
+            'google_oauth' => $this->googleOAuthSettings->maskedStatus($request),
+            'message' => 'Kredensial Google OAuth berhasil disimpan! Tombol Hubungkan Google Drive sekarang langsung aktif.',
+        ]);
+    }
+
+    public function clearGoogleOAuth(Request $request): JsonResponse
+    {
+        $this->googleOAuthSettings->clear();
+
+        return response()->json([
+            'google_oauth' => $this->googleOAuthSettings->maskedStatus($request),
+            'message' => 'Kredensial Google OAuth dari Panel Admin dihapus (kembali ke pengaturan .env).',
         ]);
     }
 }

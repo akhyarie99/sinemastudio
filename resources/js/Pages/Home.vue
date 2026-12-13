@@ -104,7 +104,7 @@ const faqList = computed<FaqItem[]>(() =>
               {
                   id: 1,
                   topic: 'fitur',
-                  question: 'Bagaimana alur membuat video di Sinema Studio?',
+                  question: 'Bagaimana alur membuat video & musik di Studio Produksi?',
                   answer_md: 'Pilih **Niche**, masukkan topik untuk membuat **3 Angle**, pilih durasi 1–30 menit, hasilkan **Naskah & Storyboard**, generate gambar & Voice Over massal, lalu render MP4 langsung di **Studio Penggabungan**.',
               },
               {

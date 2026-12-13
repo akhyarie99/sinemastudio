@@ -343,7 +343,7 @@ async function handleRestoreArchivedItem(assetUuid: string): Promise<void> {
 async function handleCopySeo(item: ScheduleItemDto): Promise<void> {
     const seoTitle = item.project_seo?.title || item.project_title || item.topic;
     const seoDesc = item.project_seo?.description || item.topic;
-    const tags = (item.project_seo?.tags ?? ['SinemaStudio']).map((t) => (t.startsWith('#') ? t : `#${t.replace(/\s+/g, '')}`)).join(' ');
+    const tags = (item.project_seo?.tags ?? ['StudioProduksi']).map((t) => (t.startsWith('#') ? t : `#${t.replace(/\s+/g, '')}`)).join(' ');
     const pack = `${seoTitle}\n\n${seoDesc}\n\n${tags}`;
     try {
         await navigator.clipboard.writeText(pack);

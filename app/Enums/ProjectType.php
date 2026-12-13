@@ -10,4 +10,5 @@ enum ProjectType: string
     case Motion = 'motion';
     case Voice = 'voice';
     case Visualizer = 'visualizer';
+    case Podcast = 'podcast';
 }

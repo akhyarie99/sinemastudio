@@ -14,4 +14,5 @@ enum CreditReason: string
     case RenderGuarantee = 'render_guarantee';
     case Refund = 'refund';
     case AdminAdjust = 'admin_adjust';
+    case MusicGenerate = 'music_generate';
 }

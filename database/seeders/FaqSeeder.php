@@ -13,12 +13,12 @@ class FaqSeeder extends Seeder
     {
         $faqs = [
             // Fitur & Alur
-            ['fitur', 'Bagaimana alur membuat video di Sinema Studio?', 'Pilih **Niche**, masukkan topik untuk membuat **3 Angle**, pilih durasi video, lalu hasilkan **Naskah & Storyboard**. Setelah gambar dan Voice Over selesai digenerate massal, gabungkan menjadi MP4 langsung di **Studio Penggabungan**.'],
+            ['fitur', 'Bagaimana alur membuat video & musik di Studio Produksi?', 'Pilih **Niche**, masukkan topik untuk membuat **3 Angle**, pilih durasi video, lalu hasilkan **Naskah & Storyboard**. Setelah gambar dan Voice Over selesai digenerate massal, gabungkan menjadi MP4 langsung di **Studio Penggabungan**. Anda juga bisa membuat lagu & album video klip di **Studio Musik AI**.'],
             ['fitur', 'Apa perbedaan tab Konten Video AI dan Konten Motion?', '**Konten Video AI** berfokus pada video dokumenter/naratif berdurasi 1–30 menit berbasis gambar sinematik per shot. **Konten Motion** dirancang untuk animasi 2D cepat hingga 3 menit (Stickman, Kartun Flat, Whiteboard, dll.) yang cocok untuk Shorts, Reels, dan TikTok.'],
             ['fitur', 'Bagaimana cara menjaga wajah karakter tetap konsisten di semua adegan?', 'Gunakan panel **Kunci Karakter (DNA)** di halaman Storyboard. Isi detail nama, usia, ciri wajah, dan pakaian khas lalu klik **Terapkan DNA ke Semua Shot**.'],
             // APIKey & Kuota
             ['apikey', 'Mengapa saya perlu memasang API key Google Gemini dan Cloudflare sendiri?', 'Dengan memakai API key milik Anda sendiri, pembuatan **3 Angle, Naskah, Voice Over, dan Gambar FLUX Cloudflare** dapat berjalan dengan biaya **0 kredit** platform.'],
-            ['apikey', 'Apakah API key saya aman di Sinema Studio?', 'Ya. Semua API key dienkripsi di server memakai enkripsi AES-256 Laravel (`Crypt`), tidak pernah dikirim kembali ke browser, dan hanya ditampilkan sebagai potongan hint tersamar (misalnya `AIza…XVwg`).'],
+            ['apikey', 'Apakah API key saya aman di Studio Produksi?', 'Ya. Semua API key dienkripsi di server memakai enkripsi AES-256 Laravel (`Crypt`), tidak pernah dikirim kembali ke browser, dan hanya ditampilkan sebagai potongan hint tersamar (misalnya `AIza…XVwg`).'],
             ['apikey', 'Berapa banyak API key yang bisa saya simpan dan bagaimana cara kerjanya?', 'Anda dapat menyimpan hingga **10 API key Gemini** dan **10 API key Cloudflare**. Sistem merotasi key yang berstatus aktif secara otomatis dan memindahkan key ke mode jeda (*cooldown*) sementara saat terkena batas kuota harian atau 429.'],
             // Kredit & Render
             ['kredit', 'Kapan kredit dipakai dan fitur apa saja yang gratis?', 'Naskah, Voice Over Gemini, dan Gambar Cloudflare gratis (0 kredit). Kredit hanya dipakai untuk **Gambar Pro (1 kredit)**, **Image-to-Video (sesuai model)**, atau **Render MP4 ke-3 dan seterusnya** dalam satu hari (14 kredit).'],

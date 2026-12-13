@@ -7,6 +7,7 @@ namespace App\Http\Controllers\Motion;
 use App\Enums\AssetKind;
 use App\Enums\ProjectType;
 use App\Http\Controllers\Controller;
+use App\Models\Asset;
 use App\Models\MotionPlan;
 use App\Models\Project;
 use App\Models\User;
@@ -45,6 +46,10 @@ final class MotionController extends Controller
         $audioUrl = $project->motionPlan?->audioAsset
             ? $this->assetService->signedUrl($project->motionPlan->audioAsset)
             : null;
+
+        if ($project->motionPlan !== null && is_array($project->motionPlan->plan)) {
+            $project->motionPlan->plan = $this->hydrateMotionPlanMedia($project->motionPlan->plan, $user);
+        }
 
         return Inertia::render('Motion/Studio', [
             'project' => $project,
@@ -206,5 +211,170 @@ final class MotionController extends Controller
             'message' => 'Rencana adegan Motion berhasil disimpan.',
             'motion_plan' => $motionPlan,
         ]);
+    }
+
+    public function uploadSceneVideo(Request $request, Project $project, int $index): JsonResponse
+    {
+        Gate::authorize('update', $project);
+
+        if ($project->type !== ProjectType::Motion) {
+            abort(404);
+        }
+
+        /** @var array{file: \Illuminate\Http\UploadedFile} $validated */
+        $validated = $request->validate([
+            'file' => ['required', 'file', 'max:102400'],
+        ]);
+
+        /** @var User $user */
+        $user = $request->user();
+        $motionPlan = $project->motionPlan;
+        if ($motionPlan === null || ! is_array($motionPlan->plan) || ! isset($motionPlan->plan['scenes'][$index])) {
+            abort(404, 'Adegan Motion tidak ditemukan.');
+        }
+
+        $asset = $this->assetService->storeUploadedFile(
+            user: $user,
+            file: $validated['file'],
+            kind: AssetKind::Video,
+            project: $project,
+        );
+
+        $plan = $motionPlan->plan;
+        $plan['scenes'][$index]['video_asset_uuid'] = $asset->uuid;
+        $motionPlan->forceFill(['plan' => $plan])->save();
+
+        return response()->json([
+            'asset_uuid' => $asset->uuid,
+            'video_url' => $this->assetService->signedUrl($asset),
+        ], 201);
+    }
+
+    public function flowPacket(Request $request, Project $project): JsonResponse
+    {
+        Gate::authorize('view', $project);
+
+        if ($project->type !== ProjectType::Motion) {
+            abort(404);
+        }
+
+        /** @var User $user */
+        $user = $request->user();
+        $project->load(['motionStyle', 'motionPlan']);
+
+        $styleName = $project->motionStyle?->name ?? '2D Motion Animation';
+        $styleTagline = $project->motionStyle?->tagline ?? '';
+        $plan = is_array($project->motionPlan?->plan) ? $this->hydrateMotionPlanMedia($project->motionPlan->plan, $user) : [];
+        $scenes = is_array($plan['scenes'] ?? null) ? $plan['scenes'] : [];
+
+        $shots = [];
+        foreach ($scenes as $idx => $scene) {
+            if (! is_array($scene)) {
+                continue;
+            }
+            $num = $idx + 1;
+            $pad = str_pad((string) $num, 2, '0', STR_PAD_LEFT);
+            $rawCamera = $scene['camera'] ?? ($scene['camera_effect'] ?? 'dynamic');
+            $camera = is_array($rawCamera)
+                ? (string) ($rawCamera['move'] ?? 'dynamic')
+                : (string) $rawCamera;
+
+            $rawBackdrop = $scene['backdrop'] ?? ($scene['setting'] ?? ($scene['background'] ?? ''));
+            $backdrop = is_array($rawBackdrop)
+                ? trim((string) ($rawBackdrop['preset'] ?? ''))
+                : trim((string) $rawBackdrop);
+            $narration = trim((string) ($scene['narration'] ?? $scene['subtitle'] ?? ''));
+
+            $actorSummary = '';
+            if (is_array($scene['actors'] ?? null)) {
+                $actorParts = [];
+                foreach ($scene['actors'] as $actor) {
+                    if (! is_array($actor)) {
+                        continue;
+                    }
+                    $label = trim((string) ($actor['label'] ?? $actor['type'] ?? $actor['variant'] ?? 'character'));
+                    $action = trim((string) ($actor['action'] ?? ''));
+                    $actorParts[] = $action !== '' ? "{$label} ({$action})" : $label;
+                }
+                $actorSummary = implode(', ', $actorParts);
+            }
+
+            $flowPrompt = trim(
+                "Style: {$styleName} ({$styleTagline}). "
+                .($backdrop !== '' ? "Setting: {$backdrop}. " : '')
+                .($actorSummary !== '' ? "Action: {$actorSummary}. " : '')
+                .($narration !== '' ? "Scene context: \"{$narration}\". " : '')
+                ."Camera: {$camera}. Maintain consistent characters, outfit, and visual art style across shots."
+            );
+
+            $shots[] = [
+                'index' => $num,
+                'filename' => "motion_{$pad}.mp4",
+                'image_filename' => "motion_{$pad}.png",
+                'speaker' => 'narrator',
+                'speaker_name' => $styleName,
+                'emotion' => (string) ($scene['mood'] ?? 'expressive'),
+                'camera_angle' => $camera,
+                'duration_ms' => max(1500, (int) ($scene['duration_ms'] ?? 4000)),
+                'start_ms' => (int) ($scene['start_ms'] ?? 0),
+                'end_ms' => (int) ($scene['end_ms'] ?? 4000),
+                'image_url' => null,
+                'video_url' => $scene['video_url'] ?? null,
+                'flow_prompt' => $flowPrompt,
+                'text' => $narration,
+            ];
+        }
+
+        return response()->json([
+            'schema_version' => 1,
+            'project_type' => 'motion',
+            'project_uuid' => $project->uuid,
+            'title' => $project->title,
+            'aspect_ratio' => $project->aspect_ratio,
+            'studio_origin' => $request->getSchemeAndHttpHost(),
+            'character_lock' => [
+                'host' => "Consistent {$styleName} visual style & characters for: {$project->title}",
+                'studio' => "{$styleName} — {$styleTagline}",
+            ],
+            'master_images' => [],
+            'shots' => $shots,
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $plan
+     * @return array<string, mixed>
+     */
+    private function hydrateMotionPlanMedia(array $plan, User $user): array
+    {
+        if (! isset($plan['scenes']) || ! is_array($plan['scenes'])) {
+            return $plan;
+        }
+
+        $uuids = [];
+        foreach ($plan['scenes'] as $sc) {
+            if (is_array($sc) && ! empty($sc['video_asset_uuid'])) {
+                $uuids[] = (string) $sc['video_asset_uuid'];
+            }
+        }
+
+        $assetMap = $uuids !== []
+            ? Asset::query()
+                ->whereIn('uuid', array_values(array_unique($uuids)))
+                ->where('user_id', $user->id)
+                ->get()
+                ->keyBy('uuid')
+            : collect();
+
+        foreach ($plan['scenes'] as $idx => $sc) {
+            if (! is_array($sc)) {
+                continue;
+            }
+            $uuid = isset($sc['video_asset_uuid']) ? (string) $sc['video_asset_uuid'] : '';
+            $asset = $uuid !== '' ? $assetMap->get($uuid) : null;
+            $plan['scenes'][$idx]['video_url'] = $asset instanceof Asset ? $this->assetService->signedUrl($asset) : null;
+        }
+
+        return $plan;
     }
 }

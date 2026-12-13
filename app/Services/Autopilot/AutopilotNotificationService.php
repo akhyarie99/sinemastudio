@@ -31,7 +31,7 @@ final class AutopilotNotificationService
             ."Catatan: {$summary}\n\n"
             ."Buka Jadwal Autopilot untuk menyetujui & merender:\n{$url}";
 
-        $this->deliver($user->email, $user->phone_wa, "[Sinema Studio] QA Lolos Siap Review: {$title}", $message);
+        $this->deliver($user->email, $user->phone_wa, "[Studio Produksi] QA Lolos Siap Review: {$title}", $message);
     }
 
     public function notifyCompleted(ContentScheduleItem $item): void
@@ -47,7 +47,7 @@ final class AutopilotNotificationService
             ."Jadwal Tayang: {$item->scheduled_for->format('d/m/Y H:i')} WIB\n\n"
             ."Unduh file & salin metadata SEO di:\n{$url}";
 
-        $this->deliver($user->email, $user->phone_wa, "[Sinema Studio] Konten Siap Download: {$title}", $message);
+        $this->deliver($user->email, $user->phone_wa, "[Studio Produksi] Konten Siap Download: {$title}", $message);
     }
 
     public function notifyAttention(ContentScheduleItem $item, string $reason): void
@@ -61,7 +61,7 @@ final class AutopilotNotificationService
             ."Status: {$reason}\n\n"
             ."Periksa antrean di:\n{$url}";
 
-        $this->deliver($user->email, $user->phone_wa, "[Sinema Studio] Perhatian Jadwal: {$title}", $message);
+        $this->deliver($user->email, $user->phone_wa, "[Studio Produksi] Perhatian Jadwal: {$title}", $message);
     }
 
     private function deliver(string $email, ?string $phoneWa, string $subject, string $message): void

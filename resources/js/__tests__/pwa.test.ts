@@ -12,7 +12,7 @@ describe('PWA assets', () => {
             icons: Array<{ src: string }>;
         };
 
-        expect(manifest.name).toBe('Sinema Studio');
+        expect(manifest.name).toBe('Studio Produksi');
         expect(manifest.display).toBe('standalone');
         expect(manifest.start_url).toBe('/dashboard');
         expect(manifest.icons.length).toBeGreaterThanOrEqual(2);

@@ -1,7 +1,7 @@
 {
   "app": {
-    "name": "Sinema Studio",
-    "tagline": "AI-powered cinematic YouTube & Motion video production studio in your browser.",
+    "name": "Studio Produksi",
+    "tagline": "AI-powered video, Motion animation, podcast, voice over & music album production studio in your browser.",
     "logout": "Sign Out",
     "close": "Close",
     "loading": "Loading…",
@@ -12,7 +12,7 @@
     "login_google": "Continue with Google",
     "signup_perk": "New users automatically receive {credits} free credits and {renders}× free MP4 renders daily.",
     "banned_title": "Account Access Denied",
-    "banned_desc": "Your account is currently suspended and cannot access Sinema Studio.",
+    "banned_desc": "Your account is currently suspended and cannot access Studio Produksi.",
     "banned_reason": "Reason: {reason}",
     "back_home": "Back to Home",
     "terms": "Terms of Service",
@@ -23,7 +23,7 @@
   "onboarding": {
     "badge": "Final Registration Step",
     "title": "Complete Profile & WhatsApp Number",
-    "desc": "Your Google account is connected. Enter your active WhatsApp number to receive account alerts, credit bonuses, and unlock Sinema Studio.",
+    "desc": "Your Google account is connected. Enter your active WhatsApp number to receive account alerts, credit bonuses, and unlock Studio Produksi.",
     "name_label": "Full Name",
     "email_label": "Google Email",
     "wa_label": "Active WhatsApp Number (Required)",
@@ -58,7 +58,16 @@
     "tab_motion": "Motion Content",
     "tab_voice": "Voice Studio (VO Only)",
     "tab_visualizer": "Music & Lyric Visualizer",
+    "tab_podcast": "🎙️ AI Podcast (2 Speakers)",
     "tab_autopilot": "7/30-Day Autopilot",
+    "podcast_card_title": "AI Podcast Studio (2-Character Dialogue + Video)",
+    "podcast_intro": "Generate a natural 2-speaker podcast script between a Host and Guest, synthesize distinct voices per turn, and render an animated 2-character studio video with dynamic spotlights and subtitles.",
+    "podcast_badge": "Dual Voice · 2 Avatars · MP4",
+    "podcast_topic_label": "Podcast Topic / Conversation Idea (optional)",
+    "podcast_topic_placeholder": "e.g. Staying focused in the AI era, or Casual debate on remote vs office work",
+    "podcast_style_label": "Podcast Format Style",
+    "podcast_features_hint": "Supports multilingual dialogue (ID/EN/Arabic with Tashkeel), 5 studio themes, plus .WAV and .MP4 exports.",
+    "start_podcast_btn": "Open Podcast Studio →",
     "visualizer_card_title": "Music Spectrum & Kinetic Lyric Visualizer",
     "visualizer_intro": "Create music spectrum videos, kinetic karaoke lyrics (.LRC/.SRT + Gemini Auto-Sync via Key Pool), 25 visual & object-tracker effects, multi-track image layers, and 4K 60fps MP4 exports.",
     "visualizer_badge": "25 Effects · 4K WebCodecs",
@@ -179,14 +188,14 @@
     "open_video": "Watch Video Tutorial"
   },
   "pwa": {
-    "title": "Install Sinema Studio App",
+    "title": "Install Studio Produksi App",
     "ios_title": "iOS Safari Installation Guide",
     "ios_steps": [
       "Open this page in Safari on your iPhone or iPad.",
       "Tap the Share icon (square with upward arrow) on Safari's toolbar.",
       "Select Add to Home Screen, then tap Add."
     ],
-    "desktop_desc": "Use the install button in your browser's address bar (Chrome/Edge) to install Sinema Studio as an app.",
+    "desktop_desc": "Use the install button in your browser's address bar (Chrome/Edge) to install Studio Produksi as an app.",
     "install_now": "Install Now"
   },
   "motion": {
@@ -466,7 +475,7 @@
     "external_title": "Other Free Generators (Auto-Copy Prompt)"
   },
   "admin": {
-    "title": "Sinema Studio Admin Panel",
+    "title": "Studio Produksi Admin Panel",
     "nav_btn": "Admin",
     "pro_flag": "Pro Feature (Kie.ai)",
     "users_tab": "Users",
@@ -483,7 +492,7 @@
     "cancel": "Cancel"
   },
   "landing": {
-    "page_title": "Sinema Studio — Browser-Based AI Video & Motion Studio Platform",
+    "page_title": "Studio Produksi — Browser-Based AI Video, Podcast, Music & Motion Studio",
     "nav_studio": "Dual Studios",
     "nav_styles": "Style Catalog",
     "nav_workflow": "Workflow",
@@ -534,7 +543,7 @@
     "table_title": "From Fragmented Tools to Centralized Production",
     "table_col_stage": "Stage",
     "table_col_manual": "Separate Tools",
-    "table_col_studio": "Inside Sinema Studio",
+    "table_col_studio": "Inside Studio Produksi",
     "table_r1_stage": "Script & Storyboard",
     "table_r1_manual": "Manually writing scripts and splitting shot prompts one by one",
     "table_r1_studio": "Automated 3 angles and structured shots scaled to duration",

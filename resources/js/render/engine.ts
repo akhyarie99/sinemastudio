@@ -13,6 +13,8 @@ import type {
     MotionPlanData,
     StickmanStyleConfig,
 } from '@/render/motion/renderers/types';
+import { drawPodcastFrame, resolveActiveTurnIndex, type PodcastTurnMedia } from '@/render/podcast/renderer';
+import type { PodcastState } from '@/render/podcast/types';
 import {
     DEFAULT_SUBTITLE_STYLE,
     drawSubtitle,
@@ -398,39 +400,62 @@ export async function renderMotionToMp4(options: MotionRenderOptions): Promise<B
         const syncOffsetMs = options.syncOffsetMs ?? 0;
         const storyPalette = resolveStoryPalette(renderPlan);
 
-        return await encodeWithHardwareAndSoftwareFallback({
-            width,
-            height,
-            bitrate: 4_000_000,
-            fps,
-            totalFrames,
-            audioBuffer,
-            signal: options.signal,
-            onProgress: options.onProgress,
-            renderFrame: (ctx, frameIdx, w, h) => {
-                const rawTimeMs = (frameIdx / fps) * 1000;
-                const timeMs = Math.max(0, Math.min(totalMs, rawTimeMs + syncOffsetMs));
-                const sceneIndex = renderPlan.scenes.findIndex((s) => timeMs >= s.start_ms && timeMs < s.start_ms + s.duration_ms);
-                const resolvedIdx = sceneIndex >= 0 ? sceneIndex : Math.max(0, renderPlan.scenes.length - 1);
-                const scene = renderPlan.scenes[resolvedIdx];
+        const motionVideos = new Map<number, HTMLVideoElement>();
+        for (let i = 0; i < renderPlan.scenes.length; i++) {
+            const vUrl = renderPlan.scenes[i]?.video_url;
+            if (!vUrl) continue;
+            const vid = await loadOffscreenVideo(vUrl);
+            if (vid) motionVideos.set(i, vid);
+        }
 
-                const localSec = Math.max(0, (timeMs - scene.start_ms) / 1000);
-                const activeStyle = resolveSceneStyleForFusion(renderPlan, scene, resolvedIdx);
-                getMotionRenderer(activeStyle)(ctx, localSec, scene, renderPlan, w, h);
+        try {
+            return await encodeWithHardwareAndSoftwareFallback({
+                width,
+                height,
+                bitrate: 4_000_000,
+                fps,
+                totalFrames,
+                audioBuffer,
+                signal: options.signal,
+                onProgress: options.onProgress,
+                renderFrame: async (ctx, frameIdx, w, h) => {
+                    const rawTimeMs = (frameIdx / fps) * 1000;
+                    const timeMs = Math.max(0, Math.min(totalMs, rawTimeMs + syncOffsetMs));
+                    const sceneIndex = renderPlan.scenes.findIndex((s) => timeMs >= s.start_ms && timeMs < s.start_ms + s.duration_ms);
+                    const resolvedIdx = sceneIndex >= 0 ? sceneIndex : Math.max(0, renderPlan.scenes.length - 1);
+                    const scene = renderPlan.scenes[resolvedIdx];
 
-                if (renderPlan.fusion_mode === 'kinetic_overlay' && activeStyle !== 'kinetic') {
-                    drawKineticKeywordAccentOverlay(ctx, localSec, scene, storyPalette, w, h);
-                }
+                    const localSec = Math.max(0, (timeMs - scene.start_ms) / 1000);
+                    const activeStyle = resolveSceneStyleForFusion(renderPlan, scene, resolvedIdx);
+                    const vidEl = motionVideos.get(resolvedIdx);
 
-                if (options.showSubtitle) {
-                    const activeChunk = subChunks.find((c) => timeMs >= c.startMs && timeMs < c.endMs) ?? null;
-                    if (activeChunk) {
-                        const ratio = (timeMs - activeChunk.startMs) / Math.max(1, activeChunk.endMs - activeChunk.startMs);
-                        drawSubtitle(ctx, w, h, activeChunk, subStyle, 'bottom', 'medium', ratio);
+                    if (vidEl) {
+                        const dur = Number.isFinite(vidEl.duration) && vidEl.duration > 0 ? vidEl.duration : 5;
+                        await seekVideoElement(vidEl, localSec % dur);
+                        drawCoverVideoFrame(ctx, vidEl, w, h);
+                    } else {
+                        getMotionRenderer(activeStyle)(ctx, localSec, scene, renderPlan, w, h);
                     }
-                }
-            },
-        });
+
+                    if (renderPlan.fusion_mode === 'kinetic_overlay' && activeStyle !== 'kinetic') {
+                        drawKineticKeywordAccentOverlay(ctx, localSec, scene, storyPalette, w, h);
+                    }
+
+                    if (options.showSubtitle) {
+                        const activeChunk = subChunks.find((c) => timeMs >= c.startMs && timeMs < c.endMs) ?? null;
+                        if (activeChunk) {
+                            const ratio = (timeMs - activeChunk.startMs) / Math.max(1, activeChunk.endMs - activeChunk.startMs);
+                            drawSubtitle(ctx, w, h, activeChunk, subStyle, 'bottom', 'medium', ratio);
+                        }
+                    }
+                },
+            });
+        } finally {
+            motionVideos.forEach((v) => {
+                v.removeAttribute('src');
+                v.load();
+            });
+        }
     } finally {
         await wakeLock?.release().catch(() => {});
     }
@@ -561,6 +586,13 @@ export async function renderTimelineToMp4(options: TimelineRenderOptions): Promi
                 return;
             }
             loadedIds.add(clip.shotId);
+            if (clip.videoUrl) {
+                const vid = await loadOffscreenVideo(clip.videoUrl);
+                if (vid) {
+                    media.videos.set(clip.shotId, vid);
+                    return;
+                }
+            }
             if (clip.imageUrl) {
                 const res = await fetch(clip.imageUrl, { credentials: 'include' });
                 if (res.ok) {
@@ -588,12 +620,28 @@ export async function renderTimelineToMp4(options: TimelineRenderOptions): Promi
                 await ensureLoaded(clipIndex);
                 await ensureLoaded(clipIndex + 1);
 
+                const activeClip = built.clips[clipIndex];
+                if (activeClip) {
+                    const vidEl = media.videos.get(activeClip.shotId);
+                    if (vidEl) {
+                        const dur = Number.isFinite(vidEl.duration) && vidEl.duration > 0 ? vidEl.duration : 5;
+                        const targetSec = (Math.max(0, timeMs - activeClip.startMs) / 1000) % dur;
+                        await seekVideoElement(vidEl, targetSec);
+                    }
+                }
+
                 if (clipIndex >= 2) {
                     const oldClip = built.clips[clipIndex - 2];
                     const oldBmp = media.images.get(oldClip.shotId);
                     if (oldBmp && 'close' in oldBmp) {
                         oldBmp.close();
                         media.images.delete(oldClip.shotId);
+                    }
+                    const oldVid = media.videos.get(oldClip.shotId);
+                    if (oldVid) {
+                        oldVid.removeAttribute('src');
+                        oldVid.load();
+                        media.videos.delete(oldClip.shotId);
                     }
                 }
 
@@ -606,9 +654,207 @@ export async function renderTimelineToMp4(options: TimelineRenderOptions): Promi
                 bmp.close();
             }
         }
+        for (const vid of media.videos.values()) {
+            vid.removeAttribute('src');
+            vid.load();
+        }
         if (media.logo && 'close' in media.logo) {
             media.logo.close();
         }
+        await wakeLock?.release().catch(() => {});
+    }
+}
+
+async function loadOffscreenVideo(url: string): Promise<HTMLVideoElement | null> {
+    const vid = document.createElement('video');
+    vid.src = url;
+    vid.crossOrigin = 'anonymous';
+    vid.muted = true;
+    vid.playsInline = true;
+    vid.preload = 'auto';
+    await new Promise<void>((resolve) => {
+        const done = () => resolve();
+        vid.addEventListener('loadeddata', done, { once: true });
+        vid.addEventListener('error', done, { once: true });
+    });
+    if (vid.videoWidth > 0 && vid.videoHeight > 0) {
+        return vid;
+    }
+    return null;
+}
+
+async function seekVideoElement(vid: HTMLVideoElement, targetSec: number): Promise<void> {
+    if (Math.abs(vid.currentTime - targetSec) <= 0.015) {
+        return;
+    }
+    await new Promise<void>((resolve) => {
+        let settled = false;
+        const finish = () => {
+            if (!settled) {
+                settled = true;
+                vid.removeEventListener('seeked', finish);
+                resolve();
+            }
+        };
+        vid.addEventListener('seeked', finish, { once: true });
+        vid.currentTime = targetSec;
+        setTimeout(finish, 80);
+    });
+}
+
+function drawCoverVideoFrame(ctx: CanvasRenderingContext2D, vid: HTMLVideoElement, width: number, height: number): void {
+    const vw = vid.videoWidth || width;
+    const vh = vid.videoHeight || height;
+    const scale = Math.max(width / vw, height / vh);
+    const dw = vw * scale;
+    const dh = vh * scale;
+    ctx.fillStyle = '#020617';
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(vid, (width - dw) / 2, (height - dh) / 2, dw, dh);
+}
+
+export interface PodcastRenderOptions {
+    state: PodcastState;
+    title: string;
+    aspectRatio: '16:9' | '9:16';
+    audioUrl?: string | null;
+    audioDurationMs?: number;
+    onProgress?: (p: RenderProgress) => void;
+    signal?: AbortSignal;
+}
+
+export async function renderPodcastToMp4(options: PodcastRenderOptions): Promise<Blob> {
+    const isPortrait = options.aspectRatio === '9:16';
+    const width = isPortrait ? 720 : 1280;
+    const height = isPortrait ? 1280 : 720;
+    const fps = 30;
+
+    const supported = await isWebCodecsSupported(width, height);
+    if (!supported) {
+        throw new Error(
+            'Browser Anda belum mendukung WebCodecs H.264/AAC untuk render MP4 langsung. Gunakan Chrome/Edge terbaru.',
+        );
+    }
+
+    let wakeLock: WakeLockSentinel | null = null;
+    try {
+        if ('wakeLock' in navigator) {
+            wakeLock = await navigator.wakeLock.request('screen');
+        }
+    } catch {
+        // WakeLock is best-effort.
+    }
+
+    const turnMedia = new Map<number, PodcastTurnMedia>();
+    const videoElements: HTMLVideoElement[] = [];
+    const bitmaps: ImageBitmap[] = [];
+
+    try {
+        const lastTurnEnd = options.state.turns.reduce((max, t) => Math.max(max, t.end_ms || 0), 0);
+        const totalMs = Math.max(2500, options.audioDurationMs || 0, lastTurnEnd);
+        const totalFrames = Math.max(1, Math.ceil((totalMs / 1000) * fps));
+
+        options.onProgress?.({ phase: 'audio', percent: 5 });
+
+        if (options.state.visual_mode === 'storyboard') {
+            for (let i = 0; i < options.state.turns.length; i++) {
+                const t = options.state.turns[i];
+                if (t.video_url) {
+                    const vid = document.createElement('video');
+                    vid.src = t.video_url;
+                    vid.crossOrigin = 'anonymous';
+                    vid.muted = true;
+                    vid.playsInline = true;
+                    vid.preload = 'auto';
+                    await new Promise<void>((resolve) => {
+                        const done = () => resolve();
+                        vid.addEventListener('loadeddata', done, { once: true });
+                        vid.addEventListener('error', done, { once: true });
+                    });
+                    if (vid.videoWidth > 0 && vid.videoHeight > 0) {
+                        videoElements.push(vid);
+                        turnMedia.set(i, { kind: 'video', source: vid, width: vid.videoWidth, height: vid.videoHeight });
+                        continue;
+                    }
+                }
+                if (t.image_url) {
+                    try {
+                        const resp = await fetch(t.image_url, { credentials: 'include' });
+                        if (resp.ok) {
+                            const bmp = await createImageBitmap(await resp.blob());
+                            bitmaps.push(bmp);
+                            turnMedia.set(i, { kind: 'image', source: bmp, width: bmp.width, height: bmp.height });
+                        }
+                    } catch {
+                        // Fall back cleanly if single image fetch fails.
+                    }
+                }
+            }
+        }
+
+        const audioBuffer = await mixProjectAudio({
+            voiceUrl: options.audioUrl ?? null,
+            bgmUrl: null,
+            bgmVolume: 0,
+            totalDurationMs: totalMs,
+            sampleRate: 44100,
+        });
+
+        return await encodeWithHardwareAndSoftwareFallback({
+            width,
+            height,
+            bitrate: isPortrait ? 3_500_000 : 4_800_000,
+            fps,
+            totalFrames,
+            audioBuffer,
+            signal: options.signal,
+            onProgress: options.onProgress,
+            renderFrame: async (ctx, frameIdx, w, h) => {
+                const timeMs = (frameIdx / fps) * 1000;
+                if (options.state.visual_mode === 'storyboard') {
+                    const activeIdx = resolveActiveTurnIndex(options.state.turns, timeMs);
+                    const m = activeIdx >= 0 ? turnMedia.get(activeIdx) : undefined;
+                    if (m && m.kind === 'video') {
+                        const vid = m.source as HTMLVideoElement;
+                        const turn = options.state.turns[activeIdx];
+                        const dur = Number.isFinite(vid.duration) && vid.duration > 0 ? vid.duration : 5;
+                        const targetSec = (Math.max(0, timeMs - turn.start_ms) / 1000) % dur;
+                        if (Math.abs(vid.currentTime - targetSec) > 0.015) {
+                            await new Promise<void>((resolve) => {
+                                let settled = false;
+                                const finish = () => {
+                                    if (!settled) {
+                                        settled = true;
+                                        vid.removeEventListener('seeked', finish);
+                                        resolve();
+                                    }
+                                };
+                                vid.addEventListener('seeked', finish, { once: true });
+                                vid.currentTime = targetSec;
+                                setTimeout(finish, 80);
+                            });
+                        }
+                    }
+                }
+
+                drawPodcastFrame(ctx, {
+                    state: options.state,
+                    title: options.title,
+                    timeMs,
+                    width: w,
+                    height: h,
+                    turnMedia,
+                });
+            },
+        });
+    } finally {
+        for (const bmp of bitmaps) {
+            if ('close' in bmp) bmp.close();
+        }
+        videoElements.forEach((v) => {
+            v.removeAttribute('src');
+            v.load();
+        });
         await wakeLock?.release().catch(() => {});
     }
 }

@@ -8,7 +8,7 @@ it('has valid PWA manifest, icons, offline page, and service worker in public/',
 
     $manifest = json_decode((string) file_get_contents($manifestPath), true);
     expect($manifest)->toBeArray()
-        ->and($manifest['name'])->toBe('Sinema Studio')
+        ->and($manifest['name'])->toBe('Studio Produksi')
         ->and($manifest['display'])->toBe('standalone')
         ->and($manifest['start_url'])->toBe('/dashboard');
 
