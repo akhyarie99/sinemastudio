@@ -1,0 +1,241 @@
+<?php
+
+declare(strict_types=1);
+
+use App\Domain\Music\Loop\MusicLoopOverlayGenerator;
+use App\Domain\Music\Loop\MusicLoopRenderer;
+use App\Enums\AssetKind;
+use App\Enums\AssetSource;
+use App\Jobs\RunMusicLoopJob;
+use App\Models\Asset;
+use App\Models\MusicLoopJob;
+use App\Models\User;
+use App\Services\Studio\AssetService;
+use Database\Seeders\DatabaseSeeder;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Queue;
+use Symfony\Component\Process\Process;
+
+function makeTinyLoopWavBytes(int $durationMs = 2000, int $sampleRate = 16000): string
+{
+    $numSamples = (int) round(($durationMs / 1000) * $sampleRate);
+    $dataSize = $numSamples * 2;
+    $header = pack(
+        'a4Va4a4VvvVVvva4V',
+        'RIFF',
+        36 + $dataSize,
+        'WAVE',
+        'fmt ',
+        16,
+        1,
+        1,
+        $sampleRate,
+        $sampleRate * 2,
+        2,
+        16,
+        'data',
+        $dataSize,
+    );
+
+    // Gentle low-amplitude sine tone so showfreqs/showwaves has non-empty signal
+    $samples = '';
+    for ($i = 0; $i < $numSamples; $i++) {
+        $val = (int) round(sin(2 * M_PI * 220 * ($i / $sampleRate)) * 4000);
+        $samples .= pack('s', $val);
+    }
+
+    return $header.$samples;
+}
+
+function makeTinyPngBytes(int $w = 128, int $h = 128, bool $transparent = false): string
+{
+    $img = imagecreatetruecolor($w, $h);
+    imagealphablending($img, false);
+    imagesavealpha($img, true);
+    $bg = $transparent
+        ? imagecolorallocatealpha($img, 0, 0, 0, 127)
+        : imagecolorallocate($img, 24, 34, 62);
+    imagefill($img, 0, 0, $bg);
+    $accent = imagecolorallocate($img, 251, 191, 36);
+    imagefilledellipse($img, (int) ($w / 2), (int) ($h / 2), (int) ($w * 0.5), (int) ($h * 0.5), $accent);
+    ob_start();
+    imagepng($img);
+    $bytes = (string) ob_get_clean();
+    imagedestroy($img);
+
+    return $bytes;
+}
+
+it('generates and caches built-in transparent PNG overlays for rain, smoke, clouds, stars, and fireflies', function () {
+    $gen = app(MusicLoopOverlayGenerator::class);
+
+    foreach (MusicLoopOverlayGenerator::PRESETS as $preset) {
+        $tile = $gen->ensureOverlayTile($preset, 640, 360);
+        expect(is_file($tile['path']))->toBeTrue()
+            ->and($tile['crop_expr'])->not->toBeEmpty();
+    }
+});
+
+it('creates a music loop job with built-in overlays, custom overlay, logo, and visualizer and renders via FFmpeg stream-copy', function () {
+    $this->seed(DatabaseSeeder::class);
+    Queue::fake();
+
+    $user = User::factory()->create();
+    $other = User::factory()->create();
+    $assetService = app(AssetService::class);
+
+    $ffmpeg = (string) config('studio.render.ffmpeg_bin', 'ffmpeg');
+    $tmpDir = storage_path('app/private/tmp_test_loop_src');
+    File::ensureDirectoryExists($tmpDir);
+
+    $tinyVideoPath = "{$tmpDir}/i2v_clip.mp4";
+    $makeVid = new Process([
+        $ffmpeg, '-y', '-f', 'lavfi', '-i', 'color=c=0x1e293b:s=320x180:d=2:r=24',
+        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', $tinyVideoPath,
+    ]);
+    $makeVid->run();
+    expect($makeVid->isSuccessful())->toBeTrue();
+
+    $visualAsset = $assetService->storeLocalFile(
+        user: $user,
+        localFilePath: $tinyVideoPath,
+        kind: AssetKind::Video,
+        source: AssetSource::External,
+        mime: 'video/mp4',
+        extension: 'mp4',
+        width: 320,
+        height: 180,
+        durationMs: 2000,
+    );
+    File::deleteDirectory($tmpDir);
+
+    $audioAsset = $assetService->storeBytes(
+        user: $user,
+        bytes: makeTinyLoopWavBytes(2500),
+        kind: AssetKind::Audio,
+        source: AssetSource::Mugen,
+        mime: 'audio/wav',
+        extension: 'wav',
+        durationMs: 2500,
+    );
+
+    $logoAsset = $assetService->storeBytes(
+        user: $user,
+        bytes: makeTinyPngBytes(120, 120, true),
+        kind: AssetKind::Logo,
+        source: AssetSource::Upload,
+        mime: 'image/png',
+        extension: 'png',
+    );
+
+    $customOverlayAsset = $assetService->storeBytes(
+        user: $user,
+        bytes: makeTinyPngBytes(320, 180, true),
+        kind: AssetKind::Image,
+        source: AssetSource::Upload,
+        mime: 'image/png',
+        extension: 'png',
+    );
+
+    $res = $this->actingAs($user)->postJson('/api/music/loop', [
+        'title' => 'Relaksasi Hujan & Bintang 10 Menit',
+        'visual_asset_uuid' => $visualAsset->uuid,
+        'audio_asset_uuids' => [$audioAsset->uuid],
+        'target_duration_minutes' => 10,
+        'aspect_ratio' => '16:9',
+        'render_profile' => 'compact_720p',
+        'visual_loop_mode' => 'boomerang',
+        'ambience' => 'rain',
+        'ambience_volume' => 20,
+        'anti_claim' => true,
+        'built_in_overlays' => ['rain', 'stars'],
+        'builtin_overlay_opacity' => 75,
+        'custom_overlay_asset_uuid' => $customOverlayAsset->uuid,
+        'custom_overlay_position' => 'full',
+        'custom_overlay_opacity' => 60,
+        'custom_overlay_blend' => 'normal',
+        'logo_asset_uuid' => $logoAsset->uuid,
+        'logo_position' => 'tr',
+        'logo_scale_pct' => 12,
+        'visualizer_style' => 'bars',
+        'visualizer_color' => '#fbbf24',
+        'visualizer_position' => 'bc',
+    ])->assertCreated()
+        ->assertJsonPath('job.status', 'queued')
+        ->assertJsonPath('job.target_duration_minutes', 10);
+
+    Queue::assertPushed(RunMusicLoopJob::class);
+
+    $jobUuid = (string) $res->json('job.uuid');
+    /** @var MusicLoopJob $loopJob */
+    $loopJob = MusicLoopJob::query()->where('uuid', $jobUuid)->firstOrFail();
+
+    // Non-owner blocked
+    $this->actingAs($other)->getJson("/api/music/loop/{$jobUuid}")->assertForbidden();
+    $this->actingAs($other)->deleteJson("/api/music/loop/{$jobUuid}")->assertForbidden();
+
+    // Execute worker synchronously -> produces real 10-minute (600s) stream-copied MP4!
+    (new RunMusicLoopJob($loopJob->id))->handle(app(MusicLoopRenderer::class));
+
+    $this->actingAs($user)->getJson("/api/music/loop/{$jobUuid}")
+        ->assertOk()
+        ->assertJsonPath('job.status', 'completed')
+        ->assertJsonPath('job.progress', 100)
+        ->assertJsonPath('job.output_duration_seconds', 600);
+
+    $fresh = $loopJob->fresh(['outputAsset']);
+    expect($fresh?->outputAsset)->not->toBeNull()
+        ->and($fresh?->output_size_bytes)->toBeGreaterThan(10000);
+});
+
+it('extends a 1-cycle Visualizer Studio MP4 via stream-copy without re-encoding', function () {
+    $this->seed(DatabaseSeeder::class);
+    Queue::fake();
+
+    $user = User::factory()->create();
+    $ffmpeg = (string) config('studio.render.ffmpeg_bin', 'ffmpeg');
+    $tmpDir = storage_path('app/private/tmp_test_ext');
+    File::ensureDirectoryExists($tmpDir);
+
+    $visCyclePath = "{$tmpDir}/visualizer_cycle.mp4";
+    $makeCycle = new Process([
+        $ffmpeg, '-y',
+        '-f', 'lavfi', '-i', 'color=c=0x0f172a:s=640x360:d=3:r=24',
+        '-f', 'lavfi', '-i', 'sine=frequency=330:duration=3',
+        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '96k',
+        $visCyclePath,
+    ]);
+    $makeCycle->run();
+    expect($makeCycle->isSuccessful())->toBeTrue();
+
+    $uploadedFile = new UploadedFile(
+        $visCyclePath,
+        'visualizer_cycle.mp4',
+        'video/mp4',
+        null,
+        true,
+    );
+
+    $res = $this->actingAs($user)->post('/api/music/loop/from-video', [
+        'title' => 'Visualizer LoFi Extend 10 Menit',
+        'target_duration_minutes' => 10,
+        'auto_drive_cleanup' => '0',
+        'video' => $uploadedFile,
+    ])->assertCreated()
+        ->assertJsonPath('job.source_mode', 'extend_video')
+        ->assertJsonPath('job.render_profile', 'stream_copy_raw');
+
+    File::deleteDirectory($tmpDir);
+
+    $jobUuid = (string) $res->json('job.uuid');
+    /** @var MusicLoopJob $loopJob */
+    $loopJob = MusicLoopJob::query()->where('uuid', $jobUuid)->firstOrFail();
+
+    (new RunMusicLoopJob($loopJob->id))->handle(app(MusicLoopRenderer::class));
+
+    $this->actingAs($user)->getJson("/api/music/loop/{$jobUuid}")
+        ->assertOk()
+        ->assertJsonPath('job.status', 'completed')
+        ->assertJsonPath('job.output_duration_seconds', 600);
+});

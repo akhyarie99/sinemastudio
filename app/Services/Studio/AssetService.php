@@ -29,7 +29,7 @@ final class AssetService
         'logo' => ['image/png', 'image/webp'],
         'audio' => ['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav', 'audio/mp4', 'audio/x-m4a', 'audio/ogg'],
         'bgm' => ['audio/mpeg', 'audio/mp3', 'audio/wav', 'audio/x-wav', 'audio/ogg'],
-        'video' => ['video/mp4', 'video/webm'],
+        'video' => ['video/mp4', 'video/webm', 'video/quicktime'],
     ];
 
     private const DANGEROUS_EXTENSIONS = ['php', 'phtml', 'phar', 'js', 'html', 'htm', 'exe', 'sh', 'bat', 'cmd', 'svg'];
@@ -150,6 +150,106 @@ final class AssetService
 
         if (
             in_array($kind, [AssetKind::Render, AssetKind::Audio, AssetKind::Video], true)
+            && $user->driveConnection()->where('auto_backup', true)->exists()
+        ) {
+            BackupAssetToDriveJob::dispatch($asset->id)->afterCommit();
+        }
+
+        return $asset;
+    }
+
+    /**
+     * Stream-store a large local file (e.g. 5-10h loop MP4) without loading it into memory.
+     *
+     * @param  array<string, mixed>|null  $meta
+     */
+    public function storeLocalFile(
+        User $user,
+        string $localFilePath,
+        AssetKind $kind,
+        AssetSource $source,
+        string $mime,
+        string $extension,
+        ?Project $project = null,
+        ?int $width = null,
+        ?int $height = null,
+        ?int $durationMs = null,
+        ?array $meta = null,
+        bool $bypassQuota = false,
+        bool $skipAutoBackup = false,
+    ): Asset {
+        if (! is_file($localFilePath)) {
+            throw new InvalidArgumentException('Berkas output lokal tidak ditemukan.');
+        }
+
+        $sizeBytes = (int) (filesize($localFilePath) ?: 0);
+        $maxStorage = (int) config('studio.storage.max_bytes_per_user', 2 * 1024 * 1024 * 1024);
+
+        $asset = DB::transaction(function () use (
+            $user,
+            $localFilePath,
+            $sizeBytes,
+            $maxStorage,
+            $kind,
+            $source,
+            $mime,
+            $extension,
+            $project,
+            $width,
+            $height,
+            $durationMs,
+            $meta,
+            $bypassQuota,
+        ): Asset {
+            /** @var User $lockedUser */
+            $lockedUser = User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
+
+            if (! $bypassQuota && ($lockedUser->storage_used_bytes + $sizeBytes) > $maxStorage) {
+                throw new InvalidArgumentException('Kapasitas penyimpanan akun Anda (2 GB) sudah penuh. Hubungkan Google Drive untuk auto-arsip.');
+            }
+
+            $disk = (string) config('filesystems.default', 'local');
+            $uuid = (string) Str::uuid();
+            $safeExt = preg_replace('/[^a-z0-9]/i', '', $extension) ?: 'mp4';
+            $path = sprintf('studio/%d/%s/%s.%s', $lockedUser->id, $kind->value, $uuid, $safeExt);
+
+            $stream = fopen($localFilePath, 'rb');
+            if ($stream === false) {
+                throw new InvalidArgumentException('Gagal membaca berkas lokal untuk disimpan.');
+            }
+            try {
+                Storage::disk($disk)->writeStream($path, $stream);
+            } finally {
+                if (is_resource($stream)) {
+                    fclose($stream);
+                }
+            }
+
+            $asset = Asset::query()->create([
+                'uuid' => $uuid,
+                'user_id' => $lockedUser->id,
+                'project_id' => $project?->id,
+                'kind' => $kind,
+                'disk' => $disk,
+                'path' => $path,
+                'mime' => $mime,
+                'size_bytes' => $sizeBytes,
+                'width' => $width,
+                'height' => $height,
+                'duration_ms' => $durationMs,
+                'source' => $source,
+                'meta' => $meta,
+            ]);
+
+            $lockedUser->storage_used_bytes += $sizeBytes;
+            $lockedUser->save();
+
+            return $asset;
+        });
+
+        if (
+            ! $skipAutoBackup
+            && in_array($kind, [AssetKind::Render, AssetKind::Audio, AssetKind::Video], true)
             && $user->driveConnection()->where('auto_backup', true)->exists()
         ) {
             BackupAssetToDriveJob::dispatch($asset->id)->afterCommit();

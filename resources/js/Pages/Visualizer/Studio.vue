@@ -7,6 +7,7 @@ import LayersPanel from '@/Components/Visualizer/LayersPanel.vue';
 import LyricsPanel from '@/Components/Visualizer/LyricsPanel.vue';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import { api, extractApiError } from '@/lib/api';
+import { downloadFileFromUrl, safeFilename } from '@/lib/download';
 import { clamp, formatClockTime, formatLrcTime, parseLyricsForRender, parseRawLyrics } from '@/render/visualizer/lyrics';
 import { renderVisualizerOfflineMp4 } from '@/render/visualizer/offlineExport';
 import { VisualizerCanvasEngine } from '@/render/visualizer/renderer';
@@ -105,6 +106,23 @@ const offlineBusy = ref(false);
 const offlinePercent = ref(0);
 const offlineEtaMin = ref(0);
 let offlineAbort: AbortController | null = null;
+const lastRenderedVideo = ref<Blob | File | null>(null);
+const extendLoopMinutes = ref<number>(300);
+const extendLoopAutoDrive = ref<boolean>(true);
+const extendLoopBusy = ref<boolean>(false);
+const extendLoopError = ref<string | null>(null);
+const extendLoopJob = ref<{
+    uuid: string;
+    title: string;
+    status: string;
+    progress: number;
+    stage_message: string | null;
+    download_url: string | null;
+    drive_web_url: string | null;
+    output_size_bytes: number | null;
+    error_message: string | null;
+} | null>(null);
+let extendLoopPollTimer: number | null = null;
 const recActive = ref(false);
 let mediaRec: MediaRecorder | null = null;
 let recPart = 0;
@@ -734,6 +752,7 @@ async function handleOfflineRender(): Promise<void> {
     offlineEtaMin.value = 0;
     offlineAbort = new AbortController();
     let writable: FileSystemWritableFileStream | null = null;
+    let fileHandle: { getFile?: () => Promise<File>; createWritable: () => Promise<FileSystemWritableFileStream> } | null = null;
 
     try {
         const authRes = await api.authorizeRender(props.project.uuid);
@@ -741,14 +760,14 @@ async function handleOfflineRender(): Promise<void> {
             throw new Error('Saldo kredit tidak mencukupi untuk render tambahan.');
         }
 
-        const winPicker = (window as unknown as { showSaveFilePicker?: (opts: unknown) => Promise<{ createWritable: () => Promise<FileSystemWritableFileStream> }> }).showSaveFilePicker;
+        const winPicker = (window as unknown as { showSaveFilePicker?: (opts: unknown) => Promise<{ getFile?: () => Promise<File>; createWritable: () => Promise<FileSystemWritableFileStream> }> }).showSaveFilePicker;
         if (winPicker) {
             try {
-                const fh = await winPicker({
+                fileHandle = await winPicker({
                     suggestedName: `${(settings.value.tt1 || 'visualizer').replace(/[^a-z0-9-_]/gi, '_')}.mp4`,
                     types: [{ description: 'Video MP4', accept: { 'video/mp4': ['.mp4'] } }],
                 });
-                writable = await fh.createWritable();
+                writable = await fileHandle.createWritable();
             } catch {
                 offlineBusy.value = false;
                 setStatus('Penyimpanan file dibatalkan.');
@@ -785,12 +804,19 @@ async function handleOfflineRender(): Promise<void> {
         authStore.updateBalance(completeRes.credit_balance);
 
         if (res.blob) {
+            lastRenderedVideo.value = res.blob;
             const url = URL.createObjectURL(res.blob);
             const a = document.createElement('a');
             a.href = url;
             a.download = `${(settings.value.tt1 || 'visualizer').replace(/[^a-z0-9-_]/gi, '_')}.mp4`;
             a.click();
             setTimeout(() => URL.revokeObjectURL(url), 5000);
+        } else if (fileHandle?.getFile) {
+            try {
+                lastRenderedVideo.value = await fileHandle.getFile();
+            } catch {
+                // Ignore permission edge cases when handle wasn't readable
+            }
         }
         setStatus(`Selesai! Video MP4 ${res.totalFrames} frame (${res.fps} fps) berhasil disimpan.`);
     } catch (err) {
@@ -799,6 +825,53 @@ async function handleOfflineRender(): Promise<void> {
     } finally {
         offlineBusy.value = false;
         offlineAbort = null;
+    }
+}
+
+async function submitExtendVideoLoop(videoSource: Blob | File): Promise<void> {
+    extendLoopError.value = null;
+    extendLoopBusy.value = true;
+    try {
+        const hrs = Math.round(extendLoopMinutes.value / 60);
+        const loopTitle = `${settings.value.tt1 || project.title} (${hrs} Jam Loop)`;
+        const res = await api.extendVideoToLoop({
+            title: loopTitle,
+            target_duration_minutes: extendLoopMinutes.value,
+            auto_drive_cleanup: extendLoopAutoDrive.value,
+            video: videoSource,
+        });
+        extendLoopJob.value = res.job as typeof extendLoopJob.value;
+        setStatus(res.message);
+
+        if (extendLoopPollTimer !== null) clearInterval(extendLoopPollTimer);
+        extendLoopPollTimer = window.setInterval(async () => {
+            if (!extendLoopJob.value) return;
+            try {
+                const updated = await api.getMusicLoop(extendLoopJob.value.uuid);
+                extendLoopJob.value = updated.job as typeof extendLoopJob.value;
+                if (['completed', 'failed'].includes(extendLoopJob.value?.status || '')) {
+                    if (extendLoopPollTimer !== null) {
+                        clearInterval(extendLoopPollTimer);
+                        extendLoopPollTimer = null;
+                    }
+                }
+            } catch {
+                // Keep polling silently
+            }
+        }, 3500);
+    } catch (err) {
+        extendLoopError.value = extractApiError(err).message;
+    } finally {
+        extendLoopBusy.value = false;
+    }
+}
+
+function onPickExtendMp4File(e: Event): void {
+    const input = e.target as HTMLInputElement;
+    const f = input.files?.[0];
+    input.value = '';
+    if (f) {
+        void submitExtendVideoLoop(f);
     }
 }
 
@@ -966,6 +1039,7 @@ onBeforeUnmount(() => {
     cancelAnimationFrame(rafId);
     window.removeEventListener('keydown', onKeyDown);
     if (recSegmentTimer !== null) clearTimeout(recSegmentTimer);
+    if (extendLoopPollTimer !== null) clearInterval(extendLoopPollTimer);
     if (mediaRec && mediaRec.state !== 'inactive') mediaRec.stop();
     recWakeLock?.release().catch(() => {});
     audioElRef.value?.pause();
@@ -1546,6 +1620,81 @@ onBeforeUnmount(() => {
                                 >
                                     {{ recActive ? 'Stop & Unduh Rekaman' : 'Rekam Real-time' }}
                                 </button>
+                            </div>
+                        </div>
+
+                        <!-- Jalur 2: Perpanjang 1 lagu MP4 ke 1-10 Jam dengan Stream-Copy -->
+                        <div class="space-y-2.5 rounded-xl border border-emerald-500/30 bg-emerald-950/15 p-3">
+                            <div class="flex items-center justify-between gap-2">
+                                <h4 class="font-bold text-emerald-300">🔁 Perpanjang ke Loop 1–10 Jam (Stream-Copy)</h4>
+                                <Link href="/music?tab=loop" class="text-[11px] text-amber-300 hover:underline">
+                                    Studio Loop →
+                                </Link>
+                            </div>
+                            <p class="text-[11px] text-slate-400">
+                                Render <strong>1 lagu penuh</strong> saja di atas (beserta efek partikel, logo &amp; spektrum), lalu gandakan menjadi video relaksasi 1–10 jam tanpa render ulang canvas.
+                            </p>
+
+                            <div class="flex flex-wrap gap-1.5">
+                                <button
+                                    v-for="m in [60, 180, 300, 600]"
+                                    :key="m"
+                                    type="button"
+                                    class="rounded-lg border px-2 py-1 text-[11px] font-bold"
+                                    :class="extendLoopMinutes === m ? 'border-emerald-400 bg-emerald-400 text-slate-950' : 'border-slate-700 bg-slate-900 text-slate-300'"
+                                    @click="extendLoopMinutes = m"
+                                >
+                                    {{ m / 60 }} Jam
+                                </button>
+                            </div>
+
+                            <label class="flex items-center gap-2 text-[11px] text-slate-300">
+                                <input v-model="extendLoopAutoDrive" type="checkbox" class="accent-emerald-400" />
+                                <span>Auto-simpan hasil ke Google Drive &amp; bersihkan VPS</span>
+                            </label>
+
+                            <div class="flex flex-wrap gap-2">
+                                <button
+                                    type="button"
+                                    :disabled="!lastRenderedVideo || extendLoopBusy"
+                                    class="flex-1 rounded-lg bg-emerald-500 px-3 py-2 text-[11px] font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-40"
+                                    @click="lastRenderedVideo && submitExtendVideoLoop(lastRenderedVideo)"
+                                >
+                                    {{ extendLoopBusy ? 'Mengunggah ke Worker...' : `🚀 Loop Hasil Render Terakhir (${extendLoopMinutes / 60} Jam)` }}
+                                </button>
+                                <label class="cursor-pointer rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-[11px] font-semibold text-slate-200 hover:border-emerald-400">
+                                    ⬆️ Pilih File MP4
+                                    <input type="file" class="hidden" accept="video/mp4,video/webm" @change="onPickExtendMp4File" />
+                                </label>
+                            </div>
+
+                            <p v-if="extendLoopError" class="text-[11px] text-rose-300">{{ extendLoopError }}</p>
+
+                            <div v-if="extendLoopJob" class="space-y-1.5 rounded-lg border border-slate-800 bg-slate-900/80 p-2.5 text-[11px]">
+                                <div class="flex items-center justify-between">
+                                    <span class="font-bold text-slate-100">{{ extendLoopJob.title }}</span>
+                                    <span class="uppercase text-emerald-300">{{ extendLoopJob.status }} ({{ extendLoopJob.progress }}%)</span>
+                                </div>
+                                <p class="text-slate-400">{{ extendLoopJob.stage_message }}</p>
+                                <div v-if="extendLoopJob.status === 'completed'" class="flex flex-wrap gap-2 pt-1">
+                                    <button
+                                        v-if="extendLoopJob.download_url"
+                                        type="button"
+                                        class="rounded bg-amber-400 px-2.5 py-1 font-bold text-slate-950"
+                                        @click="downloadFileFromUrl(extendLoopJob.download_url, safeFilename(extendLoopJob.title, 'mp4'))"
+                                    >
+                                        ⬇️ Unduh MP4
+                                    </button>
+                                    <a
+                                        v-if="extendLoopJob.drive_web_url"
+                                        :href="extendLoopJob.drive_web_url"
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        class="rounded bg-emerald-500 px-2.5 py-1 font-bold text-slate-950"
+                                    >
+                                        ☁️ Buka di Google Drive
+                                    </a>
+                                </div>
                             </div>
                         </div>
                     </div>

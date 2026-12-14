@@ -16,6 +16,7 @@ use App\Http\Controllers\Key\ApiKeyController;
 use App\Http\Controllers\Motion\MotionController;
 use App\Http\Controllers\Music\MusicAlbumController;
 use App\Http\Controllers\Music\MusicController;
+use App\Http\Controllers\Music\MusicLoopController;
 use App\Http\Controllers\Podcast\PodcastController;
 use App\Http\Controllers\PreferenceController;
 use App\Http\Controllers\PrivacyController;
@@ -374,5 +375,13 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
             ->name('api.album_tracks.upload_shot_media');
         Route::post('/album-tracks/{track}/render-mv', [MusicAlbumController::class, 'renderSingleTrack'])
             ->name('api.album_tracks.render_mv');
+
+        // Looping Relaksasi 1–10 Jam (Stream-Copy + Overlay + Visualizer + Drive Offload)
+        Route::get('/music/loop', [MusicLoopController::class, 'index'])->name('api.music.loop.index');
+        Route::post('/music/loop/upload', [MusicLoopController::class, 'uploadAsset'])->name('api.music.loop.upload');
+        Route::post('/music/loop', [MusicLoopController::class, 'store'])->name('api.music.loop.store');
+        Route::post('/music/loop/from-video', [MusicLoopController::class, 'storeFromVideo'])->name('api.music.loop.from_video');
+        Route::get('/music/loop/{loopJob}', [MusicLoopController::class, 'show'])->name('api.music.loop.show');
+        Route::delete('/music/loop/{loopJob}', [MusicLoopController::class, 'destroy'])->name('api.music.loop.destroy');
     });
 });

@@ -952,4 +952,66 @@ export const api = {
         const { data } = await http.post(`/admin/music/generations/${uuid}/retry-download`);
         return data;
     },
+
+    // Looping Relaksasi 1–10 Jam
+    async listMusicLoops(): Promise<{
+        jobs: Array<Record<string, unknown>>;
+        library: {
+            visuals: Array<{ uuid: string; kind: string; mime: string; name: string; duration_ms: number | null; url: string }>;
+            audios: Array<{ asset_uuid: string; title: string; styles: string | null; duration_seconds: number | null; source: string; url: string }>;
+            album_presets: Array<{ uuid: string; title: string; track_count: number; audio_asset_uuids: string[]; suggested_visual_uuid: string | null }>;
+            overlays: Array<{ uuid: string; kind: string; mime: string; name: string; url: string }>;
+        };
+    }> {
+        const { data } = await http.get('/api/music/loop');
+        return data;
+    },
+
+    async uploadMusicLoopAsset(
+        role: 'visual' | 'audio' | 'overlay' | 'logo',
+        file: File,
+    ): Promise<{ asset: { uuid: string; kind: string; mime: string; name: string; duration_ms: number | null; url: string } }> {
+        const form = new FormData();
+        form.append('role', role);
+        form.append('file', file);
+        const { data } = await http.post('/api/music/loop/upload', form, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+            timeout: 300000,
+        });
+        return data;
+    },
+
+    async createMusicLoop(payload: Record<string, unknown>): Promise<{ job: Record<string, unknown>; message: string }> {
+        const { data } = await http.post('/api/music/loop', payload);
+        return data;
+    },
+
+    async extendVideoToLoop(
+        payload: { title: string; target_duration_minutes: number; auto_drive_cleanup?: boolean; source_video_asset_uuid?: string; video?: Blob | File },
+    ): Promise<{ job: Record<string, unknown>; message: string }> {
+        const form = new FormData();
+        form.append('title', payload.title);
+        form.append('target_duration_minutes', String(payload.target_duration_minutes));
+        form.append('auto_drive_cleanup', payload.auto_drive_cleanup ? '1' : '0');
+        if (payload.source_video_asset_uuid) {
+            form.append('source_video_asset_uuid', payload.source_video_asset_uuid);
+        } else if (payload.video) {
+            form.append('video', payload.video, payload.video instanceof File ? payload.video.name : 'visualizer_cycle.mp4');
+        }
+        const { data } = await http.post('/api/music/loop/from-video', form, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+            timeout: 300000,
+        });
+        return data;
+    },
+
+    async getMusicLoop(uuid: string): Promise<{ job: Record<string, unknown> }> {
+        const { data } = await http.get(`/api/music/loop/${uuid}`);
+        return data;
+    },
+
+    async deleteMusicLoop(uuid: string): Promise<{ deleted: boolean }> {
+        const { data } = await http.delete(`/api/music/loop/${uuid}`);
+        return data;
+    },
 };

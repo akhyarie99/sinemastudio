@@ -173,10 +173,9 @@ final class GoogleDriveService
         $targetFolderId = $folderInfo['folder_id'];
 
         $filename = basename($asset->path);
-        $bytes = (string) $disk->get($asset->path);
-        $byteSize = strlen($bytes);
+        $byteSize = (int) ($disk->size($asset->path) ?: $asset->size_bytes ?: 0);
 
-        // Initiate resumable upload session so small WAVs and 100 MB MP4s both work reliably.
+        // Initiate resumable upload session so small WAVs and multi-GB MP4s both upload reliably.
         $init = Http::withToken($accessToken)
             ->withHeaders([
                 'X-Upload-Content-Type' => $asset->mime ?: 'application/octet-stream',
@@ -186,7 +185,7 @@ final class GoogleDriveService
             ->post('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,webViewLink', [
                 'name' => $filename,
                 'parents' => [$targetFolderId],
-                'description' => "Sinema Studio Auto-Backup ({$asset->kind->value})",
+                'description' => "Studio Produksi Auto-Backup ({$asset->kind->value})",
             ]);
 
         if (! $init->successful()) {
@@ -198,24 +197,92 @@ final class GoogleDriveService
             throw new RuntimeException('URL upload resumable Google Drive kosong.');
         }
 
-        $put = Http::withHeaders([
-            'Content-Type' => $asset->mime ?: 'application/octet-stream',
-            'Content-Length' => (string) $byteSize,
-        ])
-            ->withBody($bytes, $asset->mime ?: 'application/octet-stream')
-            ->timeout(180)
-            ->put($uploadUrl);
+        $mime = $asset->mime ?: 'application/octet-stream';
+        if ($byteSize <= 10 * 1024 * 1024) {
+            $bytes = (string) $disk->get($asset->path);
+            $put = Http::withHeaders([
+                'Content-Type' => $mime,
+                'Content-Length' => (string) $byteSize,
+            ])
+                ->withBody($bytes, $mime)
+                ->timeout(180)
+                ->put($uploadUrl);
 
-        if (! $put->successful()) {
-            throw new RuntimeException('Gagal mengunggah berkas ke Google Drive: '.$put->body());
+            if (! $put->successful()) {
+                throw new RuntimeException('Gagal mengunggah berkas ke Google Drive: '.$put->body());
+            }
+
+            $fileId = (string) ($put->json('id') ?? '');
+            $webUrl = (string) ($put->json('webViewLink') ?: "https://drive.google.com/file/d/{$fileId}/view");
+        } else {
+            // Stream in 8 MB chunks (multiples of 256 KB required by Drive resumable API).
+            $stream = $disk->readStream($asset->path);
+            if (! is_resource($stream)) {
+                throw new RuntimeException('Gagal membuka stream berkas lokal untuk upload ke Drive.');
+            }
+
+            $chunkSize = 8 * 1024 * 1024;
+            $offset = 0;
+            $fileId = '';
+            $webUrl = '';
+
+            try {
+                while (! feof($stream) && $offset < $byteSize) {
+                    $chunk = '';
+                    while (strlen($chunk) < $chunkSize && ! feof($stream)) {
+                        $piece = fread($stream, $chunkSize - strlen($chunk));
+                        if ($piece === false || $piece === '') {
+                            break;
+                        }
+                        $chunk .= $piece;
+                    }
+
+                    $len = strlen($chunk);
+                    if ($len === 0) {
+                        break;
+                    }
+
+                    $end = $offset + $len - 1;
+                    $res = Http::withHeaders([
+                        'Content-Type' => $mime,
+                        'Content-Length' => (string) $len,
+                        'Content-Range' => "bytes {$offset}-{$end}/{$byteSize}",
+                    ])
+                        ->withBody($chunk, $mime)
+                        ->timeout(300)
+                        ->put($uploadUrl);
+
+                    $status = $res->status();
+                    if ($status === 308) {
+                        $offset += $len;
+
+                        continue;
+                    }
+
+                    if ($res->successful()) {
+                        $fileId = (string) ($res->json('id') ?? '');
+                        $webUrl = (string) ($res->json('webViewLink') ?: "https://drive.google.com/file/d/{$fileId}/view");
+                        $offset += $len;
+
+                        break;
+                    }
+
+                    throw new RuntimeException("Gagal mengunggah chunk Google Drive (HTTP {$status}): ".$res->body());
+                }
+            } finally {
+                if (is_resource($stream)) {
+                    fclose($stream);
+                }
+            }
         }
 
-        $fileId = (string) ($put->json('id') ?? '');
         if ($fileId === '') {
             throw new RuntimeException('Google Drive tidak mengembalikan file ID.');
         }
 
-        $webUrl = (string) ($put->json('webViewLink') ?: "https://drive.google.com/file/d/{$fileId}/view");
+        if ($webUrl === '') {
+            $webUrl = "https://drive.google.com/file/d/{$fileId}/view";
+        }
 
         return [
             'file_id' => $fileId,

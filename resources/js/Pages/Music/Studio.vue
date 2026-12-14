@@ -2,6 +2,7 @@
 import { Head, Link, router } from '@inertiajs/vue3';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import AppLayout from '@/Layouts/AppLayout.vue';
+import MusicLoopPanel from '@/Components/Music/MusicLoopPanel.vue';
 import { api, extractApiError } from '@/lib/api';
 import { downloadFileFromUrl, safeFilename } from '@/lib/download';
 import { useAuthStore } from '@/stores/auth';
@@ -86,8 +87,13 @@ const props = defineProps<{
 }>();
 
 const authStore = useAuthStore();
-const activeTab = ref<'song' | 'album'>(
-    props.linked_project || (props.albums.length === 0 && props.generations.length > 0) ? 'song' : 'album',
+const initialTabParam = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('tab') : null;
+const activeTab = ref<'song' | 'album' | 'loop'>(
+    initialTabParam === 'loop'
+        ? 'loop'
+        : props.linked_project || (props.albums.length === 0 && props.generations.length > 0)
+            ? 'song'
+            : 'album',
 );
 
 // Song Generator Form
@@ -632,10 +638,25 @@ onBeforeUnmount(() => {
             >
                 🎵 Studio Lagu Satuan MuGen ({{ generations.length }})
             </button>
+            <button
+                type="button"
+                class="rounded-xl px-4 py-2 font-bold transition"
+                :class="activeTab === 'loop' ? 'bg-emerald-400 text-slate-950' : 'border border-emerald-500/40 bg-emerald-950/30 text-emerald-300 hover:bg-emerald-900/40'"
+                @click="activeTab = 'loop'"
+            >
+                🔁 Looping Relaksasi (1–10 Jam)
+            </button>
         </div>
 
+        <!-- TAB LOOPING 1-10 JAM -->
+        <MusicLoopPanel
+            v-if="activeTab === 'loop'"
+            :drive-connected="Boolean(drive_status?.connected)"
+            :google-email="drive_status?.google_email ?? null"
+        />
+
         <!-- TAB ALBUM -->
-        <div v-if="activeTab === 'album'" class="grid gap-6 lg:grid-cols-12">
+        <div v-else-if="activeTab === 'album'" class="grid gap-6 lg:grid-cols-12">
             <section class="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-5 text-xs lg:col-span-5">
                 <h2 class="text-sm font-bold text-amber-300">💿 Buat Album Musik + Video Clip Baru</h2>
                 <p class="text-slate-400">
@@ -809,7 +830,7 @@ onBeforeUnmount(() => {
         </div>
 
         <!-- TAB LAGU SATUAN -->
-        <div v-else class="grid gap-6 lg:grid-cols-12">
+        <div v-else-if="activeTab === 'song'" class="grid gap-6 lg:grid-cols-12">
             <section class="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-5 text-xs lg:col-span-5">
                 <div class="flex gap-2">
                     <button
