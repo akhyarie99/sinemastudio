@@ -492,16 +492,16 @@ final class MusicLoopRenderer
 
         if ($isImage) {
             $vf = sprintf(
-                'scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,zoompan=z=\'min(zoom+0.0005,1.08)\':x=\'iw/2-(iw/zoom/2)\':y=\'ih/2-(ih/zoom/2)\':d=240:s=%dx%d:fps=24,setsar=1,format=yuv420p',
-                $width * 2,
-                $height * 2,
-                $width * 2,
-                $height * 2,
+                'scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,zoompan=z=\'1.0+0.07*0.5*(1-cos(2*PI*on/239))\':x=\'iw/2-(iw/zoom/2)\':y=\'ih/2-(ih/zoom/2)\':d=240:s=%dx%d:fps=24,format=yuv420p',
+                $width * 4,
+                $height * 4,
+                $width * 4,
+                $height * 4,
                 $width,
                 $height,
             );
             $proc = new Process([
-                $ffmpeg, '-y', '-loop', '1', '-i', $localVisual,
+                $ffmpeg, '-y', '-i', $localVisual,
                 '-vf', $vf,
                 '-t', '10',
                 '-c:v', 'libx264', '-preset', 'veryfast', '-crf', $crf, '-r', '24', '-g', '48', '-sc_threshold', '0',

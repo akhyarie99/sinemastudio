@@ -582,3 +582,76 @@ it('generates album track clip images using the user stored Cloudflare API key',
     expect($track->video_clips[0]['image_asset_id'] ?? null)->not->toBeNull()
         ->and($res->json('album.tracks.0.video_clips.0.image_url'))->not->toBeNull();
 });
+
+it('supports 8 shots per track, renders smooth anti-jitter Ken Burns + xfade MP4 from multiple images, and exposes loop prefill UUIDs', function () {
+    $this->seed(DatabaseSeeder::class);
+
+    $user = User::factory()->create(['credit_balance' => 10]);
+
+    $albumRes = $this->actingAs($user)
+        ->postJson('/api/albums', [
+            'title' => 'Album 8 Shot Halus',
+            'theme_idea' => 'Pemandangan alam tenang dengan pergerakan kamera super halus.',
+            'genre' => 'Ambient',
+            'track_count' => 2,
+            'shots_per_track' => 8,
+            'auto_plan' => false,
+        ])
+        ->assertCreated()
+        ->assertJsonPath('album.shots_per_track', 8);
+
+    $albumUuid = (string) $albumRes->json('album.uuid');
+    $album = MusicAlbum::query()->where('uuid', $albumUuid)->firstOrFail();
+
+    $assetService = app(\App\Services\Studio\AssetService::class);
+
+    // Create 2 real PNG shot images + 1 real WAV audio to exercise 4x supersampled zoompan + xfade
+    $imgIds = [];
+    for ($i = 0; $i < 2; $i++) {
+        $im = imagecreatetruecolor(320, 180);
+        $col = imagecolorallocate($im, 30 + $i * 80, 90, 160);
+        imagefilledrectangle($im, 0, 0, 320, 180, $col);
+        ob_start();
+        imagepng($im);
+        $png = (string) ob_get_clean();
+        imagedestroy($im);
+
+        $imgAsset = $assetService->storeBytes(
+            user: $user,
+            bytes: $png,
+            kind: \App\Enums\AssetKind::Image,
+            source: \App\Enums\AssetSource::Cloudflare,
+            mime: 'image/png',
+            extension: 'png',
+            width: 320,
+            height: 180,
+        );
+        $imgIds[] = $imgAsset->id;
+    }
+
+    $track = MusicAlbumTrack::query()->create([
+        'uuid' => (string) \Illuminate\Support\Str::uuid(),
+        'music_album_id' => $album->id,
+        'position' => 1,
+        'title' => 'Smooth Horizon',
+        'status' => 'planned',
+        'video_clips' => [
+            ['position' => 1, 'visual_prompt' => 'Shot 1', 'camera_motion' => 'zoom_in', 'image_asset_id' => $imgIds[0], 'duration_seconds' => 5],
+            ['position' => 2, 'visual_prompt' => 'Shot 2', 'camera_motion' => 'pan_right', 'image_asset_id' => $imgIds[1], 'duration_seconds' => 5],
+        ],
+    ]);
+
+    $wavFile = UploadedFile::fake()->createWithContent('smooth.wav', makeSilenceWavBytes(5000));
+    $this->actingAs($user)->post("/api/album-tracks/{$track->uuid}/upload-audio", [
+        'audio' => $wavFile,
+        'duration_seconds' => 5,
+    ])->assertOk();
+
+    $renderRes = $this->actingAs($user)
+        ->postJson("/api/album-tracks/{$track->uuid}/render-mv")
+        ->assertOk();
+
+    expect($renderRes->json('album.tracks.0.rendered_mv_url'))->not->toBeNull()
+        ->and($renderRes->json('album.tracks.0.selected_audio_asset_uuid'))->not->toBeNull()
+        ->and($renderRes->json('album.tracks.0.first_visual_asset_uuid'))->not->toBeNull();
+});

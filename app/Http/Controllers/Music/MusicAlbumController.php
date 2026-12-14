@@ -62,6 +62,7 @@ final class MusicAlbumController extends Controller
             'language_code' => ['nullable', 'string', 'max:16'],
             'aspect_ratio' => ['nullable', 'in:16:9,9:16,1:1'],
             'track_count' => ['required', 'integer', 'min:2', 'max:20'],
+            'shots_per_track' => ['nullable', 'integer', 'min:4', 'max:12'],
             'visual_style_id' => ['nullable', 'string', 'max:64'],
             'character_dna' => ['nullable', 'array'],
             'auto_plan' => ['sometimes', 'boolean'],
@@ -79,6 +80,7 @@ final class MusicAlbumController extends Controller
             'language_code' => trim((string) ($validated['language_code'] ?? 'id')) ?: 'id',
             'aspect_ratio' => $validated['aspect_ratio'] ?? '16:9',
             'track_count' => $validated['track_count'],
+            'shots_per_track' => (int) ($validated['shots_per_track'] ?? 4),
             'visual_style_id' => $validated['visual_style_id'] ?? null,
             'character_dna' => $validated['character_dna'] ?? null,
             'status' => 'draft',
@@ -136,6 +138,12 @@ final class MusicAlbumController extends Controller
 
         /** @var User $user */
         $user = $request->user();
+        $validated = $request->validate([
+            'shots_per_track' => ['nullable', 'integer', 'min:4', 'max:12'],
+        ]);
+        if (isset($validated['shots_per_track'])) {
+            $album->forceFill(['shots_per_track' => (int) $validated['shots_per_track']])->save();
+        }
 
         try {
             $updated = $this->albumPlanner->generatePlan($user, $album);
@@ -431,6 +439,12 @@ final class MusicAlbumController extends Controller
 
         /** @var User $user */
         $user = $request->user();
+        $validated = $request->validate([
+            'shots_per_track' => ['nullable', 'integer', 'min:4', 'max:12'],
+        ]);
+        if (isset($validated['shots_per_track'])) {
+            $album->forceFill(['shots_per_track' => (int) $validated['shots_per_track']])->save();
+        }
 
         try {
             $updated = $this->albumRenderer->compileAlbum($user, $album);
@@ -472,6 +486,7 @@ final class MusicAlbumController extends Controller
             'language_code' => $album->language_code,
             'aspect_ratio' => $album->aspect_ratio,
             'track_count' => $album->track_count,
+            'shots_per_track' => (int) ($album->shots_per_track ?: 4),
             'visual_style_id' => $album->visual_style_id,
             'character_dna' => $album->character_dna,
             'character_lock_summary' => $album->character_lock_summary,
@@ -480,13 +495,15 @@ final class MusicAlbumController extends Controller
             'compiled_url' => $album->compiledAsset ? $this->assetService->signedUrl($album->compiledAsset) : null,
             'compiled_chapters' => $album->compiled_chapters ?? [],
             'tracks' => $album->tracks->map(function (MusicAlbumTrack $t): array {
+                $firstVisualAssetUuid = null;
                 $clips = is_array($t->video_clips) ? $t->video_clips : [];
-                $normalizedClips = array_map(function (array $c): array {
+                $normalizedClips = array_map(function (array $c) use (&$firstVisualAssetUuid): array {
                     $imgUrl = $c['image_url'] ?? null;
                     if (! empty($c['image_asset_id'])) {
                         $ia = Asset::query()->find((int) $c['image_asset_id']);
                         if ($ia !== null) {
                             $imgUrl = $this->assetService->signedUrl($ia);
+                            $firstVisualAssetUuid ??= $ia->uuid;
                         }
                     }
                     $vidUrl = $c['video_url'] ?? null;
@@ -494,6 +511,7 @@ final class MusicAlbumController extends Controller
                         $va = Asset::query()->find((int) $c['video_asset_id']);
                         if ($va !== null) {
                             $vidUrl = $this->assetService->signedUrl($va);
+                            $firstVisualAssetUuid = $va->uuid;
                         }
                     }
 
@@ -517,6 +535,8 @@ final class MusicAlbumController extends Controller
                     'selected_audio_url' => $t->selectedMusicFile?->asset
                         ? $this->assetService->signedUrl($t->selectedMusicFile->asset)
                         : null,
+                    'selected_audio_asset_uuid' => $t->selectedMusicFile?->asset?->uuid,
+                    'first_visual_asset_uuid' => $firstVisualAssetUuid,
                     'rendered_mv_url' => $t->renderedClipAsset
                         ? $this->assetService->signedUrl($t->renderedClipAsset)
                         : null,

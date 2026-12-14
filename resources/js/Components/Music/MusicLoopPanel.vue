@@ -148,11 +148,25 @@ async function fetchLoopData(): Promise<void> {
         albumPresets.value = res.library.album_presets;
         overlays.value = res.library.overlays;
 
-        if (!selectedVisualUuid.value && visuals.value.length > 0) {
+        const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+        const paramAudio = params?.get('audio_asset_uuid') || '';
+        const paramVisual = params?.get('visual_asset_uuid') || '';
+        const paramTitle = params?.get('title') || '';
+
+        if (paramAudio && audios.value.some((a) => a.asset_uuid === paramAudio)) {
+            selectedAudioUuids.value = [paramAudio];
+        } else if (selectedAudioUuids.value.length === 0 && audios.value.length > 0) {
+            selectedAudioUuids.value = [audios.value[0].asset_uuid];
+        }
+
+        if (paramVisual && visuals.value.some((v) => v.uuid === paramVisual)) {
+            selectedVisualUuid.value = paramVisual;
+        } else if (!selectedVisualUuid.value && visuals.value.length > 0) {
             selectedVisualUuid.value = visuals.value[0].uuid;
         }
-        if (selectedAudioUuids.value.length === 0 && audios.value.length > 0) {
-            selectedAudioUuids.value = [audios.value[0].asset_uuid];
+
+        if (paramTitle) {
+            title.value = paramTitle;
         }
     } catch (err) {
         errorMsg.value = extractApiError(err).message;

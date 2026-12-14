@@ -827,6 +827,7 @@ export const api = {
         language_code: string;
         aspect_ratio: '16:9' | '9:16' | '1:1';
         track_count: number;
+        shots_per_track?: number;
         visual_style_id?: string | null;
         character_dna?: Record<string, string> | null;
         auto_plan?: boolean;
@@ -840,8 +841,8 @@ export const api = {
         return data;
     },
 
-    async generateAlbumPlan(albumUuid: string): Promise<{ album: Record<string, unknown>; message: string }> {
-        const { data } = await http.post(`/api/albums/${albumUuid}/plan`);
+    async generateAlbumPlan(albumUuid: string, shotsPerTrack?: number): Promise<{ album: Record<string, unknown>; message: string }> {
+        const { data } = await http.post(`/api/albums/${albumUuid}/plan`, shotsPerTrack ? { shots_per_track: shotsPerTrack } : {});
         return data;
     },
 

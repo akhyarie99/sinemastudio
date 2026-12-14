@@ -146,6 +146,7 @@ const albumGenre = ref('Pop Balada Indonesia');
 const albumLanguage = ref('id');
 const albumAspect = ref<'16:9' | '9:16' | '1:1'>('16:9');
 const albumTrackCount = ref<number>(5);
+const albumShotsPerTrack = ref<number>(4);
 const albumVisualStyle = ref<string>(props.visual_styles[0]?.slug ?? '');
 const albumCharacterLock = ref('');
 const busyCreateAlbum = ref(false);
@@ -422,6 +423,7 @@ async function handleCreateAlbum(): Promise<void> {
             language_code: albumLanguage.value,
             aspect_ratio: albumAspect.value,
             track_count: Math.max(2, Math.min(20, Number(albumTrackCount.value) || 5)),
+            shots_per_track: albumShotsPerTrack.value,
             visual_style_id: albumVisualStyle.value || null,
             character_dna: charDna,
             auto_plan: true,
@@ -752,6 +754,26 @@ onBeforeUnmount(() => {
                             max="20"
                             class="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100"
                         />
+                    </div>
+                </div>
+
+                <div>
+                    <span class="mb-1.5 block font-semibold text-slate-300">Jumlah Shot Visual per Lagu</span>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <button
+                            v-for="sc in [
+                                { count: 4, label: '4 Shot (Standar)' },
+                                { count: 8, label: '8 Shot (Variatif 3–4 mnt)' },
+                                { count: 12, label: '12 Shot (Dinamis)' },
+                            ]"
+                            :key="sc.count"
+                            type="button"
+                            class="rounded-lg border px-3 py-1.5 font-semibold"
+                            :class="albumShotsPerTrack === sc.count ? 'border-amber-400 bg-amber-400/20 text-amber-300' : 'border-slate-700 text-slate-300'"
+                            @click="albumShotsPerTrack = sc.count"
+                        >
+                            {{ sc.label }}
+                        </button>
                     </div>
                 </div>
 

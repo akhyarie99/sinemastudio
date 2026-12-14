@@ -260,7 +260,7 @@ final class AlbumFfmpegRenderer
                 '-c:v', 'libx264',
                 '-preset', 'veryfast',
                 '-pix_fmt', 'yuv420p',
-                '-r', '24',
+                '-r', '30',
                 '-af', $filter,
                 '-c:a', 'aac',
                 '-b:a', '192k',
@@ -366,24 +366,40 @@ final class AlbumFfmpegRenderer
             }
         }
 
-        // Priority 2: generated / uploaded images animated with Ken Burns zoompan
+        // Priority 2: smooth anti-jitter Ken Burns (4x supersampling + easing + crossfade transitions)
         if ($shotImagePaths !== []) {
-            $perShotSec = max(4.0, min(12.0, $durationSec / max(1, count($shotImagePaths))));
-            $frames = max(48, (int) ceil($perShotSec * 24));
+            $count = count($shotImagePaths);
+            $perShotSec = $durationSec < 12.0
+                ? max(2.0, $durationSec / max(1, $count))
+                : max(10.0, min(30.0, $durationSec / max(1, $count)));
+            $fps = 30;
+            $frames = max(30, (int) ceil($perShotSec * $fps));
+            $clipDur = $frames / $fps;
+            $den = max(1, $frames - 1);
+            $w4 = $width * 4;
+            $h4 = $height * 4;
+
             $imgClips = [];
             foreach ($shotImagePaths as $i => $imgPath) {
                 $clipOut = "{$workDir}/t{$track->position}_imgclip_{$i}.mp4";
-                $zoomFilter = $i % 2 === 0
-                    ? "scale=2000:-2,zoompan=z='min(zoom+0.0009,1.16)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={$frames}:s={$width}x{$height}:fps=24,setsar=1"
-                    : "scale=2000:-2,zoompan=z='if(lte(zoom,1.0),1.15,max(1.001,zoom-0.0008))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={$frames}:s={$width}x{$height}:fps=24,setsar=1";
+                $ease = "0.5*(1-cos(PI*on/{$den}))";
+                $motion = match ($i % 4) {
+                    0 => "z='1.0+0.12*{$ease}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'",
+                    1 => "z='1.10':x='(iw-iw/zoom)*{$ease}':y='ih/2-(ih/zoom/2)'",
+                    2 => "z='1.12-0.12*{$ease}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'",
+                    default => "z='1.10':x='(iw-iw/zoom)*(1-{$ease})':y='ih/2-(ih/zoom/2)'",
+                };
+                $zoomFilter = "scale={$w4}:{$h4}:force_original_aspect_ratio=increase,crop={$w4}:{$h4},setsar=1,"
+                    ."zoompan={$motion}:d={$frames}:s={$width}x{$height}:fps={$fps},format=yuv420p";
+
                 $ip = new Process([
-                    $ffmpeg, '-y', '-loop', '1', '-i', $imgPath,
+                    $ffmpeg, '-y', '-i', $imgPath,
                     '-vf', $zoomFilter,
-                    '-t', sprintf('%.2f', $perShotSec),
-                    '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p',
+                    '-t', sprintf('%.2f', $clipDur),
+                    '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-r', (string) $fps,
                     $clipOut,
                 ]);
-                $ip->setTimeout(120);
+                $ip->setTimeout(180);
                 $ip->run();
                 if ($ip->isSuccessful() && is_file($clipOut)) {
                     $imgClips[] = $clipOut;
@@ -394,7 +410,51 @@ final class AlbumFfmpegRenderer
                 if (count($imgClips) === 1) {
                     return $imgClips[0];
                 }
+
                 $visualLoop = "{$workDir}/t{$track->position}_img_loop.mp4";
+                $fadeDur = min(1.2, max(0.4, $clipDur * 0.25));
+
+                if (count($imgClips) <= 12 && ($clipDur - $fadeDur) >= 0.8) {
+                    $cmd = [$ffmpeg, '-y'];
+                    foreach ($imgClips as $ic) {
+                        $cmd[] = '-i';
+                        $cmd[] = $ic;
+                    }
+
+                    $filters = [];
+                    $prevLabel = '[0:v]';
+                    $step = $clipDur - $fadeDur;
+                    $nClips = count($imgClips);
+
+                    for ($k = 1; $k < $nClips; $k++) {
+                        $offset = max(0.1, $k * $step);
+                        $outLabel = $k === ($nClips - 1) ? '[vx]' : "[x{$k}]";
+                        $filters[] = sprintf(
+                            '%s[%d:v]xfade=transition=fade:duration=%.2f:offset=%.2f%s',
+                            $prevLabel,
+                            $k,
+                            $fadeDur,
+                            $offset,
+                            $outLabel,
+                        );
+                        $prevLabel = $outLabel;
+                    }
+                    $filters[] = '[vx]format=yuv420p[vout]';
+
+                    $cmd = array_merge($cmd, [
+                        '-filter_complex', implode(';', $filters),
+                        '-map', '[vout]',
+                        '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-r', (string) $fps,
+                        '-an', $visualLoop,
+                    ]);
+                    $xp = new Process($cmd);
+                    $xp->setTimeout(240);
+                    $xp->run();
+                    if ($xp->isSuccessful() && is_file($visualLoop)) {
+                        return $visualLoop;
+                    }
+                }
+
                 $concatTxt = "{$workDir}/t{$track->position}_img_concat.txt";
                 $lines = '';
                 foreach ($imgClips as $ic) {

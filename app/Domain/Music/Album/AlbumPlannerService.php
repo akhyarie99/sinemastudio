@@ -40,6 +40,7 @@ final class AlbumPlannerService
     public function generatePlan(User $user, MusicAlbum $album): MusicAlbum
     {
         $trackCount = max(2, min(20, (int) $album->track_count));
+        $shotsPerTrack = max(4, min(12, (int) ($album->shots_per_track ?: 4)));
         $lang = Language::query()->where('code', $album->language_code)->first();
         $langName = $lang !== null ? $lang->name : 'Bahasa Indonesia';
 
@@ -55,7 +56,7 @@ final class AlbumPlannerService
         $system = 'Kamu adalah Music Producer & Music Video Director profesional. '
             ."Tugasmu menyusun 1 Album Musik Lengkap ({$trackCount} lagu/track berurutan) dari satu ide besar, "
             .'termasuk lirik lagu siap nyanyi, prompt & tag gaya bahasa Inggris untuk generator musik AI (MuGen/Suno style), '
-            .'serta 4 shot prompt video klip sinematik per track dengan kesinambungan karakter yang konsisten di seluruh album. '
+            ."serta {$shotsPerTrack} shot prompt video klip sinematik per track dengan kesinambungan karakter yang konsisten di seluruh album. "
             ."Bahasa lirik utama: {$langName}. Gaya visual video klip: {$styleName} ({$styleSuffix}). "
             .'Pastikan setiap lagu memiliki progression emosi yang saling melengkapi dari Track 1 sampai Track terakhir, '
             .'dan JANGAN menyebut nama artis asli berhak cipta dalam tag gaya maupun prompt.';
@@ -65,6 +66,7 @@ final class AlbumPlannerService
             "Ide / Tema Besar Album: {$album->theme_idea}",
             "Genre Utama: {$album->genre}",
             "Jumlah Track: {$trackCount} lagu",
+            "Jumlah Shot Video Klip per Track: {$shotsPerTrack} adegan berurutan",
             "Rasio Video Klip: {$album->aspect_ratio}",
             $lockBlock !== '' ? "Karakter Utama Wajib Konsisten:\n{$lockBlock}" : 'Tentukan juga profil visual karakter/tokoh utama video klip yang konsisten di seluruh album.',
         ]));
@@ -91,8 +93,8 @@ final class AlbumPlannerService
                             'is_instrumental' => ['type' => 'boolean'],
                             'shots' => [
                                 'type' => 'array',
-                                'minItems' => 4,
-                                'maxItems' => 4,
+                                'minItems' => $shotsPerTrack,
+                                'maxItems' => $shotsPerTrack,
                                 'items' => [
                                     'type' => 'object',
                                     'required' => ['position', 'visual_prompt', 'camera_motion', 'lyric_cue', 'duration_seconds'],
@@ -137,7 +139,7 @@ final class AlbumPlannerService
         $rawTracks = is_array($result['tracks'] ?? null) ? array_values($result['tracks']) : [];
         $allowedCameras = ['zoom_in', 'zoom_out', 'pan_left', 'pan_right', 'tilt_up', 'static'];
 
-        DB::transaction(function () use ($album, $trackCount, $rawTracks, $resolvedDna, $lockBlock, $styleName, $allowedCameras): void {
+        DB::transaction(function () use ($album, $trackCount, $shotsPerTrack, $rawTracks, $resolvedDna, $lockBlock, $styleName, $allowedCameras): void {
             $album->forceFill([
                 'character_dna' => $resolvedDna !== [] ? $resolvedDna : $album->character_dna,
                 'character_lock_summary' => $lockBlock !== '' ? $lockBlock : trim((string) ($album->theme_idea)),
@@ -152,7 +154,7 @@ final class AlbumPlannerService
 
                 $rawShots = is_array($item['shots'] ?? null) ? array_values($item['shots']) : [];
                 $shots = [];
-                for ($s = 0; $s < 4; $s++) {
+                for ($s = 0; $s < $shotsPerTrack; $s++) {
                     $sPos = $s + 1;
                     $shotItem = is_array($rawShots[$s] ?? null) ? $rawShots[$s] : [];
                     $cam = trim((string) ($shotItem['camera_motion'] ?? 'zoom_in'));

@@ -20,6 +20,7 @@ use Illuminate\Support\Str;
  * @property string $language_code
  * @property string $aspect_ratio
  * @property int $track_count
+ * @property int $shots_per_track
  * @property string|null $visual_style_id
  * @property array<string, mixed>|null $character_dna
  * @property string|null $character_lock_summary
@@ -42,6 +43,7 @@ class MusicAlbum extends Model
         'language_code',
         'aspect_ratio',
         'track_count',
+        'shots_per_track',
         'visual_style_id',
         'character_dna',
         'character_lock_summary',
@@ -70,6 +72,7 @@ class MusicAlbum extends Model
     {
         return [
             'track_count' => 'integer',
+            'shots_per_track' => 'integer',
             'character_dna' => 'array',
             'tracks_outline' => 'array',
             'compiled_chapters' => 'array',

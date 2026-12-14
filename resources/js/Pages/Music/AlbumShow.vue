@@ -39,6 +39,8 @@ interface TrackItem {
     status: string;
     selected_music_file_id: number | null;
     selected_audio_url: string | null;
+    selected_audio_asset_uuid?: string | null;
+    first_visual_asset_uuid?: string | null;
     rendered_mv_url: string | null;
     video_clips: TrackShot[];
     generations: Array<{
@@ -65,6 +67,7 @@ interface AlbumData {
     language_code: string;
     aspect_ratio: string;
     track_count: number;
+    shots_per_track?: number;
     character_lock_summary: string | null;
     status: string;
     error_message: string | null;
@@ -85,6 +88,7 @@ const noticeMsg = ref<string | null>(null);
 const errorMsg = ref<string | null>(null);
 const busyAction = ref<string | null>(null);
 const copiedChapters = ref(false);
+const selectedShotsPerTrack = ref<number>(props.album.shots_per_track || 4);
 
 const hasActiveTasks = computed(() =>
     album.value.tracks.some((t) =>
@@ -129,7 +133,7 @@ async function handleRegeneratePlan(): Promise<void> {
     errorMsg.value = null;
     noticeMsg.value = null;
     try {
-        const res = await api.generateAlbumPlan(album.value.uuid);
+        const res = await api.generateAlbumPlan(album.value.uuid, selectedShotsPerTrack.value);
         album.value = res.album as unknown as AlbumData;
         noticeMsg.value = res.message;
     } catch (err) {
@@ -137,6 +141,17 @@ async function handleRegeneratePlan(): Promise<void> {
     } finally {
         busyAction.value = null;
     }
+}
+
+function trackLoopUrl(track: TrackItem): string {
+    const params = new URLSearchParams({ tab: 'loop', title: `${track.title} — Loop Relaksasi` });
+    if (track.selected_audio_asset_uuid) {
+        params.set('audio_asset_uuid', track.selected_audio_asset_uuid);
+    }
+    if (track.first_visual_asset_uuid) {
+        params.set('visual_asset_uuid', track.first_visual_asset_uuid);
+    }
+    return `/music?${params.toString()}`;
 }
 
 async function handleGenerateAllMusic(): Promise<void> {
@@ -359,6 +374,15 @@ onBeforeUnmount(() => {
             </div>
 
             <div class="flex flex-wrap items-center gap-2 text-xs">
+                <select
+                    v-model.number="selectedShotsPerTrack"
+                    title="Jumlah adegan video per lagu saat Susun Ulang"
+                    class="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-slate-200 focus:border-amber-400 focus:outline-none"
+                >
+                    <option :value="4">4 Shot / Lagu</option>
+                    <option :value="8">8 Shot / Lagu</option>
+                    <option :value="12">12 Shot / Lagu</option>
+                </select>
                 <button
                     type="button"
                     :disabled="busyAction === 'plan'"
@@ -575,6 +599,13 @@ onBeforeUnmount(() => {
                                 >
                                     {{ busyAction === `mv_${track.uuid}` ? 'Merender...' : '🎬 Render MV Single' }}
                                 </button>
+                                <Link
+                                    v-if="track.selected_audio_asset_uuid"
+                                    :href="trackLoopUrl(track)"
+                                    class="rounded-lg border border-emerald-500/40 bg-emerald-950/40 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-900/40"
+                                >
+                                    🔁 Kirim ke Looping
+                                </Link>
                             </div>
                         </div>
 
