@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Http\Controllers\Ad\AdController;
 use App\Http\Controllers\Admin\AdminController;
 use App\Http\Controllers\Admin\AdminMusicController;
 use App\Http\Controllers\AssetController;
@@ -124,6 +125,7 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
     Route::get('/voice/{project}', [VoiceStudioController::class, 'show'])->name('voice.show');
     Route::get('/visualizer/{project}', [VisualizerController::class, 'show'])->name('visualizer.show');
     Route::get('/podcast/{project}', [PodcastController::class, 'show'])->name('podcast.show');
+    Route::get('/ad/{project}', [AdController::class, 'show'])->name('ad.show');
     Route::get('/extensions/sinema-flow-companion.zip', [ExtensionController::class, 'downloadFlowCompanion'])
         ->name('extensions.flow_companion');
     Route::get('/autopilot', [AutopilotController::class, 'index'])->name('autopilot.index');
@@ -245,6 +247,20 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
             ->name('api.podcast.turn_media');
         Route::get('/projects/{project}/podcast/flow-packet', [PodcastController::class, 'flowPacket'])
             ->name('api.podcast.flow_packet');
+
+        // Studio Iklan Produk Per-Detik (Multi-Produk Spec Ad)
+        Route::put('/projects/{project}/ad/state', [AdController::class, 'saveState'])
+            ->name('api.ad.state');
+        Route::post('/projects/{project}/ad/preset', [AdController::class, 'applyPreset'])
+            ->name('api.ad.preset');
+        Route::post('/projects/{project}/ad/upload', [AdController::class, 'uploadMedia'])
+            ->name('api.ad.upload');
+        Route::post('/projects/{project}/ad/beat-sheet', [AdController::class, 'generateBeatSheet'])
+            ->middleware('throttle:generate')
+            ->name('api.ad.beat_sheet');
+        Route::post('/projects/{project}/ad/beats/{index}/image', [AdController::class, 'generateBeatImage'])
+            ->middleware('throttle:generate')
+            ->name('api.ad.beat_image');
 
         Route::put('/projects/{project}/visualizer/state', [VisualizerController::class, 'saveState'])
             ->name('api.visualizer.state');

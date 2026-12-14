@@ -11,4 +11,5 @@ enum ProjectType: string
     case Voice = 'voice';
     case Visualizer = 'visualizer';
     case Podcast = 'podcast';
+    case Ad = 'ad';
 }

@@ -14,7 +14,7 @@ const { t } = useI18n();
 const authStore = useAuthStore();
 const catalogStore = useCatalogStore();
 
-const activeTab = ref<'video' | 'motion' | 'voice' | 'visualizer' | 'podcast' | 'music'>('video');
+const activeTab = ref<'video' | 'motion' | 'voice' | 'visualizer' | 'podcast' | 'music' | 'ad'>('video');
 const nicheQuery = ref('');
 const selectedNiche = ref<NicheItem | null>(null);
 const topic = ref('');
@@ -53,6 +53,11 @@ const podcastDuration = ref<number>(3);
 const podcastLanguage = ref('id');
 const podcastAspect = ref<'16:9' | '9:16'>('16:9');
 const podcastStyle = ref('ngobrol_santai');
+const creatingAd = ref(false);
+const adCategory = ref<'unboxing' | 'fashion' | 'food' | 'app' | 'catalog'>('unboxing');
+const adBrand = ref('');
+const adBrief = ref('');
+const adAspect = ref<'16:9' | '9:16'>('16:9');
 const phoneWaInput = ref('');
 const savingPhoneWa = ref(false);
 const phoneWaSaved = ref(false);
@@ -296,6 +301,28 @@ async function startPodcastProject(): Promise<void> {
     }
 }
 
+async function startAdProject(): Promise<void> {
+    if (creatingAd.value) {
+        return;
+    }
+    creatingAd.value = true;
+    errorMsg.value = null;
+    try {
+        const res = await api.createProject({
+            type: 'ad',
+            title: adBrand.value.trim() || undefined,
+            topic: adBrief.value.trim() || undefined,
+            aspect_ratio: adAspect.value,
+            ad_category: adCategory.value,
+        });
+        router.visit(`/ad/${res.project.uuid}`);
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
+    } finally {
+        creatingAd.value = false;
+    }
+}
+
 onMounted(() => {
     catalogStore.ensureLoaded();
 });
@@ -464,6 +491,18 @@ onMounted(() => {
                 @click="activeTab = 'music'"
             >
                 🎵 Album &amp; Musik AI
+            </button>
+            <button
+                type="button"
+                class="rounded-xl px-4 py-2 text-sm font-semibold transition"
+                :class="
+                    activeTab === 'ad'
+                        ? 'bg-emerald-400 text-slate-950'
+                        : 'border border-emerald-500/40 bg-emerald-950/30 text-emerald-300 hover:bg-emerald-900/40'
+                "
+                @click="activeTab = 'ad'"
+            >
+                📢 Studio Iklan Produk
             </button>
             <Link
                 href="/autopilot"
@@ -1119,6 +1158,89 @@ onMounted(() => {
                         🚀 Buka Studio Musik &amp; Album →
                     </Link>
                 </div>
+            </div>
+        </section>
+
+        <!-- TAB STUDIO IKLAN PRODUK PER-DETIK -->
+        <section v-if="activeTab === 'ad'" class="space-y-4 rounded-2xl border border-emerald-500/30 bg-slate-900/70 p-6">
+            <div>
+                <h2 class="text-lg font-bold text-emerald-300">📢 Studio Iklan Produk &amp; Spec Ad (Beat Sheet Per-Detik)</h2>
+                <p class="mt-1 text-xs leading-relaxed text-slate-300">
+                    Buat iklan promo 15–30 detik yang presisi per detik untuk <strong>Unboxing, Fashion (Baju/Jas/Sepatu), Kuliner (Makanan/Minuman), Katalog Multi-Produk, maupun Aplikasi (Mockup HP)</strong> — lengkap dengan garis cahaya brand, auto-zoom detail produk, audio musik + SFX ketukan otomatis, serta bisa upload foto/video I2V sendiri atau generate gambar AI.
+                </p>
+            </div>
+
+            <div class="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+                <button
+                    v-for="cat in [
+                        { id: 'unboxing', icon: '📦', name: 'Unboxing & Launching', desc: 'Reveal kemasan, spotlight produk & zoom detail' },
+                        { id: 'fashion', icon: '👔', name: 'Fashion & Apparel', desc: 'Baju, jas, sepatu, tas + zoom bahan & combo' },
+                        { id: 'food', icon: '🍔', name: 'Kuliner & Minuman', desc: 'Menu segar, paket hemat & badge promo hangat' },
+                        { id: 'catalog', icon: '🛍️', name: 'Katalog Multi-Produk', desc: 'Tampilkan beberapa item & bundle harga coret' },
+                        { id: 'app', icon: '📱', name: 'Aplikasi / SaaS', desc: 'Mockup layar HP + ketukan jari & rute ala spec ad' },
+                    ]"
+                    :key="cat.id"
+                    type="button"
+                    class="rounded-xl border p-3 text-left transition"
+                    :class="adCategory === cat.id ? 'border-emerald-400 bg-emerald-500/15' : 'border-slate-800 bg-slate-950/60 hover:border-slate-600'"
+                    @click="adCategory = cat.id as typeof adCategory"
+                >
+                    <div class="text-sm font-bold text-slate-100">{{ cat.icon }} {{ cat.name }}</div>
+                    <p class="mt-1 text-[11px] text-slate-400">{{ cat.desc }}</p>
+                </button>
+            </div>
+
+            <div class="grid gap-4 md:grid-cols-12">
+                <label class="space-y-1 md:col-span-4">
+                    <span class="block text-xs font-semibold text-slate-300">Nama Brand / Toko (Opsional)</span>
+                    <input
+                        v-model="adBrand"
+                        type="text"
+                        placeholder="Mis. Aura Kicks / Kopi Senja"
+                        class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                    />
+                </label>
+                <label class="space-y-1 md:col-span-5">
+                    <span class="block text-xs font-semibold text-slate-300">Produk / Konsep Iklan (Opsional)</span>
+                    <input
+                        v-model="adBrief"
+                        type="text"
+                        placeholder="Mis. Jas slimfit hitam premium + sepatu kulit promo 40%"
+                        class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                    />
+                </label>
+                <div class="space-y-1 md:col-span-3">
+                    <span class="block text-xs font-semibold text-slate-300">Rasio Layar</span>
+                    <div class="flex gap-2">
+                        <button
+                            type="button"
+                            class="flex-1 rounded-xl border px-3 py-2 text-xs font-semibold"
+                            :class="adAspect === '16:9' ? 'border-emerald-400 bg-emerald-400/15 text-emerald-300' : 'border-slate-700 text-slate-300'"
+                            @click="adAspect = '16:9'"
+                        >
+                            16:9
+                        </button>
+                        <button
+                            type="button"
+                            class="flex-1 rounded-xl border px-3 py-2 text-xs font-semibold"
+                            :class="adAspect === '9:16' ? 'border-emerald-400 bg-emerald-400/15 text-emerald-300' : 'border-slate-700 text-slate-300'"
+                            @click="adAspect = '9:16'"
+                        >
+                            9:16
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex justify-end border-t border-slate-800/80 pt-3">
+                <button
+                    type="button"
+                    :disabled="creatingAd"
+                    class="rounded-xl bg-emerald-400 px-5 py-2.5 text-xs font-extrabold text-slate-950 hover:bg-emerald-300 disabled:opacity-50"
+                    @click="startAdProject"
+                >
+                    {{ creatingAd ? t('app.loading') : '🚀 Buka Studio Iklan Per-Detik →' }}
+                </button>
             </div>
         </section>
 

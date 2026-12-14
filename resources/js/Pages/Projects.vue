@@ -7,7 +7,7 @@ import { api, extractApiError } from '@/lib/api';
 
 interface ProjectRow {
     uuid: string;
-    type: 'video' | 'motion' | 'voice' | 'visualizer' | 'podcast';
+    type: 'video' | 'motion' | 'voice' | 'visualizer' | 'podcast' | 'ad';
     title: string;
     duration_minutes: number;
     progress_pct: number;
@@ -64,6 +64,9 @@ function projectUrl(p: ProjectRow): string {
     }
     if (p.type === 'podcast') {
         return `/podcast/${p.uuid}`;
+    }
+    if (p.type === 'ad') {
+        return `/ad/${p.uuid}`;
     }
     return `/projects/${p.uuid}/storyboard`;
 }

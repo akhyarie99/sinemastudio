@@ -18,6 +18,7 @@ use App\Models\Shot;
 use App\Models\User;
 use App\Models\VisualStyle;
 use App\Models\Voice;
+use App\Services\Ad\AdStudioService;
 use App\Services\Podcast\PodcastStudioService;
 use App\Services\Studio\ArabicTashkeelService;
 use Illuminate\Http\JsonResponse;
@@ -98,13 +99,14 @@ final class ProjectController extends Controller
 
     public function store(Request $request): JsonResponse
     {
-        /** @var array{type: string, title?: string|null, niche_slug?: string|null, motion_style_slug?: string|null, podcast_style?: string|null, topic?: string|null, language_code?: string|null, duration_minutes?: float|null, aspect_ratio?: string|null, source_project_uuid?: string|null} $validated */
+        /** @var array{type: string, title?: string|null, niche_slug?: string|null, motion_style_slug?: string|null, podcast_style?: string|null, ad_category?: string|null, topic?: string|null, language_code?: string|null, duration_minutes?: float|null, aspect_ratio?: string|null, source_project_uuid?: string|null} $validated */
         $validated = $request->validate([
-            'type' => ['required', Rule::in(['video', 'motion', 'voice', 'visualizer', 'podcast'])],
+            'type' => ['required', Rule::in(['video', 'motion', 'voice', 'visualizer', 'podcast', 'ad'])],
             'title' => ['nullable', 'string', 'max:200'],
             'niche_slug' => ['nullable', 'string', 'max:60'],
             'motion_style_slug' => ['nullable', 'string', 'max:60'],
             'podcast_style' => ['nullable', Rule::in(['ngobrol_santai', 'tanya_jawab', 'debat_seru', 'kajian_islami', 'storytelling_duo'])],
+            'ad_category' => ['nullable', Rule::in(AdStudioService::CATEGORIES)],
             'topic' => ['nullable', 'string', 'max:500'],
             'language_code' => ['nullable', 'string', 'max:8'],
             'duration_minutes' => ['nullable', 'numeric', 'min:0.5', 'max:30'],
@@ -190,12 +192,24 @@ final class ProjectController extends Controller
             ];
         }
 
+        if ($type === ProjectType::Ad) {
+            $adCat = ! empty($validated['ad_category']) ? (string) $validated['ad_category'] : 'unboxing';
+            $adOverrides = array_filter([
+                'brand_name' => $title !== '' ? $title : null,
+                'product_brief' => $topic !== '' ? $topic : null,
+            ], fn ($v): bool => $v !== null);
+            $renderSettings = [
+                'ad_state' => AdStudioService::defaultState($adOverrides, $adCat),
+            ];
+        }
+
         if ($title === '') {
             $fallbackTitle = match ($type) {
                 ProjectType::Motion => 'Proyek Motion Baru',
                 ProjectType::Voice => 'Proyek Studio VO Baru',
                 ProjectType::Visualizer => 'Visualizer Musik Baru',
                 ProjectType::Podcast => 'Podcast AI 2 Karakter Baru',
+                ProjectType::Ad => 'Iklan Produk Baru',
                 default => 'Proyek Video Baru',
             };
             $title = $topic !== '' ? Str::limit($topic, 80, '') : $fallbackTitle;

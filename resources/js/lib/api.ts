@@ -1014,4 +1014,68 @@ export const api = {
         const { data } = await http.delete(`/api/music/loop/${uuid}`);
         return data;
     },
+
+    // Studio Iklan Produk Per-Detik
+    async saveAdState(
+        projectUuid: string,
+        payload: { title?: string; aspect_ratio?: '16:9' | '9:16'; state: Record<string, unknown> },
+    ): Promise<{ message: string; title: string; ad_state: Record<string, unknown> }> {
+        const { data } = await http.put(`/api/projects/${projectUuid}/ad/state`, payload);
+        return data;
+    },
+
+    async applyAdPreset(
+        projectUuid: string,
+        category: string,
+    ): Promise<{ message: string; ad_state: Record<string, unknown> }> {
+        const { data } = await http.post(`/api/projects/${projectUuid}/ad/preset`, { category });
+        return data;
+    },
+
+    async uploadAdMedia(
+        projectUuid: string,
+        role: 'logo' | 'beat_media' | 'beat_secondary',
+        file: File,
+        beatIndex?: number,
+    ): Promise<{ asset_uuid: string; is_video: boolean; url: string; ad_state: Record<string, unknown> }> {
+        const form = new FormData();
+        form.append('role', role);
+        if (typeof beatIndex === 'number') {
+            form.append('beat_index', String(beatIndex));
+        }
+        form.append('file', file);
+        const { data } = await http.post(`/api/projects/${projectUuid}/ad/upload`, form, {
+            headers: { 'Content-Type': 'multipart/form-data' },
+            timeout: 300000,
+        });
+        return data;
+    },
+
+    async generateAdBeatSheet(
+        projectUuid: string,
+        payload: {
+            category: string;
+            brand_name: string;
+            tagline?: string;
+            cta_text?: string;
+            product_brief: string;
+            duration_sec: number;
+            language_code?: 'id' | 'en';
+            attached_media_note?: string;
+        },
+    ): Promise<{ message: string; ad_state: Record<string, unknown> }> {
+        const { data } = await http.post(`/api/projects/${projectUuid}/ad/beat-sheet`, payload);
+        return data;
+    },
+
+    async generateAdBeatImage(
+        projectUuid: string,
+        beatIndex: number,
+        prompt?: string,
+    ): Promise<{ asset_uuid: string; image_url: string; image_prompt: string; ad_state: Record<string, unknown> }> {
+        const { data } = await http.post(`/api/projects/${projectUuid}/ad/beats/${beatIndex}/image`, {
+            ...(prompt ? { prompt } : {}),
+        });
+        return data;
+    },
 };
