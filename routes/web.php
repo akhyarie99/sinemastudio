@@ -142,6 +142,8 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
         Route::delete('/users/{user}', [AdminController::class, 'destroyUser'])->name('admin.users.destroy');
         Route::post('/users/{user}/ban', [AdminController::class, 'toggleBan'])->name('admin.users.ban');
         Route::post('/users/{user}/credits', [AdminController::class, 'adjustCredits'])->name('admin.users.credits');
+        Route::post('/orders/manual', [AdminController::class, 'createManualOrder'])->name('admin.orders.manual');
+        Route::post('/orders/{order:uuid}/approve', [AdminController::class, 'approveManualOrder'])->name('admin.orders.approve');
         Route::post('/models/{aiModel}/toggle', [AdminController::class, 'toggleModel'])->name('admin.models.toggle');
         Route::post('/announcements', [AdminController::class, 'createAnnouncement'])->name('admin.announcements.store');
         Route::post('/settings', [AdminController::class, 'updateSetting'])->name('admin.settings.update');

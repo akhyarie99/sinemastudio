@@ -15,6 +15,22 @@ interface AdminUserRow {
     is_banned: boolean;
 }
 
+interface AdminOrderRow {
+    id?: number;
+    uuid: string;
+    user_id?: number;
+    credits: number;
+    amount_idr: number;
+    status: string;
+    gateway?: string;
+    gateway_ref?: string | null;
+    payment_method?: string | null;
+    payment_url?: string | null;
+    note?: string | null;
+    created_at?: string | null;
+    user?: { id?: number; name?: string; email: string };
+}
+
 const props = defineProps<{
     stats: {
         users_count: number;
@@ -23,7 +39,7 @@ const props = defineProps<{
         provider_errors_count: number;
     };
     users: AdminUserRow[];
-    orders: Array<{ uuid: string; credits: number; amount_idr: number; status: string; user?: { email: string } }>;
+    orders: AdminOrderRow[];
     provider_errors: Array<{
         uuid: string;
         type: string;
@@ -151,6 +167,77 @@ const musicForm = ref({
 const busyMusic = ref(false);
 const newPreset = ref({ name: '', styles: '', description: '', is_instrumental_default: false });
 const newBlockTerm = ref({ term: '', type: 'artist', action: 'block' });
+
+const orderList = ref<AdminOrderRow[]>(props.orders);
+const paidTopupsIdr = ref<number>(props.stats.paid_topups_idr);
+const manualOrder = ref({
+    user_id: props.users[0]?.id ?? 0,
+    credits: 100,
+    amount_idr: 0,
+    mark_paid_now: true,
+    note: 'Top-up tester / manual admin',
+});
+const busyOrder = ref(false);
+
+function applyManualOrderPreset(credits: number, amountIdr: number, markPaidNow: boolean, note: string): void {
+    manualOrder.value.credits = credits;
+    manualOrder.value.amount_idr = amountIdr;
+    manualOrder.value.mark_paid_now = markPaidNow;
+    manualOrder.value.note = note;
+}
+
+async function submitManualOrder(): Promise<void> {
+    if (!manualOrder.value.user_id || manualOrder.value.credits < 1) {
+        feedbackMsg.value = { type: 'error', text: 'Pilih pengguna dan isi jumlah kredit minimal 1.' };
+        return;
+    }
+    busyOrder.value = true;
+    feedbackMsg.value = null;
+    try {
+        const res = await api.adminCreateManualOrder({
+            user_id: Number(manualOrder.value.user_id),
+            credits: Math.max(1, Math.round(Number(manualOrder.value.credits))),
+            amount_idr: Math.max(0, Math.round(Number(manualOrder.value.amount_idr) || 0)),
+            mark_paid_now: manualOrder.value.mark_paid_now,
+            note: manualOrder.value.note.trim() || undefined,
+        });
+        const created = res.order as unknown as AdminOrderRow;
+        orderList.value = [created, ...orderList.value];
+        paidTopupsIdr.value = res.paid_topups_idr;
+        const targetUser = props.users.find((u) => u.id === Number(manualOrder.value.user_id));
+        if (targetUser) {
+            targetUser.credit_balance = res.user_credit_balance;
+        }
+        feedbackMsg.value = { type: 'success', text: res.message };
+    } catch (err) {
+        feedbackMsg.value = { type: 'error', text: extractApiError(err).message };
+    } finally {
+        busyOrder.value = false;
+    }
+}
+
+async function approveOrderManual(order: AdminOrderRow): Promise<void> {
+    busyOrder.value = true;
+    feedbackMsg.value = null;
+    try {
+        const res = await api.adminApproveOrder(order.uuid, 'Konfirmasi lunas manual admin');
+        const updated = res.order as unknown as AdminOrderRow;
+        orderList.value = orderList.value.map((o) => (o.uuid === order.uuid ? updated : o));
+        paidTopupsIdr.value = res.paid_topups_idr;
+        const uid = updated.user?.id ?? updated.user_id ?? order.user_id;
+        if (uid) {
+            const targetUser = props.users.find((u) => u.id === uid);
+            if (targetUser) {
+                targetUser.credit_balance = res.user_credit_balance;
+            }
+        }
+        feedbackMsg.value = { type: 'success', text: res.message };
+    } catch (err) {
+        feedbackMsg.value = { type: 'error', text: extractApiError(err).message };
+    } finally {
+        busyOrder.value = false;
+    }
+}
 
 const filteredUsers = computed(() => {
     const q = userSearch.value.trim().toLowerCase();
@@ -549,7 +636,7 @@ async function retryMusicDownload(uuid: string): Promise<void> {
             </div>
             <div class="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
                 <p class="text-xs text-slate-400">Top-Up Lunas (IDR)</p>
-                <p class="mt-1 text-2xl font-bold text-emerald-400">Rp {{ stats.paid_topups_idr.toLocaleString('id-ID') }}</p>
+                <p class="mt-1 text-2xl font-bold text-emerald-400">Rp {{ paidTopupsIdr.toLocaleString('id-ID') }}</p>
             </div>
             <div class="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
                 <p class="text-xs text-slate-400">Log Error Provider</p>
@@ -658,13 +745,140 @@ async function retryMusicDownload(uuid: string): Promise<void> {
             </div>
         </div>
 
-        <div v-else-if="tab === 'orders'" class="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 text-xs">
-            <ul class="divide-y divide-slate-800">
-                <li v-for="o in orders" :key="o.uuid" class="flex justify-between py-2">
-                    <span>{{ o.user?.email }} — {{ o.credits }} kredit</span>
-                    <span class="font-mono">Rp {{ o.amount_idr.toLocaleString('id-ID') }} ({{ o.status }})</span>
-                </li>
-            </ul>
+        <div v-else-if="tab === 'orders'" class="space-y-4 text-xs">
+            <!-- Form Top-Up Manual & Tester Nilai Kustom -->
+            <div class="space-y-3 rounded-2xl border border-amber-400/35 bg-slate-900/80 p-4">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <h2 class="text-sm font-bold text-amber-300">➕ Buat Order Top-Up Manual / Tester (Nilai Kustom)</h2>
+                        <p class="text-[11px] text-slate-400">
+                            Cocok untuk transfer manual WhatsApp/Bank maupun uji coba Midtrans QRIS/VA nominal kecil (mis. Rp 1.000) atau tester gratis Rp 0.
+                        </p>
+                    </div>
+                    <div class="flex flex-wrap gap-1.5">
+                        <button
+                            type="button"
+                            class="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/20"
+                            @click="applyManualOrderPreset(100, 0, true, 'Bonus Tester Gratis (Rp 0)')"
+                        >
+                            🎁 Tester Gratis 100 cr (Rp 0)
+                        </button>
+                        <button
+                            type="button"
+                            class="rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/20"
+                            @click="applyManualOrderPreset(10, 1000, false, 'Uji Coba Midtrans Live Rp 1.000')"
+                        >
+                            🧪 Uji Coba Midtrans Rp 1.000 (10 cr)
+                        </button>
+                        <button
+                            type="button"
+                            class="rounded-lg border border-amber-400/40 bg-amber-400/10 px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-400/20"
+                            @click="applyManualOrderPreset(250, 44000, true, 'Transfer Manual Paket Starter')"
+                        >
+                            🏦 Manual Transfer 250 cr (Rp 44rb)
+                        </button>
+                    </div>
+                </div>
+
+                <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                    <label class="block lg:col-span-2">
+                        <span class="mb-1 block text-slate-400">Pilih Pengguna</span>
+                        <select v-model.number="manualOrder.user_id" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100">
+                            <option v-for="u in users" :key="u.id" :value="u.id">
+                                {{ u.name }} — {{ u.email }} (Saldo: {{ u.credit_balance }})
+                            </option>
+                        </select>
+                    </label>
+                    <label class="block">
+                        <span class="mb-1 block text-slate-400">Jumlah Kredit (Kustom)</span>
+                        <input v-model.number="manualOrder.credits" type="number" min="1" max="1000000" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100" />
+                    </label>
+                    <label class="block">
+                        <span class="mb-1 block text-slate-400">Nominal Bayar (Rp, 0 = Gratis)</span>
+                        <input v-model.number="manualOrder.amount_idr" type="number" min="0" max="100000000" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100" />
+                    </label>
+                    <label class="block">
+                        <span class="mb-1 block text-slate-400">Mode Order</span>
+                        <select v-model="manualOrder.mark_paid_now" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100">
+                            <option :value="true">Langsung Lunas (Masuk Saldo)</option>
+                            <option :value="false">Link Bayar Midtrans (Pending)</option>
+                        </select>
+                    </label>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-3">
+                    <input
+                        v-model="manualOrder.note"
+                        type="text"
+                        placeholder="Catatan order (mis. Transfer BCA / Uji QRIS Midtrans)"
+                        class="min-w-[240px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
+                    />
+                    <button
+                        type="button"
+                        :disabled="busyOrder"
+                        class="rounded-xl bg-amber-400 px-4 py-2 font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                        @click="submitManualOrder"
+                    >
+                        {{ busyOrder ? 'Memproses...' : manualOrder.mark_paid_now ? '✓ Buat & Langsung Lunaskan' : '🔗 Buat Link Bayar Midtrans' }}
+                    </button>
+                </div>
+            </div>
+
+            <!-- Daftar Order Top-Up -->
+            <div class="overflow-x-auto rounded-2xl border border-slate-800 bg-slate-900/70 p-4">
+                <h3 class="mb-3 font-bold text-slate-100">📜 Daftar Order Top-Up ({{ orderList.length }})</h3>
+                <table class="w-full text-left">
+                    <thead>
+                        <tr class="border-b border-slate-800 text-slate-400">
+                            <th class="py-2">Pengguna / Ref</th>
+                            <th class="py-2">Kredit</th>
+                            <th class="py-2">Nominal</th>
+                            <th class="py-2">Status / Gateway</th>
+                            <th class="py-2 text-right">Aksi</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr v-for="o in orderList" :key="o.uuid" class="border-b border-slate-800/60">
+                            <td class="py-2">
+                                <p class="font-semibold text-slate-100">{{ o.user?.email || '-' }}</p>
+                                <p class="font-mono text-[11px] text-slate-400">{{ o.gateway_ref || o.uuid }}</p>
+                                <p v-if="o.note" class="text-[11px] text-sky-300">{{ o.note }}</p>
+                            </td>
+                            <td class="py-2 font-mono font-bold text-amber-300">+{{ o.credits }} cr</td>
+                            <td class="py-2 font-mono">Rp {{ o.amount_idr.toLocaleString('id-ID') }}</td>
+                            <td class="py-2">
+                                <span
+                                    class="rounded-full px-2 py-0.5 text-[10px] font-bold uppercase"
+                                    :class="o.status === 'paid' ? 'bg-emerald-500/20 text-emerald-300' : o.status === 'pending' ? 'bg-amber-400/20 text-amber-300' : 'bg-rose-500/20 text-rose-300'"
+                                >
+                                    {{ o.status }}
+                                </span>
+                                <span class="ml-1 text-[11px] text-slate-400">{{ o.payment_method || o.gateway || '' }}</span>
+                            </td>
+                            <td class="py-2 text-right whitespace-nowrap">
+                                <a
+                                    v-if="o.status === 'pending' && o.payment_url"
+                                    :href="o.payment_url"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    class="mr-1.5 rounded border border-sky-500/40 px-2 py-1 text-sky-300 hover:bg-sky-500/10"
+                                >
+                                    Link Bayar ↗
+                                </a>
+                                <button
+                                    v-if="o.status === 'pending'"
+                                    type="button"
+                                    :disabled="busyOrder"
+                                    class="rounded bg-emerald-500 px-2.5 py-1 font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                                    @click="approveOrderManual(o)"
+                                >
+                                    ✓ Tandai Lunas
+                                </button>
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
         </div>
 
         <div v-else-if="tab === 'errors'" class="rounded-2xl border border-slate-800 bg-slate-900/70 p-4 text-xs">

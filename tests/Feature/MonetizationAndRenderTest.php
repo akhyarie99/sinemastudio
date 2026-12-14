@@ -152,3 +152,101 @@ it('creates Midtrans topup order, verifies webhook signature, and keeps duplicat
     expect($user->fresh()->credit_balance)->toBe(250)
         ->and(TopupOrder::query()->where('gateway_ref', $gatewayRef)->firstOrFail()->status)->toBe('paid');
 });
+
+it('allows user custom credit topup via Midtrans and rejects amounts below minimum', function () {
+    $this->seed(DatabaseSeeder::class);
+    config(['services.midtrans.server_key' => 'SB-Mid-server-test-key']);
+
+    Http::fake([
+        'https://app.sandbox.midtrans.com/snap/v1/transactions' => Http::response([
+            'token' => 'snap-custom-1',
+            'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v2/vtweb/snap-custom-1',
+        ], 201),
+    ]);
+
+    $user = User::factory()->create(['credit_balance' => 0]);
+
+    $this->actingAs($user)
+        ->postJson('/api/topups', ['custom_credits' => 3])
+        ->assertUnprocessable();
+
+    $res = $this->actingAs($user)
+        ->postJson('/api/topups', ['custom_credits' => 10])
+        ->assertCreated()
+        ->assertJsonPath('payment_url', 'https://app.sandbox.midtrans.com/snap/v2/vtweb/snap-custom-1')
+        ->assertJsonPath('order.credits', 10)
+        ->assertJsonPath('order.amount_idr', 1760)
+        ->assertJsonPath('order.package_id', null);
+
+    $gatewayRef = (string) $res->json('order.gateway_ref');
+    $order = TopupOrder::query()->where('gateway_ref', $gatewayRef)->firstOrFail();
+    expect($order->package_id)->toBeNull()
+        ->and($order->status)->toBe('pending');
+});
+
+it('allows admin to create immediate paid manual/tester topup and approve pending order idempotently', function () {
+    $this->seed(DatabaseSeeder::class);
+    config(['services.midtrans.server_key' => 'SB-Mid-server-test-key']);
+
+    Http::fake([
+        'https://app.sandbox.midtrans.com/snap/v1/transactions' => Http::response([
+            'token' => 'snap-manual-1',
+            'redirect_url' => 'https://app.sandbox.midtrans.com/snap/v2/vtweb/snap-manual-1',
+        ], 201),
+    ]);
+
+    $admin = User::factory()->create(['role' => 'admin', 'credit_balance' => 10]);
+    $user = User::factory()->create(['role' => 'user', 'credit_balance' => 4]);
+
+    // Non-admin blocked
+    $this->actingAs($user)->postJson('/admin/orders/manual', [
+        'user_id' => $user->id,
+        'credits' => 100,
+        'amount_idr' => 0,
+        'mark_paid_now' => true,
+    ])->assertForbidden();
+
+    // Admin creates immediate paid tester order (Rp 0)
+    $this->actingAs($admin)->postJson('/admin/orders/manual', [
+        'user_id' => $user->id,
+        'credits' => 100,
+        'amount_idr' => 0,
+        'mark_paid_now' => true,
+        'note' => 'Tester QA Gratis',
+    ])->assertCreated()
+        ->assertJsonPath('user_credit_balance', 104)
+        ->assertJsonPath('order.status', 'paid')
+        ->assertJsonPath('order.amount_idr', 0)
+        ->assertJsonPath('order.credits', 100)
+        ->assertJsonPath('order.note', 'Tester QA Gratis');
+
+    expect($user->fresh()->credit_balance)->toBe(104);
+
+    // Admin creates pending Midtrans custom tester order (Rp 1.000 / 10 credits)
+    $pendingRes = $this->actingAs($admin)->postJson('/admin/orders/manual', [
+        'user_id' => $user->id,
+        'credits' => 10,
+        'amount_idr' => 1000,
+        'mark_paid_now' => false,
+        'note' => 'Uji Coba QRIS Rp 1.000',
+    ])->assertCreated()
+        ->assertJsonPath('order.status', 'pending')
+        ->assertJsonPath('order.payment_url', 'https://app.sandbox.midtrans.com/snap/v2/vtweb/snap-manual-1');
+
+    $orderUuid = (string) $pendingRes->json('order.uuid');
+    expect($user->fresh()->credit_balance)->toBe(104);
+
+    // Approve pending order -> adds 10 credits once
+    $this->actingAs($admin)->postJson("/admin/orders/{$orderUuid}/approve")
+        ->assertOk()
+        ->assertJsonPath('order.status', 'paid')
+        ->assertJsonPath('user_credit_balance', 114)
+        ->assertJsonPath('paid_topups_idr', 1000);
+
+    // Idempotent second approve -> still 114
+    $this->actingAs($admin)->postJson("/admin/orders/{$orderUuid}/approve")
+        ->assertOk()
+        ->assertJsonPath('user_credit_balance', 114);
+
+    expect($user->fresh()->credit_balance)->toBe(114);
+});

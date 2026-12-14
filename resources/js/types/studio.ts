@@ -220,7 +220,11 @@ export interface TopupOrderItem {
     credits: number;
     amount_idr: number;
     status: string;
+    gateway?: string;
+    gateway_ref?: string | null;
+    payment_method?: string | null;
     payment_url: string | null;
+    note?: string | null;
     created_at: string;
     package?: { name: string };
 }
@@ -247,5 +251,6 @@ export interface CatalogResponse {
             gemini?: QuotaGuideRow[];
             cloudflare?: QuotaGuideRow[];
         } | null;
+        custom_topup_rate_idr?: number;
     };
 }

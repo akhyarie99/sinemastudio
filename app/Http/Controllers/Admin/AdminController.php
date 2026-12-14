@@ -17,6 +17,7 @@ use App\Models\SiteSetting;
 use App\Models\TopupOrder;
 use App\Models\User;
 use App\Services\Credits\CreditService;
+use App\Services\Credits\TopupService;
 use App\Services\Storage\GoogleOAuthSettingsService;
 use App\Services\WaResponderService;
 use Illuminate\Http\JsonResponse;
@@ -34,6 +35,7 @@ final class AdminController extends Controller
 {
     public function __construct(
         private readonly CreditService $creditService,
+        private readonly TopupService $topupService,
         private readonly WaResponderService $waResponder,
         private readonly GoogleOAuthSettingsService $googleOAuthSettings,
         private readonly AdminMusicController $adminMusicController,
@@ -357,6 +359,65 @@ final class AdminController extends Controller
         return response()->json([
             'google_oauth' => $this->googleOAuthSettings->maskedStatus($request),
             'message' => 'Kredensial Google OAuth dari Panel Admin dihapus (kembali ke pengaturan .env).',
+        ]);
+    }
+
+    public function createManualOrder(Request $request): JsonResponse
+    {
+        /** @var array{user_id: int, credits: int, amount_idr: int, mark_paid_now: bool, note?: string|null} $validated */
+        $validated = $request->validate([
+            'user_id' => ['required', 'integer', 'exists:users,id'],
+            'credits' => ['required', 'integer', 'min:1', 'max:1000000'],
+            'amount_idr' => ['required', 'integer', 'min:0', 'max:100000000'],
+            'mark_paid_now' => ['required', 'boolean'],
+            'note' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        /** @var User $targetUser */
+        $targetUser = User::query()->findOrFail($validated['user_id']);
+        /** @var User $admin */
+        $admin = $request->user();
+
+        $order = $this->topupService->createManualAdminOrder(
+            user: $targetUser,
+            admin: $admin,
+            credits: (int) $validated['credits'],
+            amountIdr: (int) $validated['amount_idr'],
+            markPaidNow: (bool) $validated['mark_paid_now'],
+            note: $validated['note'] ?? null,
+        );
+
+        return response()->json([
+            'order' => $order,
+            'user_credit_balance' => $targetUser->fresh()?->credit_balance ?? $targetUser->credit_balance,
+            'paid_topups_idr' => (int) TopupOrder::query()->where('status', 'paid')->sum('amount_idr'),
+            'message' => $validated['mark_paid_now']
+                ? "Top-up manual {$order->credits} kredit (Rp ".number_format($order->amount_idr, 0, ',', '.').") untuk {$targetUser->email} berhasil dilunasi!"
+                : "Order Midtrans kustom {$order->credits} kredit (Rp ".number_format($order->amount_idr, 0, ',', '.').") dibuat — link bayar siap dibuka.",
+        ], 201);
+    }
+
+    public function approveManualOrder(Request $request, TopupOrder $order): JsonResponse
+    {
+        /** @var User $admin */
+        $admin = $request->user();
+        $validated = $request->validate([
+            'payment_method' => ['nullable', 'string', 'max:24'],
+            'note' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $updated = $this->topupService->approveManualOrder(
+            order: $order,
+            admin: $admin,
+            paymentMethod: $validated['payment_method'] ?? 'manual_admin',
+            note: $validated['note'] ?? null,
+        );
+
+        return response()->json([
+            'order' => $updated,
+            'user_credit_balance' => $updated->user?->credit_balance ?? 0,
+            'paid_topups_idr' => (int) TopupOrder::query()->where('status', 'paid')->sum('amount_idr'),
+            'message' => "Order {$updated->gateway_ref} (+{$updated->credits} kredit) ditandai Lunas dan saldo user sudah bertambah!",
         ]);
     }
 }

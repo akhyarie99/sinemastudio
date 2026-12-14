@@ -36,19 +36,25 @@ final class TopupController extends Controller
 
     public function store(Request $request): JsonResponse
     {
-        /** @var array{package_slug: string} $validated */
+        /** @var array{package_slug?: string|null, custom_credits?: int|null} $validated */
         $validated = $request->validate([
-            'package_slug' => ['required', 'string', 'exists:credit_packages,slug'],
+            'package_slug' => ['required_without:custom_credits', 'nullable', 'string', 'exists:credit_packages,slug'],
+            'custom_credits' => ['required_without:package_slug', 'nullable', 'integer', 'min:5', 'max:50000'],
         ]);
 
         /** @var User $user */
         $user = $request->user();
-        $package = CreditPackage::query()
-            ->where('slug', $validated['package_slug'])
-            ->where('is_active', true)
-            ->firstOrFail();
 
-        $order = $this->topupService->createOrder($user, $package);
+        if (! empty($validated['package_slug'])) {
+            $package = CreditPackage::query()
+                ->where('slug', $validated['package_slug'])
+                ->where('is_active', true)
+                ->firstOrFail();
+
+            $order = $this->topupService->createOrder($user, $package);
+        } else {
+            $order = $this->topupService->createCustomOrder($user, (int) ($validated['custom_credits'] ?? 10));
+        }
 
         return response()->json([
             'order' => $order,

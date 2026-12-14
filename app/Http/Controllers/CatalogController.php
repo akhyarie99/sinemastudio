@@ -49,6 +49,7 @@ final class CatalogController extends Controller
                     'support_whatsapp_url' => SiteSetting::getValue('support_whatsapp_url'),
                     'tutorial_url' => SiteSetting::getValue('tutorial_url'),
                     'api_quota_guide' => SiteSetting::getValue('api_quota_guide'),
+                    'custom_topup_rate_idr' => (int) ((SiteSetting::getValue('custom_topup_rate_idr', ['rate_idr' => 176])['rate_idr']) ?? 176),
                 ],
             ];
         });

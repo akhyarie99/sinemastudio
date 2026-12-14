@@ -465,6 +465,11 @@ export const api = {
         return data;
     },
 
+    async createCustomTopup(customCredits: number): Promise<{ order: Record<string, unknown>; payment_url: string }> {
+        const { data } = await http.post('/api/topups', { custom_credits: customCredits });
+        return data;
+    },
+
     async purchaseRenderGuarantee(projectUuid: string): Promise<{ credit_balance: number; has_guarantee: boolean }> {
         const { data } = await http.post(`/api/projects/${projectUuid}/render-guarantee`);
         return data;
@@ -547,6 +552,32 @@ export const api = {
 
     async adminAdjustCredits(userId: number, delta: number, note?: string): Promise<void> {
         await http.post(`/admin/users/${userId}/credits`, { delta, note });
+    },
+
+    async adminCreateManualOrder(payload: {
+        user_id: number;
+        credits: number;
+        amount_idr: number;
+        mark_paid_now: boolean;
+        note?: string;
+    }): Promise<{
+        order: Record<string, unknown>;
+        user_credit_balance: number;
+        paid_topups_idr: number;
+        message: string;
+    }> {
+        const { data } = await http.post('/admin/orders/manual', payload);
+        return data;
+    },
+
+    async adminApproveOrder(orderUuid: string, note?: string): Promise<{
+        order: Record<string, unknown>;
+        user_credit_balance: number;
+        paid_topups_idr: number;
+        message: string;
+    }> {
+        const { data } = await http.post(`/admin/orders/${orderUuid}/approve`, { note });
+        return data;
     },
 
     async adminToggleModel(modelId: number): Promise<void> {

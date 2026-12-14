@@ -22,13 +22,36 @@ const catalogStore = useCatalogStore();
 
 const orders = ref<TopupOrderItem[]>([]);
 const creatingSlug = ref<string | null>(null);
+const customCredits = ref<number>(10);
 const errorMessage = ref<string | null>(null);
 
 const balance = computed(() => authStore.user?.credit_balance ?? 0);
 const packages = computed(() => catalogStore.catalog?.credit_packages ?? []);
+const customRateIdr = computed(() => catalogStore.catalog?.site_settings?.custom_topup_rate_idr ?? 176);
+const estimatedCustomIdr = computed(() => {
+    const cr = Math.max(5, Math.min(50000, Math.round(Number(customCredits.value) || 0)));
+    return Math.max(1000, cr * customRateIdr.value);
+});
 
 function formatIdr(amount: number): string {
     return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(amount);
+}
+
+async function handleCreateCustomTopup(): Promise<void> {
+    const cr = Math.max(5, Math.min(50000, Math.round(Number(customCredits.value) || 0)));
+    creatingSlug.value = '__custom__';
+    errorMessage.value = null;
+    try {
+        const res = await api.createCustomTopup(cr);
+        await loadOrders();
+        if (res.payment_url) {
+            window.open(res.payment_url, '_blank', 'noopener,noreferrer');
+        }
+    } catch (err) {
+        errorMessage.value = extractApiError(err).message;
+    } finally {
+        creatingSlug.value = null;
+    }
 }
 
 async function loadOrders(): Promise<void> {
@@ -124,6 +147,44 @@ watch(
                             @click="handleSelectPackage(pkg.slug)"
                         >
                             {{ creatingSlug === pkg.slug ? t('app.loading') : t('credits.select_package') }}
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Top-Up Nilai Kustom (Tester / Fleksibel) -->
+                <div class="mt-4 rounded-xl border border-sky-500/35 bg-sky-950/20 p-4 text-xs">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="font-bold text-sky-300">🎛️ Top-Up Nilai Kustom (Fleksibel / Uji Coba)</span>
+                        <span class="text-[11px] text-slate-400">Tarif: {{ formatIdr(customRateIdr) }} / kredit (min. 5 cr / Rp 1.000)</span>
+                    </div>
+                    <div class="mt-2.5 flex flex-wrap items-center gap-1.5">
+                        <button
+                            v-for="presetCr in [6, 10, 25, 50, 100]"
+                            :key="presetCr"
+                            type="button"
+                            class="rounded-lg border px-2.5 py-1 text-[11px] font-semibold"
+                            :class="customCredits === presetCr ? 'border-amber-400 bg-amber-400/20 text-amber-300' : 'border-slate-700 bg-slate-950 text-slate-300'"
+                            @click="customCredits = presetCr"
+                        >
+                            {{ presetCr }} Kredit
+                        </button>
+                    </div>
+                    <div class="mt-3 flex flex-wrap items-center gap-2">
+                        <input
+                            v-model.number="customCredits"
+                            type="number"
+                            min="5"
+                            max="50000"
+                            class="w-28 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-slate-100"
+                        />
+                        <span class="text-slate-300">Kredit = <strong class="text-amber-300">{{ formatIdr(estimatedCustomIdr) }}</strong></span>
+                        <button
+                            type="button"
+                            :disabled="creatingSlug === '__custom__'"
+                            class="ml-auto rounded-lg bg-sky-400 px-3.5 py-1.5 font-bold text-slate-950 hover:bg-sky-300 disabled:opacity-50"
+                            @click="handleCreateCustomTopup"
+                        >
+                            {{ creatingSlug === '__custom__' ? t('app.loading') : 'Bayar Nilai Kustom →' }}
                         </button>
                     </div>
                 </div>

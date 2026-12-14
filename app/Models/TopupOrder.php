@@ -12,7 +12,7 @@ use Illuminate\Support\Str;
  * @property int $id
  * @property string $uuid
  * @property int $user_id
- * @property int $package_id
+ * @property int|null $package_id
  * @property int $credits
  * @property int $amount_idr
  * @property string $status
@@ -20,6 +20,8 @@ use Illuminate\Support\Str;
  * @property string|null $gateway_ref
  * @property string|null $payment_method
  * @property string|null $payment_url
+ * @property string|null $note
+ * @property int|null $created_by
  * @property \Illuminate\Support\Carbon|null $paid_at
  * @property \Illuminate\Support\Carbon $expires_at
  * @property array<string, mixed>|null $raw_payload
@@ -37,6 +39,8 @@ class TopupOrder extends Model
         'gateway_ref',
         'payment_method',
         'payment_url',
+        'note',
+        'created_by',
         'paid_at',
         'expires_at',
         'raw_payload',
