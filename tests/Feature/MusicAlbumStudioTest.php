@@ -522,3 +522,63 @@ it('validates album genre and theme_idea cleanly with Indonesian messages instea
     expect($msg)->not->toContain('validation.max.string')
         ->and($msg)->toContain('maksimal 200 karakter');
 });
+
+it('generates album track clip images using the user stored Cloudflare API key', function () {
+    $this->seed(DatabaseSeeder::class);
+
+    $user = User::factory()->create(['credit_balance' => 10]);
+
+    $im = imagecreatetruecolor(64, 64);
+    ob_start();
+    imagepng($im);
+    $pngBytes = (string) ob_get_clean();
+    imagedestroy($im);
+
+    Http::fake([
+        'https://api.cloudflare.com/client/v4/accounts/*/ai/run/*' => Http::response([
+            'success' => true,
+            'result' => [
+                'image' => base64_encode((string) $pngBytes),
+            ],
+        ], 200),
+    ]);
+
+    app(ApiKeyService::class)->store($user, ApiKeyProvider::Cloudflare, [
+        'account_id' => '1234567890abcdef1234567890abcdef',
+        'api_token' => 'cfut_test_album_token_1234',
+        'label' => 'Slot #1',
+    ]);
+
+    $album = MusicAlbum::query()->create([
+        'uuid' => (string) \Illuminate\Support\Str::uuid(),
+        'user_id' => $user->id,
+        'title' => 'Serenity Beyond',
+        'theme_idea' => 'Peaceful nature landscapes at dawn.',
+        'genre' => 'Ambient',
+        'aspect_ratio' => '16:9',
+        'track_count' => 2,
+    ]);
+
+    $track = MusicAlbumTrack::query()->create([
+        'uuid' => (string) \Illuminate\Support\Str::uuid(),
+        'music_album_id' => $album->id,
+        'position' => 1,
+        'title' => 'Awakening Horizons',
+        'status' => 'music_ready',
+        'video_clips' => [
+            ['position' => 1, 'visual_prompt' => 'Golden sunrise over misty lake', 'camera_motion' => 'zoom_in', 'duration_seconds' => 8],
+        ],
+    ]);
+
+    $res = $this->actingAs($user)
+        ->postJson("/api/album-tracks/{$track->uuid}/generate-images");
+
+    if ($res->status() !== 200) {
+        test()->fail('generate-images returned '.$res->status().': '.($res->json('message') ?? $res->content()));
+    }
+    $res->assertOk();
+
+    $track->refresh();
+    expect($track->video_clips[0]['image_asset_id'] ?? null)->not->toBeNull()
+        ->and($res->json('album.tracks.0.video_clips.0.image_url'))->not->toBeNull();
+});

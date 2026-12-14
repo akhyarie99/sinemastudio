@@ -255,7 +255,11 @@ final class AlbumPlannerService
             }
 
             $promptEn = trim((string) ($shot['visual_prompt'] ?? "Cinematic music video frame for {$track->title}"));
-            $imgResult = $this->imageProvider->generate($promptEn, $aspect, null, null);
+            $imgResult = $this->keyPool->runWithRotation(
+                $user,
+                ApiKeyProvider::Cloudflare,
+                fn (UserApiKey $key) => $this->imageProvider->generate($promptEn, $aspect, null, $key),
+            );
 
             $asset = $this->assetService->storeBytes(
                 user: $user,
