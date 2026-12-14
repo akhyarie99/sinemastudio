@@ -208,6 +208,22 @@ async function handleSelectVariant(track: TrackItem, fileId: number): Promise<vo
     }
 }
 
+async function handleRetryMusicDownload(generationUuid: string): Promise<void> {
+    busyAction.value = `retry_${generationUuid}`;
+    errorMsg.value = null;
+    noticeMsg.value = null;
+    try {
+        const res = await api.retryMusicDownload(generationUuid);
+        noticeMsg.value = res.message;
+        await refreshAlbum();
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message;
+        await refreshAlbum();
+    } finally {
+        busyAction.value = null;
+    }
+}
+
 async function handleGenerateCloudflareImages(track: TrackItem): Promise<void> {
     busyAction.value = `cf_${track.uuid}`;
     errorMsg.value = null;
@@ -496,10 +512,26 @@ onBeforeUnmount(() => {
                             <audio v-if="track.selected_audio_url" :src="track.selected_audio_url" controls class="h-8 w-full" />
 
                             <div v-for="g in track.generations" :key="g.uuid" class="space-y-1.5 border-t border-slate-800 pt-2">
-                                <div class="flex items-center justify-between text-[11px]">
-                                    <span class="text-slate-400">Status MuGen: <strong class="text-amber-300">{{ g.status }} ({{ g.progress }}%)</strong></span>
-                                    <span v-if="g.error_message" class="text-rose-300">{{ g.error_message }}</span>
+                                <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                                    <span class="text-slate-400">
+                                        Status MuGen: <strong class="text-amber-300">{{ g.status }} ({{ g.progress }}%)</strong>
+                                    </span>
+                                    <button
+                                        v-if="['downloading', 'failed'].includes(g.status) || g.error_message"
+                                        type="button"
+                                        :disabled="busyAction === `retry_${g.uuid}`"
+                                        class="rounded-md border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-[10px] font-semibold text-sky-300 hover:bg-sky-500/20 disabled:opacity-50"
+                                        @click="handleRetryMusicDownload(g.uuid)"
+                                    >
+                                        {{ busyAction === `retry_${g.uuid}` ? 'Mengunduh ulang...' : '↻ Coba Unduh Ulang' }}
+                                    </button>
                                 </div>
+                                <p
+                                    v-if="g.error_message"
+                                    class="break-words rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11px] leading-relaxed text-rose-300"
+                                >
+                                    {{ g.error_message }}
+                                </p>
                                 <div v-for="f in g.files" :key="f.uuid" class="flex flex-wrap items-center gap-2 rounded-lg bg-slate-900 p-2">
                                     <button
                                         type="button"

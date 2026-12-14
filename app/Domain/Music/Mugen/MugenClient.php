@@ -107,16 +107,32 @@ final class MugenClient
             }
         }
 
-        try {
-            $res = Http::timeout((int) config('music.mugen.download_timeout_seconds', 120))
-                ->withHeaders([
-                    'Authorization' => 'Bearer '.$apiKey,
-                    'X-API-Key' => $apiKey,
-                ])
-                ->get($targetUrl);
-        } catch (ConnectionException $e) {
+        $timeoutSeconds = max(60, (int) config('music.mugen.download_timeout_seconds', 300));
+        $lastException = null;
+        $res = null;
+
+        for ($attempt = 1; $attempt <= 2; $attempt++) {
+            try {
+                $res = Http::connectTimeout(20)
+                    ->timeout($timeoutSeconds)
+                    ->withHeaders([
+                        'Authorization' => 'Bearer '.$apiKey,
+                        'X-API-Key' => $apiKey,
+                    ])
+                    ->get($targetUrl);
+                $lastException = null;
+                break;
+            } catch (ConnectionException $e) {
+                $lastException = $e;
+                if ($attempt < 2) {
+                    usleep(500_000);
+                }
+            }
+        }
+
+        if ($lastException !== null || $res === null) {
             throw new MugenApiException(
-                'Koneksi ke server download MuGen gagal: '.$e->getMessage(),
+                'Koneksi ke server download MuGen gagal: '.($lastException?->getMessage() ?? 'Timeout'),
                 statusCode: 0,
                 retryable: true,
             );

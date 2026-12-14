@@ -56,9 +56,9 @@ final class MusicAlbumController extends Controller
          *     auto_plan?: bool
          * } $validated */
         $validated = $request->validate([
-            'title' => ['required', 'string', 'min:3', 'max:150'],
-            'theme_idea' => ['required', 'string', 'min:5', 'max:1500'],
-            'genre' => ['nullable', 'string', 'max:80'],
+            'title' => ['required', 'string', 'min:3', 'max:200'],
+            'theme_idea' => ['required', 'string', 'min:5', 'max:5000'],
+            'genre' => ['nullable', 'string', 'max:255'],
             'language_code' => ['nullable', 'string', 'max:16'],
             'aspect_ratio' => ['nullable', 'in:16:9,9:16,1:1'],
             'track_count' => ['required', 'integer', 'min:2', 'max:20'],

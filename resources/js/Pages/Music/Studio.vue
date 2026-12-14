@@ -445,6 +445,19 @@ async function handleDeleteAlbum(uuid: string): Promise<void> {
     }
 }
 
+async function handleRetryGenerationDownload(uuid: string): Promise<void> {
+    errorMsg.value = null;
+    noticeMsg.value = null;
+    try {
+        const res = await api.retryMusicDownload(uuid);
+        noticeMsg.value = res.message;
+        await refreshGenerations();
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message;
+        await refreshGenerations();
+    }
+}
+
 async function refreshGenerations(): Promise<void> {
     try {
         const res = await api.listMusicGenerations();
@@ -679,20 +692,22 @@ onBeforeUnmount(() => {
                 </div>
 
                 <label class="block">
-                    <span class="mb-1 block font-semibold text-slate-300">Judul Album</span>
+                    <span class="mb-1 block font-semibold text-slate-300">Judul Album (maks 200 karakter)</span>
                     <input
                         v-model="albumTitle"
                         type="text"
+                        maxlength="200"
                         placeholder="Contoh: Senja di Ujung Kota / Cahaya Hati Ramadhan"
                         class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100 focus:border-amber-400 focus:outline-none"
                     />
                 </label>
 
                 <label class="block">
-                    <span class="mb-1 block font-semibold text-slate-300">Ide / Konsep Cerita Album</span>
+                    <span class="mb-1 block font-semibold text-slate-300">Ide / Konsep Cerita Album (maks 5000 karakter)</span>
                     <textarea
                         v-model="albumIdea"
                         rows="3"
+                        maxlength="5000"
                         placeholder="Ceritakan perjalanan rasa, suasana, dan kisah berkesinambungan dari Track 1 sampai akhir..."
                         class="w-full rounded-xl border border-slate-700 bg-slate-950 p-3 text-slate-100 focus:border-amber-400 focus:outline-none"
                     />
@@ -700,10 +715,11 @@ onBeforeUnmount(() => {
 
                 <div class="grid grid-cols-2 gap-3">
                     <label class="block">
-                        <span class="mb-1 block font-semibold text-slate-300">Genre / Nuansa Musik</span>
+                        <span class="mb-1 block font-semibold text-slate-300">Genre / Nuansa Musik (maks 255)</span>
                         <input
                             v-model="albumGenre"
                             type="text"
+                            maxlength="255"
                             placeholder="Pop Balada / Lo-Fi / Religi"
                             class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
                         />
@@ -1013,17 +1029,27 @@ onBeforeUnmount(() => {
                                 </span>
                             </div>
                             <p v-if="g.styles" class="mt-1 text-[11px] text-slate-400">{{ g.styles }}</p>
-                            <p v-if="g.error_message" class="mt-1 text-rose-300">{{ g.error_message }}</p>
+                            <p v-if="g.error_message" class="mt-1 break-words text-rose-300">{{ g.error_message }}</p>
                             <p v-if="g.refunded_at" class="mt-1 text-emerald-300">✓ Kredit ({{ g.credit_cost }}) sudah dikembalikan otomatis.</p>
                         </div>
-                        <button
-                            v-if="!['submitting', 'pending', 'processing'].includes(g.status)"
-                            type="button"
-                            class="rounded-lg border border-rose-500/40 px-2.5 py-1 text-[11px] text-rose-300 hover:bg-rose-500/10"
-                            @click="handleDeleteGeneration(g.uuid)"
-                        >
-                            {{ g.status === 'queued' ? 'Batalkan & Refund' : 'Hapus' }}
-                        </button>
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <button
+                                v-if="g.status === 'downloading' || g.error_message"
+                                type="button"
+                                class="rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/20"
+                                @click="handleRetryGenerationDownload(g.uuid)"
+                            >
+                                ↻ Unduh Ulang
+                            </button>
+                            <button
+                                v-if="!['submitting', 'pending', 'processing'].includes(g.status)"
+                                type="button"
+                                class="rounded-lg border border-rose-500/40 px-2.5 py-1 text-[11px] text-rose-300 hover:bg-rose-500/10"
+                                @click="handleDeleteGeneration(g.uuid)"
+                            >
+                                {{ g.status === 'queued' ? 'Batalkan & Refund' : 'Hapus' }}
+                            </button>
+                        </div>
                     </div>
 
                     <div v-if="g.files.length > 0" class="mt-3 grid gap-2 sm:grid-cols-2">

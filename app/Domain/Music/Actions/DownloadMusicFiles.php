@@ -129,6 +129,12 @@ final class DownloadMusicFiles
             );
 
             $firstMusicFile ??= $musicFile;
+            if ($generation->album_track_id !== null && $firstMusicFile !== null) {
+                MusicAlbumTrack::query()
+                    ->whereKey($generation->album_track_id)
+                    ->whereNull('selected_music_file_id')
+                    ->update(['selected_music_file_id' => $firstMusicFile->id]);
+            }
             $downloadedCount++;
         }
 

@@ -67,7 +67,7 @@ final class MusicDispatcher
 
         $maxParallel = $this->settings->maxParallel();
         $activeCount = MusicGeneration::query()
-            ->whereIn('status', MusicGeneration::ACTIVE_MUGEN_STATUSES)
+            ->whereIn('status', MusicGeneration::IN_FLIGHT_SUBMIT_STATUSES)
             ->count();
 
         $slots = max(0, $maxParallel - $activeCount);
@@ -102,6 +102,29 @@ final class MusicDispatcher
 
         $count = 0;
         foreach ($stale as $gen) {
+            $firstReady = $gen->files()->whereNotNull('asset_id')->orderBy('variant')->first();
+            if ($firstReady !== null) {
+                $gen->forceFill([
+                    'status' => 'completed',
+                    'progress' => 100,
+                    'completed_at' => $gen->completed_at ?? now(),
+                    'error_message' => null,
+                ])->save();
+
+                if ($gen->album_track_id !== null) {
+                    $track = MusicAlbumTrack::query()->find($gen->album_track_id);
+                    if ($track !== null) {
+                        $track->forceFill([
+                            'selected_music_file_id' => $track->selected_music_file_id ?? $firstReady->id,
+                            'status' => 'music_ready',
+                        ])->save();
+                    }
+                }
+
+                $count++;
+                continue;
+            }
+
             $gen->forceFill([
                 'status' => 'failed',
                 'error_message' => "Proses MuGen melebihi batas waktu {$timeoutMinutes} menit. Kredit dikembalikan otomatis.",

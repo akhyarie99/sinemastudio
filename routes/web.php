@@ -357,6 +357,7 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
             ->middleware('throttle:generate')
             ->name('api.music.store');
         Route::get('/music/generations/{generation}', [MusicController::class, 'show'])->name('api.music.show');
+        Route::post('/music/generations/{generation}/retry-download', [MusicController::class, 'retryDownload'])->name('api.music.retry_download');
         Route::delete('/music/generations/{generation}', [MusicController::class, 'destroy'])->name('api.music.destroy');
         Route::post('/projects/{project}/music/suggest', [MusicController::class, 'suggestFromProject'])
             ->middleware('throttle:generate')

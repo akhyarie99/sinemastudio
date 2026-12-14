@@ -12,7 +12,7 @@ return [
         'poll_interval_seconds' => max(4, (int) env('MUGEN_POLL_INTERVAL', 8)),
         'timeout_minutes' => max(5, (int) env('MUGEN_TASK_TIMEOUT_MINUTES', 20)),
         'http_timeout_seconds' => 30,
-        'download_timeout_seconds' => 120,
+        'download_timeout_seconds' => (int) env('MUGEN_DOWNLOAD_TIMEOUT', 300),
         'file_retention_days' => 2,
     ],
 

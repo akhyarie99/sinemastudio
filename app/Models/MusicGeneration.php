@@ -41,7 +41,9 @@ class MusicGeneration extends Model
 
     public const TERMINAL_STATUSES = ['completed', 'failed', 'blocked', 'cancelled'];
 
-    public const ACTIVE_MUGEN_STATUSES = ['submitting', 'pending', 'processing'];
+    public const ACTIVE_MUGEN_STATUSES = ['submitting', 'pending', 'processing', 'downloading'];
+
+    public const IN_FLIGHT_SUBMIT_STATUSES = ['submitting', 'pending', 'processing'];
 
     protected $fillable = [
         'uuid',

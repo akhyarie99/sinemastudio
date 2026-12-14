@@ -800,6 +800,11 @@ export const api = {
         return data;
     },
 
+    async retryMusicDownload(uuid: string): Promise<{ generation: Record<string, unknown>; downloaded_count?: number; message: string }> {
+        const { data } = await http.post(`/api/music/generations/${uuid}/retry-download`);
+        return data;
+    },
+
     async suggestMusicFromProject(projectUuid: string): Promise<{
         suggestion: { title: string; mode: 'prompt'; prompt: string; styles: string; is_instrumental: boolean };
     }> {

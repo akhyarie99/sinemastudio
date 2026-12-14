@@ -22,7 +22,7 @@ class DispatchMugenTasksJob implements ShouldBeUniqueUntilProcessing, ShouldQueu
 
     public int $tries = 2;
 
-    public int $timeout = 180;
+    public int $timeout = 600;
 
     public int $uniqueFor = 5;
 

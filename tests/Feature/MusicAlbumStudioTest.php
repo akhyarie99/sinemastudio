@@ -390,3 +390,135 @@ it('downloads all completed music files as a ZIP archive and exposes drive backu
     $zipRes->assertOk();
     expect(strtolower((string) $zipRes->headers->get('content-type')))->toContain('zip');
 });
+
+it('retries stuck downloading MuGen tasks automatically, selects partial Varian 1 immediately, and supports user retry-download', function () {
+    $this->seed(DatabaseSeeder::class);
+    app(MusicSettingsService::class)->save([
+        'api_key' => 'mgkey_test_123456',
+        'base_url' => 'https://mugen.dinogreen.id',
+        'enabled' => true,
+        'paused' => false,
+    ]);
+
+    $user = User::factory()->create(['credit_balance' => 10]);
+    $other = User::factory()->create(['credit_balance' => 10]);
+
+    $album = MusicAlbum::query()->create([
+        'uuid' => (string) \Illuminate\Support\Str::uuid(),
+        'user_id' => $user->id,
+        'title' => 'Album Retry Download',
+        'theme_idea' => 'Menguji pemulihan unduhan varian MuGen yang terputus di tengah jalan.',
+        'genre' => 'Ambient',
+        'track_count' => 2,
+    ]);
+
+    $track = MusicAlbumTrack::query()->create([
+        'uuid' => (string) \Illuminate\Support\Str::uuid(),
+        'music_album_id' => $album->id,
+        'position' => 1,
+        'title' => 'Track Pertama',
+        'status' => 'music_generating',
+    ]);
+
+    // Simulate Varian #1 already saved as an asset while Varian #2 timed out and left generation in downloading (92%)
+    $asset1 = app(\App\Services\Studio\AssetService::class)->storeBytes(
+        user: $user,
+        bytes: str_repeat('ID3_VAR1_', 80),
+        kind: \App\Enums\AssetKind::Audio,
+        source: \App\Enums\AssetSource::Mugen,
+        mime: 'audio/mpeg',
+        extension: 'mp3',
+        durationMs: 180000,
+    );
+
+    $gen = MusicGeneration::query()->create([
+        'uuid' => (string) \Illuminate\Support\Str::uuid(),
+        'user_id' => $user->id,
+        'album_track_id' => $track->id,
+        'mode' => 'prompt',
+        'title' => 'Track Pertama',
+        'source' => 'album',
+        'status' => 'downloading',
+        'progress' => 92,
+        'mugen_task_id' => 'task_stuck_92',
+        'credit_cost' => 2,
+        'submitted_at' => now()->subMinutes(5),
+        'error_message' => 'Koneksi ke server download MuGen gagal: cURL error 28 timeout',
+    ]);
+
+    \App\Models\MusicFile::query()->create([
+        'uuid' => (string) \Illuminate\Support\Str::uuid(),
+        'music_generation_id' => $gen->id,
+        'asset_id' => $asset1->id,
+        'variant' => 1,
+        'mugen_file_id' => 'mgf_var_1',
+        'duration_seconds' => 180,
+    ]);
+
+    // Non-owner cannot trigger retry-download
+    $this->actingAs($other)
+        ->postJson("/api/music/generations/{$gen->uuid}/retry-download")
+        ->assertForbidden();
+
+    Http::fake([
+        'https://mugen.dinogreen.id/api/v1/tasks/task_stuck_92' => Http::response([
+            'status' => 'completed',
+            'files' => [
+                ['file_id' => 'mgf_var_1', 'duration_seconds' => 180],
+                ['file_id' => 'mgf_var_2', 'duration_seconds' => 185],
+            ],
+        ], 200),
+        'https://mugen.dinogreen.id/api/v1/download/mgf_var_2' => Http::response(str_repeat('ID3_VAR2_', 80), 200),
+    ]);
+
+    // Dispatcher tick must automatically pick up 'downloading' status and complete it
+    $stats = app(MusicDispatcher::class)->tick(dispatchNew: false);
+    expect($stats['polled'])->toBe(1)
+        ->and($stats['completed'])->toBe(1);
+
+    $gen->refresh();
+    $track->refresh();
+    expect($gen->status)->toBe('completed')
+        ->and($gen->progress)->toBe(100)
+        ->and($gen->error_message)->toBeNull()
+        ->and($gen->files()->count())->toBe(2)
+        ->and($track->selected_music_file_id)->not->toBeNull()
+        ->and($track->status)->toBe('music_ready');
+
+    // User endpoint retry-download also works cleanly
+    $this->actingAs($user)
+        ->postJson("/api/music/generations/{$gen->uuid}/retry-download")
+        ->assertOk()
+        ->assertJsonPath('downloaded_count', 2);
+});
+
+it('validates album genre and theme_idea cleanly with Indonesian messages instead of raw validation.max.string', function () {
+    $user = User::factory()->create(['credit_balance' => 10]);
+
+    // Accepts detailed style string (>80 chars, up to 255) cleanly
+    $longGenre = 'warm acoustic piano, gentle strings, heartfelt Indonesian pop ballad, emotional vocal, 76 bpm';
+    $this->actingAs($user)
+        ->postJson('/api/albums', [
+            'title' => 'Album Panjang Tapi Valid',
+            'theme_idea' => 'Kisah perjalanan sunyi melewati senja hingga fajar dengan alunan lembut.',
+            'genre' => $longGenre,
+            'track_count' => 3,
+            'auto_plan' => false,
+        ])
+        ->assertCreated()
+        ->assertJsonPath('album.genre', $longGenre);
+
+    // Rejecting >200 chars title returns Indonesian message instead of 'validation.max.string'
+    $failRes = $this->actingAs($user)
+        ->postJson('/api/albums', [
+            'title' => str_repeat('A', 205),
+            'theme_idea' => 'Tema yang cukup panjang dan valid.',
+            'track_count' => 3,
+            'auto_plan' => false,
+        ])
+        ->assertStatus(422);
+
+    $msg = (string) $failRes->json('message');
+    expect($msg)->not->toContain('validation.max.string')
+        ->and($msg)->toContain('maksimal 200 karakter');
+});

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Music;
 
 use App\Domain\Music\Actions\CreateMusicGeneration;
+use App\Domain\Music\Actions\DownloadMusicFiles;
 use App\Domain\Music\Actions\RefundMusicGeneration;
 use App\Domain\Music\Album\AlbumPlannerService;
 use App\Domain\Music\Moderation\MusicPromptFilter;
@@ -44,6 +45,7 @@ final class MusicController extends Controller
         private readonly MusicPromptFilter $promptFilter,
         private readonly MugenClient $mugenClient,
         private readonly CreateMusicGeneration $createGeneration,
+        private readonly DownloadMusicFiles $downloader,
         private readonly RefundMusicGeneration $refundAction,
         private readonly AlbumPlannerService $albumPlanner,
         private readonly AssetService $assetService,
@@ -222,6 +224,29 @@ final class MusicController extends Controller
         return response()->json([
             'generation' => $this->serializeGeneration($generation),
         ]);
+    }
+
+    public function retryDownload(MusicGeneration $generation): JsonResponse
+    {
+        Gate::authorize('update', $generation);
+
+        try {
+            $count = $this->downloader->handle($generation);
+            $fresh = $generation->fresh('files.asset') ?? $generation;
+
+            return response()->json([
+                'generation' => $this->serializeGeneration($fresh),
+                'downloaded_count' => $count,
+                'message' => "{$count} variasi audio berhasil diunduh dari MuGen.",
+            ]);
+        } catch (MugenApiException $e) {
+            $fresh = $generation->fresh('files.asset') ?? $generation;
+
+            return response()->json([
+                'generation' => $this->serializeGeneration($fresh),
+                'message' => 'Gagal mengunduh ulang dari MuGen: '.$e->getMessage(),
+            ], max(400, min(599, $e->statusCode ?: 502)));
+        }
     }
 
     public function destroy(MusicGeneration $generation): JsonResponse
