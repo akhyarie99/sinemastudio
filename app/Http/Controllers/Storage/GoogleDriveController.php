@@ -81,13 +81,17 @@ final class GoogleDriveController extends Controller
             return redirect('/projects')->with('error', 'Google tidak mengirim refresh token. Coba hubungkan ulang dan centang izin Drive.');
         }
 
+        $newEmail = trim((string) ($googleUser->getEmail() ?: $user->email));
+        $accountChanged = $existing !== null && strtolower((string) $existing->drive_email) !== strtolower($newEmail);
+
         $conn = UserDriveConnection::query()->updateOrCreate(
             ['user_id' => $user->id],
             [
-                'drive_email' => $googleUser->getEmail() ?: $user->email,
+                'drive_email' => $newEmail,
                 'refresh_token_encrypted' => Crypt::encryptString($refreshToken),
                 'access_token_encrypted' => $accessToken !== '' ? Crypt::encryptString($accessToken) : null,
                 'token_expires_at' => $accessToken !== '' ? now()->addSeconds(max(60, (int) ($googleUser->expiresIn ?? 3600))) : null,
+                'folder_id' => $accountChanged ? null : $existing?->folder_id,
                 'auto_backup' => true,
                 'retention_days' => $existing !== null ? $existing->retention_days : (int) config('studio.storage.drive_retention_days', 60),
                 'last_error' => null,

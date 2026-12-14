@@ -273,6 +273,13 @@ async function handleRestoreProjectArchive(assetUuid: string): Promise<void> {
                         >
                             🧹 Bersihkan File Lama VPS
                         </button>
+                        <a
+                            v-if="drive_oauth_ready !== false"
+                            href="/auth/google-drive/redirect"
+                            class="rounded-lg border border-amber-400/50 bg-amber-400/10 px-3 py-1.5 font-semibold text-amber-300 hover:bg-amber-400/20"
+                        >
+                            🔄 Ganti Akun Drive
+                        </a>
                         <button
                             type="button"
                             :disabled="driveBusy"
