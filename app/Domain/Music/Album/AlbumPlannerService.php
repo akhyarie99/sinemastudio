@@ -431,4 +431,198 @@ final class AlbumPlannerService
             ];
         }
     }
+
+    public function generateAlbumSeo(User $user, MusicAlbum $album): MusicAlbum
+    {
+        $album->loadMissing('tracks');
+        $lang = Language::query()->where('code', $album->language_code)->first();
+        $langName = $lang !== null ? $lang->name : 'Bahasa Indonesia';
+        $trackLines = $album->tracks
+            ->map(fn (MusicAlbumTrack $t): string => "{$t->position}. {$t->title} ({$t->styles})")
+            ->implode("\n");
+
+        $context = implode("\n", array_filter([
+            "Jenis: Full Music Album Compilation ({$album->tracks->count()} tracks)",
+            "Judul Album: {$album->title}",
+            "Genre / Mood: {$album->genre}",
+            "Bahasa Target Penonton: {$langName}",
+            "Konsep / Cerita Album: {$album->theme_idea}",
+            $trackLines !== '' ? "Daftar Track:\n{$trackLines}" : null,
+            $album->character_lock_summary ? "Konsep Visual Utama: {$album->character_lock_summary}" : null,
+        ]));
+
+        $seo = $this->generateYoutubeSeoJson(
+            $user,
+            "Full Album: {$album->title}",
+            $context,
+            $album->aspect_ratio ?: '16:9',
+            $langName,
+        );
+
+        $album->forceFill(['seo_package' => $seo])->save();
+
+        return $album->fresh(['compiledAsset', 'thumbnailAsset', 'tracks']) ?? $album;
+    }
+
+    public function generateTrackSeo(User $user, MusicAlbum $album, MusicAlbumTrack $track): MusicAlbumTrack
+    {
+        $lang = Language::query()->where('code', $album->language_code)->first();
+        $langName = $lang !== null ? $lang->name : 'Bahasa Indonesia';
+        $firstShot = is_array($track->video_clips[0] ?? null) ? ($track->video_clips[0]['visual_prompt'] ?? '') : '';
+
+        $context = implode("\n", array_filter([
+            "Jenis: Single Music Video Track (#{$track->position} dari Album {$album->title})",
+            "Judul Lagu: {$track->title}",
+            "Genre / Tag MuGen: {$track->styles}",
+            "Bahasa Target Penonton: {$langName}",
+            $track->mugen_prompt ? "Konsep Lagu: {$track->mugen_prompt}" : null,
+            $track->lyrics ? 'Cuplikan Lirik: '.mb_substr($track->lyrics, 0, 350) : null,
+            $firstShot !== '' ? "Konsep Visual Shot: {$firstShot}" : null,
+        ]));
+
+        $seo = $this->generateYoutubeSeoJson(
+            $user,
+            "Single MV: {$track->title}",
+            $context,
+            $album->aspect_ratio ?: '16:9',
+            $langName,
+        );
+
+        $track->forceFill(['seo_package' => $seo])->save();
+
+        return $track->fresh(['thumbnailAsset']) ?? $track;
+    }
+
+    public function generateAlbumThumbnail(User $user, MusicAlbum $album, ?string $customPrompt = null): Asset
+    {
+        $seoPrompt = is_array($album->seo_package ?? null) ? trim((string) ($album->seo_package['thumbnail_prompt'] ?? '')) : '';
+        $prompt = trim((string) ($customPrompt ?? ''))
+            ?: $seoPrompt
+            ?: implode('. ', array_filter([
+                trim((string) ($album->character_lock_summary ?? '')),
+                "High-contrast cinematic YouTube music album cover illustration for '{$album->title}' ({$album->genre})",
+                trim((string) $album->theme_idea),
+                'Rich atmospheric lighting, focal composition with clear visual space, ultra detailed 8k digital artwork, no text, no watermarks',
+            ]));
+
+        $asset = $this->renderCoverAsset($user, $prompt, $album->aspect_ratio ?: '16:9', [
+            'album_uuid' => $album->uuid,
+            'role' => 'album_thumbnail',
+        ]);
+
+        $album->forceFill(['thumbnail_asset_id' => $asset->id])->save();
+
+        return $asset;
+    }
+
+    public function generateTrackThumbnail(User $user, MusicAlbum $album, MusicAlbumTrack $track, ?string $customPrompt = null): Asset
+    {
+        $seoPrompt = is_array($track->seo_package ?? null) ? trim((string) ($track->seo_package['thumbnail_prompt'] ?? '')) : '';
+        $firstShot = is_array($track->video_clips[0] ?? null) ? trim((string) ($track->video_clips[0]['visual_prompt'] ?? '')) : '';
+
+        $prompt = trim((string) ($customPrompt ?? ''))
+            ?: $seoPrompt
+            ?: implode('. ', array_filter([
+                $firstShot ?: trim((string) ($album->character_lock_summary ?? '')),
+                "Cinematic YouTube music video thumbnail artwork for song '{$track->title}' ({$track->styles})",
+                'Dramatic moody lighting, ultra sharp 8k visual cover art, no text, no logos',
+            ]));
+
+        $asset = $this->renderCoverAsset($user, $prompt, $album->aspect_ratio ?: '16:9', [
+            'album_uuid' => $album->uuid,
+            'track_uuid' => $track->uuid,
+            'role' => 'track_thumbnail',
+        ]);
+
+        $track->forceFill(['thumbnail_asset_id' => $asset->id])->save();
+
+        return $asset;
+    }
+
+    /**
+     * @return array{titles: list<string>, description: string, tags: list<string>, hashtags: list<string>, thumbnail_prompt: string}
+     */
+    private function generateYoutubeSeoJson(
+        User $user,
+        string $subject,
+        string $context,
+        string $aspect,
+        string $langName,
+    ): array {
+        $system = "Kamu adalah pakar SEO YouTube & Music Marketing untuk channel musik/relaksasi/cerita lagu. Bahasa output judul, deskripsi, dan sebagian tag harus sesuai {$langName} (campur istilah pencarian musik global berbahasa Inggris bila relevan agar jangkauan luas). Buat: "
+            .'1) `titles`: 3 judul YouTube menarik & clickable (maks 80 karakter per judul); '
+            .'2) `description`: deskripsi YouTube natural ~100–140 kata lengkap dengan ajakan like, komentar, & subscribe; '
+            .'3) `tags`: 12–16 keyword tag pencarian YouTube (frasa ringkas tanpa tanda #); '
+            .'4) `hashtags`: 6–8 hashtag diawali tanda #; '
+            .'5) `thumbnail_prompt`: 1 prompt visual berbahasa Inggris yang detail & estetik untuk gambar cover thumbnail (tanpa tulisan/teks di gambar, no text, high contrast).';
+
+        $schema = [
+            'type' => 'object',
+            'required' => ['titles', 'description', 'tags', 'hashtags', 'thumbnail_prompt'],
+            'properties' => [
+                'titles' => ['type' => 'array', 'minItems' => 3, 'maxItems' => 3, 'items' => ['type' => 'string']],
+                'description' => ['type' => 'string'],
+                'tags' => ['type' => 'array', 'items' => ['type' => 'string']],
+                'hashtags' => ['type' => 'array', 'items' => ['type' => 'string']],
+                'thumbnail_prompt' => ['type' => 'string'],
+            ],
+        ];
+
+        $res = $this->keyPool->runWithRotation(
+            $user,
+            ApiKeyProvider::Gemini,
+            fn (UserApiKey $key): array => $this->textProvider->generateJson(
+                $system,
+                "Target: {$subject}\nRasio Video: {$aspect}\n\n{$context}",
+                $schema,
+                $key,
+            ),
+        );
+
+        $titles = array_values(array_filter(array_map(
+            fn ($v): string => mb_substr(trim((string) $v), 0, 100),
+            is_array($res['titles'] ?? null) ? $res['titles'] : [],
+        )));
+        $tags = array_values(array_filter(array_map(
+            fn ($v): string => ltrim(trim((string) $v), '#'),
+            is_array($res['tags'] ?? null) ? $res['tags'] : [],
+        )));
+        $hashtags = array_values(array_filter(array_map(function ($v): string {
+            $clean = preg_replace('/\s+/', '', trim((string) $v)) ?? '';
+
+            return $clean === '' ? '' : (str_starts_with($clean, '#') ? $clean : "#{$clean}");
+        }, is_array($res['hashtags'] ?? null) ? $res['hashtags'] : [])));
+
+        return [
+            'titles' => $titles !== [] ? array_slice($titles, 0, 3) : [$subject],
+            'description' => trim((string) ($res['description'] ?? $context)),
+            'tags' => array_slice($tags, 0, 18),
+            'hashtags' => array_slice($hashtags, 0, 10),
+            'thumbnail_prompt' => trim((string) ($res['thumbnail_prompt'] ?? "Cinematic YouTube album cover artwork for {$subject}, atmospheric lighting, 8k, no text")),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $meta
+     */
+    private function renderCoverAsset(User $user, string $prompt, string $aspect, array $meta): Asset
+    {
+        $imgResult = $this->keyPool->runWithRotation(
+            $user,
+            ApiKeyProvider::Cloudflare,
+            fn (UserApiKey $key) => $this->imageProvider->generate($prompt, $aspect, null, $key),
+        );
+
+        return $this->assetService->storeBytes(
+            user: $user,
+            bytes: $imgResult->bytes,
+            kind: AssetKind::Image,
+            source: AssetSource::Cloudflare,
+            mime: $imgResult->mime,
+            extension: $imgResult->extension,
+            width: $imgResult->width,
+            height: $imgResult->height,
+            meta: $meta,
+        );
+    }
 }

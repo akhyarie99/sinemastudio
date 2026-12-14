@@ -655,3 +655,87 @@ it('supports 8 shots per track, renders smooth anti-jitter Ken Burns + xfade MP4
         ->and($renderRes->json('album.tracks.0.selected_audio_asset_uuid'))->not->toBeNull()
         ->and($renderRes->json('album.tracks.0.first_visual_asset_uuid'))->not->toBeNull();
 });
+
+it('generates YouTube SEO titles/description/tags and Cloudflare thumbnails for both Full Album and Single MV tracks', function () {
+    $this->seed(DatabaseSeeder::class);
+
+    $owner = User::factory()->create(['credit_balance' => 10]);
+    $other = User::factory()->create(['credit_balance' => 10]);
+
+    $im = imagecreatetruecolor(64, 64);
+    ob_start();
+    imagepng($im);
+    $pngBytes = (string) ob_get_clean();
+    imagedestroy($im);
+
+    Http::fake([
+        'https://generativelanguage.googleapis.com/v1beta/models?*' => Http::response(['models' => []], 200),
+        'https://generativelanguage.googleapis.com/v1beta/models/*:generateContent*' => Http::response([
+            'candidates' => [[
+                'content' => ['parts' => [[
+                    'text' => json_encode([
+                        'titles' => [
+                            'Raindrop Rhythm — Lo-Fi Study & Chill Beats Album',
+                            '20 Menit Musik Hujan Lo-Fi Untuk Fokus Belajar & Kerja',
+                            'Cozy Rainy Cafe Lofi Beats — Full Album Mix',
+                        ],
+                        'description' => 'Nikmati alunan lo-fi hangat ditemani rintik hujan untuk menemani belajar, bekerja, atau bersantai. Jangan lupa like & subscribe!',
+                        'tags' => ['lofi', 'study beats', 'rainy day music', 'chillhop', 'musik belajar'],
+                        'hashtags' => ['#LofiBeats', '#StudyMusic', '#Chillhop'],
+                        'thumbnail_prompt' => 'Cozy anime illustrator in beige sweater looking at rainy city window, warm cafe lights, 8k',
+                    ]),
+                ]]],
+            ]],
+        ], 200),
+        'https://api.cloudflare.com/client/v4/accounts/*/ai/run/*' => Http::response([
+            'success' => true,
+            'result' => ['image' => base64_encode($pngBytes)],
+        ], 200),
+    ]);
+
+    app(ApiKeyService::class)->store($owner, ApiKeyProvider::Gemini, ['api_key' => 'AIzaAlbumSeoGeminiKey001']);
+    app(ApiKeyService::class)->store($owner, ApiKeyProvider::Cloudflare, [
+        'account_id' => '1234567890abcdef1234567890abcdef',
+        'api_token' => 'cfut_album_seo_token_1234',
+    ]);
+
+    $album = MusicAlbum::query()->create([
+        'uuid' => (string) \Illuminate\Support\Str::uuid(),
+        'user_id' => $owner->id,
+        'title' => 'Rainy Cafe Sessions',
+        'theme_idea' => 'Lo-fi chill beats in a cozy rainy cafe.',
+        'genre' => 'Lo-Fi Chillhop',
+        'language_code' => 'id',
+        'aspect_ratio' => '16:9',
+        'track_count' => 2,
+    ]);
+
+    $track = MusicAlbumTrack::query()->create([
+        'uuid' => (string) \Illuminate\Support\Str::uuid(),
+        'music_album_id' => $album->id,
+        'position' => 1,
+        'title' => 'Raindrop Rhythm',
+        'styles' => 'lofi hip hop, vinyl crackle, mellow piano',
+        'status' => 'planned',
+    ]);
+
+    // Cross-user isolation
+    $this->actingAs($other)->postJson("/api/albums/{$album->uuid}/seo")->assertForbidden();
+    $this->actingAs($other)->postJson("/api/album-tracks/{$track->uuid}/thumbnail")->assertForbidden();
+
+    // Album SEO + Album Thumbnail
+    $seoRes = $this->actingAs($owner)->postJson("/api/albums/{$album->uuid}/seo")->assertOk();
+    expect($seoRes->json('album.seo_package.titles'))->toHaveCount(3)
+        ->and($seoRes->json('album.seo_package.tags'))->toContain('lofi')
+        ->and($seoRes->json('album.seo_package.hashtags'))->toContain('#LofiBeats');
+
+    $thumbRes = $this->actingAs($owner)->postJson("/api/albums/{$album->uuid}/thumbnail")->assertOk();
+    expect($thumbRes->json('album.thumbnail_url'))->not->toBeNull();
+
+    // Single Track SEO + Thumbnail
+    $tSeoRes = $this->actingAs($owner)->postJson("/api/album-tracks/{$track->uuid}/seo")->assertOk();
+    expect($tSeoRes->json('album.tracks.0.seo_package.titles'))->toHaveCount(3);
+
+    $tThumbRes = $this->actingAs($owner)->postJson("/api/album-tracks/{$track->uuid}/thumbnail")->assertOk();
+    expect($tThumbRes->json('album.tracks.0.thumbnail_url'))->not->toBeNull();
+});

@@ -157,6 +157,90 @@ final class MusicAlbumController extends Controller
         }
     }
 
+    public function generateAlbumSeo(Request $request, MusicAlbum $album): JsonResponse
+    {
+        Gate::authorize('update', $album);
+
+        /** @var User $user */
+        $user = $request->user();
+
+        try {
+            $updated = $this->albumPlanner->generateAlbumSeo($user, $album);
+
+            return response()->json([
+                'album' => $this->serializeAlbum($updated),
+                'message' => 'Paket SEO YouTube Album (Judul, Deskripsi, Tag & Prompt Thumbnail) siap!',
+            ]);
+        } catch (Throwable $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function generateAlbumThumbnail(Request $request, MusicAlbum $album): JsonResponse
+    {
+        Gate::authorize('update', $album);
+
+        $validated = $request->validate([
+            'prompt' => ['nullable', 'string', 'max:1500'],
+        ]);
+
+        /** @var User $user */
+        $user = $request->user();
+
+        try {
+            $this->albumPlanner->generateAlbumThumbnail($user, $album, $validated['prompt'] ?? null);
+
+            return response()->json([
+                'album' => $this->serializeAlbum($album->fresh() ?? $album),
+                'message' => 'Thumbnail Cover Album berhasil dibuat (Gratis via Cloudflare)!',
+            ]);
+        } catch (Throwable $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function generateTrackSeo(Request $request, MusicAlbumTrack $track): JsonResponse
+    {
+        Gate::authorize('update', $track->album);
+
+        /** @var User $user */
+        $user = $request->user();
+
+        try {
+            $this->albumPlanner->generateTrackSeo($user, $track->album, $track);
+
+            return response()->json([
+                'album' => $this->serializeAlbum($track->album->fresh() ?? $track->album),
+                'message' => "Paket SEO YouTube untuk Single MV #{$track->position} siap!",
+            ]);
+        } catch (Throwable $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+    }
+
+    public function generateTrackThumbnail(Request $request, MusicAlbumTrack $track): JsonResponse
+    {
+        Gate::authorize('update', $track->album);
+
+        $validated = $request->validate([
+            'prompt' => ['nullable', 'string', 'max:1500'],
+        ]);
+
+        /** @var User $user */
+        $user = $request->user();
+
+        try {
+            $this->albumPlanner->generateTrackThumbnail($user, $track->album, $track, $validated['prompt'] ?? null);
+
+            return response()->json([
+                'album' => $this->serializeAlbum($track->album->fresh() ?? $track->album),
+                'message' => "Thumbnail Single MV #{$track->position} berhasil dibuat!",
+            ]);
+        } catch (Throwable $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+    }
+
     public function updateTrack(Request $request, MusicAlbumTrack $track): JsonResponse
     {
         Gate::authorize('update', $track->album);
@@ -473,8 +557,10 @@ final class MusicAlbumController extends Controller
     {
         $album->load([
             'compiledAsset',
+            'thumbnailAsset',
             'tracks.selectedMusicFile.asset',
             'tracks.renderedClipAsset',
+            'tracks.thumbnailAsset',
             'tracks.generations.files.asset',
         ]);
 
@@ -494,6 +580,8 @@ final class MusicAlbumController extends Controller
             'error_message' => $album->error_message,
             'compiled_url' => $album->compiledAsset ? $this->assetService->signedUrl($album->compiledAsset) : null,
             'compiled_chapters' => $album->compiled_chapters ?? [],
+            'seo_package' => $album->seo_package,
+            'thumbnail_url' => $album->thumbnailAsset ? $this->assetService->signedUrl($album->thumbnailAsset) : null,
             'tracks' => $album->tracks->map(function (MusicAlbumTrack $t): array {
                 $firstVisualAssetUuid = null;
                 $clips = is_array($t->video_clips) ? $t->video_clips : [];
@@ -539,6 +627,10 @@ final class MusicAlbumController extends Controller
                     'first_visual_asset_uuid' => $firstVisualAssetUuid,
                     'rendered_mv_url' => $t->renderedClipAsset
                         ? $this->assetService->signedUrl($t->renderedClipAsset)
+                        : null,
+                    'seo_package' => $t->seo_package,
+                    'thumbnail_url' => $t->thumbnailAsset
+                        ? $this->assetService->signedUrl($t->thumbnailAsset)
                         : null,
                     'video_clips' => $normalizedClips,
                     'generations' => $t->generations->map(fn (MusicGeneration $g): array => [

@@ -376,6 +376,12 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
         Route::post('/albums/{album}/plan', [MusicAlbumController::class, 'generatePlan'])
             ->middleware('throttle:generate')
             ->name('api.albums.plan');
+        Route::post('/albums/{album}/seo', [MusicAlbumController::class, 'generateAlbumSeo'])
+            ->middleware('throttle:generate')
+            ->name('api.albums.seo');
+        Route::post('/albums/{album}/thumbnail', [MusicAlbumController::class, 'generateAlbumThumbnail'])
+            ->middleware('throttle:generate')
+            ->name('api.albums.thumbnail');
         Route::post('/albums/{album}/generate-all-music', [MusicAlbumController::class, 'generateAllTracksMusic'])
             ->middleware('throttle:generate')
             ->name('api.albums.generate_all_music');
@@ -384,6 +390,12 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
         Route::delete('/albums/{album}', [MusicAlbumController::class, 'destroy'])->name('api.albums.destroy');
 
         Route::patch('/album-tracks/{track}', [MusicAlbumController::class, 'updateTrack'])->name('api.album_tracks.update');
+        Route::post('/album-tracks/{track}/seo', [MusicAlbumController::class, 'generateTrackSeo'])
+            ->middleware('throttle:generate')
+            ->name('api.album_tracks.seo');
+        Route::post('/album-tracks/{track}/thumbnail', [MusicAlbumController::class, 'generateTrackThumbnail'])
+            ->middleware('throttle:generate')
+            ->name('api.album_tracks.thumbnail');
         Route::post('/album-tracks/{track}/generate-music', [MusicAlbumController::class, 'generateTrackMusic'])
             ->middleware('throttle:generate')
             ->name('api.album_tracks.generate_music');

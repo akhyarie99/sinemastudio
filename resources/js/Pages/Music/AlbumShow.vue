@@ -43,6 +43,8 @@ interface TrackItem {
     first_visual_asset_uuid?: string | null;
     rendered_mv_url: string | null;
     video_clips: TrackShot[];
+    seo_package?: SeoPackage | null;
+    thumbnail_url?: string | null;
     generations: Array<{
         uuid: string;
         status: string;
@@ -50,6 +52,14 @@ interface TrackItem {
         error_message: string | null;
         files: TrackMusicFile[];
     }>;
+}
+
+interface SeoPackage {
+    titles: string[];
+    description: string;
+    tags: string[];
+    hashtags: string[];
+    thumbnail_prompt: string;
 }
 
 interface ChapterItem {
@@ -73,6 +83,8 @@ interface AlbumData {
     error_message: string | null;
     compiled_url: string | null;
     compiled_chapters: ChapterItem[];
+    seo_package?: SeoPackage | null;
+    thumbnail_url?: string | null;
     tracks: TrackItem[];
 }
 
@@ -88,6 +100,7 @@ const noticeMsg = ref<string | null>(null);
 const errorMsg = ref<string | null>(null);
 const busyAction = ref<string | null>(null);
 const copiedChapters = ref(false);
+const copiedKey = ref<string | null>(null);
 const selectedShotsPerTrack = ref<number>(props.album.shots_per_track || 4);
 
 const hasActiveTasks = computed(() =>
@@ -344,6 +357,94 @@ async function copyChapters(): Promise<void> {
     setTimeout(() => (copiedChapters.value = false), 2000);
 }
 
+async function copySeoText(key: string, text: string): Promise<void> {
+    if (!text) return;
+    await navigator.clipboard.writeText(text);
+    copiedKey.value = key;
+    setTimeout(() => {
+        if (copiedKey.value === key) copiedKey.value = null;
+    }, 2000);
+}
+
+function buildAlbumYoutubeDescription(seo: SeoPackage): string {
+    const parts = [seo.description.trim()];
+    if (youtubeChaptersText.value) {
+        parts.push(`⏱️ TRACKLIST / CHAPTERS:\n${youtubeChaptersText.value}`);
+    }
+    if (seo.hashtags?.length) {
+        parts.push(seo.hashtags.join(' '));
+    }
+    return parts.filter(Boolean).join('\n\n');
+}
+
+function buildTrackYoutubeDescription(seo: SeoPackage): string {
+    const parts = [seo.description.trim()];
+    if (seo.hashtags?.length) {
+        parts.push(seo.hashtags.join(' '));
+    }
+    return parts.filter(Boolean).join('\n\n');
+}
+
+async function handleGenerateAlbumSeo(): Promise<void> {
+    busyAction.value = 'album_seo';
+    errorMsg.value = null;
+    noticeMsg.value = null;
+    try {
+        const res = await api.generateAlbumSeo(album.value.uuid);
+        album.value = res.album as unknown as AlbumData;
+        noticeMsg.value = res.message;
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message;
+    } finally {
+        busyAction.value = null;
+    }
+}
+
+async function handleGenerateAlbumThumbnail(): Promise<void> {
+    busyAction.value = 'album_thumb';
+    errorMsg.value = null;
+    noticeMsg.value = null;
+    try {
+        const res = await api.generateAlbumThumbnail(album.value.uuid);
+        album.value = res.album as unknown as AlbumData;
+        noticeMsg.value = res.message;
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message;
+    } finally {
+        busyAction.value = null;
+    }
+}
+
+async function handleGenerateTrackSeo(track: TrackItem): Promise<void> {
+    busyAction.value = `tseo_${track.uuid}`;
+    errorMsg.value = null;
+    noticeMsg.value = null;
+    try {
+        const res = await api.generateTrackSeo(track.uuid);
+        album.value = res.album as unknown as AlbumData;
+        noticeMsg.value = res.message;
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message;
+    } finally {
+        busyAction.value = null;
+    }
+}
+
+async function handleGenerateTrackThumbnail(track: TrackItem): Promise<void> {
+    busyAction.value = `tthumb_${track.uuid}`;
+    errorMsg.value = null;
+    noticeMsg.value = null;
+    try {
+        const res = await api.generateTrackThumbnail(track.uuid);
+        album.value = res.album as unknown as AlbumData;
+        noticeMsg.value = res.message;
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message;
+    } finally {
+        busyAction.value = null;
+    }
+}
+
 onMounted(() => {
     if (hasActiveTasks.value) {
         ensurePolling();
@@ -454,6 +555,123 @@ onBeforeUnmount(() => {
                     </button>
                 </div>
                 <pre class="max-h-60 overflow-auto rounded-xl border border-slate-800 bg-slate-950 p-3 font-mono text-[11px] text-slate-300">{{ youtubeChaptersText }}</pre>
+            </div>
+        </section>
+
+        <!-- PAKET UPLOAD YOUTUBE ALBUM (THUMBNAIL + JUDUL + DESKRIPSI + TAG) -->
+        <section class="mb-6 rounded-2xl border border-amber-400/25 bg-slate-900/75 p-5 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h2 class="text-sm font-bold text-amber-300">📦 Paket Upload YouTube Album (Thumbnail + Judul + Deskripsi + Tag)</h2>
+                    <p class="mt-0.5 text-[11px] text-slate-400">
+                        Siapkan cover thumbnail dan teks SEO siap tempel untuk video 1 Album Utuh di YouTube Studio.
+                    </p>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    <button
+                        type="button"
+                        :disabled="busyAction === 'album_seo'"
+                        class="rounded-xl border border-amber-400/40 bg-amber-400/15 px-3 py-1.5 font-semibold text-amber-200 hover:bg-amber-400/25 disabled:opacity-50"
+                        @click="handleGenerateAlbumSeo"
+                    >
+                        {{ busyAction === 'album_seo' ? 'Menyusun SEO...' : '✨ Buat Judul, Deskripsi & Tag SEO' }}
+                    </button>
+                    <button
+                        type="button"
+                        :disabled="busyAction === 'album_thumb'"
+                        class="rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 py-1.5 font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-50"
+                        @click="handleGenerateAlbumThumbnail"
+                    >
+                        {{ busyAction === 'album_thumb' ? 'Membuat Thumbnail...' : '🖼️ Buat Thumbnail Album (Cloudflare)' }}
+                    </button>
+                </div>
+            </div>
+
+            <div v-if="album.thumbnail_url || album.seo_package" class="mt-4 grid gap-4 lg:grid-cols-12">
+                <div class="space-y-2 lg:col-span-4">
+                    <div class="overflow-hidden rounded-xl border border-slate-800 bg-slate-950">
+                        <img
+                            v-if="album.thumbnail_url"
+                            :src="album.thumbnail_url"
+                            :alt="album.title"
+                            class="aspect-video w-full object-cover"
+                        />
+                        <div v-else class="flex aspect-video items-center justify-center px-4 text-center text-[11px] text-slate-500">
+                            Klik "Buat Thumbnail Album" untuk membuat cover via Cloudflare AI (0 kredit).
+                        </div>
+                    </div>
+                    <div class="flex flex-wrap gap-2">
+                        <button
+                            v-if="album.thumbnail_url"
+                            type="button"
+                            class="flex-1 rounded-lg bg-sky-400 px-3 py-1.5 font-bold text-slate-950 hover:bg-sky-300"
+                            @click="downloadFileFromUrl(album.thumbnail_url!, safeFilename(album.title + '_thumbnail', 'png'))"
+                        >
+                            ⬇️ Unduh Thumbnail (.PNG)
+                        </button>
+                    </div>
+                    <div v-if="album.seo_package?.thumbnail_prompt" class="rounded-lg border border-slate-800 bg-slate-950/70 p-2.5">
+                        <div class="mb-1 flex items-center justify-between text-[10px] font-semibold text-slate-400">
+                            <span>Prompt Thumbnail</span>
+                            <button
+                                type="button"
+                                class="text-amber-300 hover:underline"
+                                @click="copySeoText('alb_tp', album.seo_package!.thumbnail_prompt)"
+                            >
+                                {{ copiedKey === 'alb_tp' ? 'Tersalin ✓' : '📋 Copy' }}
+                            </button>
+                        </div>
+                        <p class="text-[11px] text-slate-300">{{ album.seo_package.thumbnail_prompt }}</p>
+                    </div>
+                </div>
+
+                <div v-if="album.seo_package" class="space-y-3 lg:col-span-8">
+                    <div class="space-y-1.5">
+                        <span class="block text-[11px] font-semibold text-slate-300">Pilihan Judul YouTube (Klik Copy):</span>
+                        <div
+                            v-for="(ttl, idx) in album.seo_package.titles"
+                            :key="idx"
+                            class="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950 px-3 py-1.5"
+                        >
+                            <span class="text-slate-100">{{ ttl }}</span>
+                            <button
+                                type="button"
+                                class="shrink-0 rounded border border-slate-700 px-2 py-0.5 text-[10px] text-amber-300 hover:border-amber-400"
+                                @click="copySeoText(`alb_t_${idx}`, ttl)"
+                            >
+                                {{ copiedKey === `alb_t_${idx}` ? 'Tersalin ✓' : '📋 Copy' }}
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="rounded-xl border border-slate-800 bg-slate-950 p-3">
+                        <div class="mb-1.5 flex items-center justify-between">
+                            <span class="text-[11px] font-semibold text-slate-300">Deskripsi Siap Tempel {{ youtubeChaptersText ? '(+ Chapter Otomatis)' : '' }}</span>
+                            <button
+                                type="button"
+                                class="rounded border border-slate-700 px-2 py-0.5 text-[10px] text-amber-300 hover:border-amber-400"
+                                @click="copySeoText('alb_desc', buildAlbumYoutubeDescription(album.seo_package!))"
+                            >
+                                {{ copiedKey === 'alb_desc' ? 'Tersalin ✓' : '📋 Copy Deskripsi' }}
+                            </button>
+                        </div>
+                        <pre class="max-h-36 overflow-auto whitespace-pre-wrap font-sans text-[11px] text-slate-300">{{ buildAlbumYoutubeDescription(album.seo_package) }}</pre>
+                    </div>
+
+                    <div class="rounded-xl border border-slate-800 bg-slate-950 p-3">
+                        <div class="mb-1.5 flex items-center justify-between">
+                            <span class="text-[11px] font-semibold text-slate-300">Tag YouTube (Paste ke kotak Tag)</span>
+                            <button
+                                type="button"
+                                class="rounded border border-slate-700 px-2 py-0.5 text-[10px] text-amber-300 hover:border-amber-400"
+                                @click="copySeoText('alb_tags', album.seo_package!.tags.join(', '))"
+                            >
+                                {{ copiedKey === 'alb_tags' ? 'Tersalin ✓' : '📋 Copy Semua Tag' }}
+                            </button>
+                        </div>
+                        <p class="text-[11px] text-slate-300">{{ album.seo_package.tags.join(', ') }}</p>
+                    </div>
+                </div>
             </div>
         </section>
 
@@ -637,6 +855,78 @@ onBeforeUnmount(() => {
                                 <img v-else-if="shot.image_url" :src="shot.image_url" alt="" class="h-28 w-full rounded-lg object-cover" />
                                 <p v-if="shot.lyric_cue" class="text-[11px] italic text-sky-300">“{{ shot.lyric_cue }}”</p>
                                 <p class="line-clamp-3 text-[11px] text-slate-400">{{ shot.visual_prompt }}</p>
+                            </div>
+                        </div>
+
+                        <!-- SEO & Thumbnail Single MV Track -->
+                        <div class="space-y-2.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <span class="font-bold text-slate-200">📺 SEO &amp; Thumbnail Single MV #{{ track.position }}</span>
+                                <div class="flex flex-wrap gap-1.5">
+                                    <button
+                                        type="button"
+                                        :disabled="busyAction === `tseo_${track.uuid}`"
+                                        class="rounded-lg border border-amber-400/40 bg-amber-400/10 px-2.5 py-1 text-[11px] font-semibold text-amber-200 hover:bg-amber-400/20 disabled:opacity-50"
+                                        @click="handleGenerateTrackSeo(track)"
+                                    >
+                                        {{ busyAction === `tseo_${track.uuid}` ? 'Menyusun SEO...' : '✨ Buat SEO Single MV' }}
+                                    </button>
+                                    <button
+                                        type="button"
+                                        :disabled="busyAction === `tthumb_${track.uuid}`"
+                                        class="rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/20 disabled:opacity-50"
+                                        @click="handleGenerateTrackThumbnail(track)"
+                                    >
+                                        {{ busyAction === `tthumb_${track.uuid}` ? 'Membuat Cover...' : '🖼️ Buat Thumbnail Single' }}
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div v-if="track.thumbnail_url || track.seo_package" class="grid gap-3 pt-1 sm:grid-cols-12">
+                                <div v-if="track.thumbnail_url" class="space-y-1.5 sm:col-span-4">
+                                    <img :src="track.thumbnail_url" :alt="track.title" class="aspect-video w-full rounded-lg border border-slate-800 object-cover" />
+                                    <button
+                                        type="button"
+                                        class="w-full rounded-lg bg-sky-400 px-2.5 py-1 text-[11px] font-bold text-slate-950 hover:bg-sky-300"
+                                        @click="downloadFileFromUrl(track.thumbnail_url!, safeFilename(track.title + '_thumbnail', 'png'))"
+                                    >
+                                        ⬇️ Unduh Cover (.PNG)
+                                    </button>
+                                </div>
+                                <div v-if="track.seo_package" class="space-y-2" :class="track.thumbnail_url ? 'sm:col-span-8' : 'sm:col-span-12'">
+                                    <div
+                                        v-for="(ttl, tidx) in track.seo_package.titles"
+                                        :key="tidx"
+                                        class="flex items-center justify-between gap-2 rounded border border-slate-800 bg-slate-900 px-2.5 py-1 text-[11px]"
+                                    >
+                                        <span class="truncate text-slate-100">{{ ttl }}</span>
+                                        <button
+                                            type="button"
+                                            class="shrink-0 text-[10px] text-amber-300 hover:underline"
+                                            @click="copySeoText(`tr_${track.uuid}_t_${tidx}`, ttl)"
+                                        >
+                                            {{ copiedKey === `tr_${track.uuid}_t_${tidx}` ? 'Tersalin ✓' : '📋 Copy' }}
+                                        </button>
+                                    </div>
+                                    <div class="flex flex-wrap items-center gap-2 text-[10px]">
+                                        <button
+                                            type="button"
+                                            class="rounded border border-slate-700 px-2 py-0.5 text-amber-300 hover:border-amber-400"
+                                            @click="copySeoText(`tr_${track.uuid}_desc`, buildTrackYoutubeDescription(track.seo_package!))"
+                                        >
+                                            {{ copiedKey === `tr_${track.uuid}_desc` ? 'Deskripsi Tersalin ✓' : '📋 Copy Deskripsi' }}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            class="rounded border border-slate-700 px-2 py-0.5 text-amber-300 hover:border-amber-400"
+                                            @click="copySeoText(`tr_${track.uuid}_tags`, track.seo_package!.tags.join(', '))"
+                                        >
+                                            {{ copiedKey === `tr_${track.uuid}_tags` ? 'Tag Tersalin ✓' : '📋 Copy Tag YouTube' }}
+                                        </button>
+                                    </div>
+                                    <p class="line-clamp-2 text-[11px] text-slate-400">{{ track.seo_package.description }}</p>
+                                    <p class="text-[10px] text-slate-500">Tags: {{ track.seo_package.tags.join(', ') }}</p>
+                                </div>
                             </div>
                         </div>
                     </div>

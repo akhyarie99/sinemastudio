@@ -27,6 +27,8 @@ use Illuminate\Support\Str;
  * @property array<int, array<string, mixed>>|null $tracks_outline
  * @property int|null $compiled_asset_id
  * @property array<int, array<string, mixed>>|null $compiled_chapters
+ * @property array<string, mixed>|null $seo_package
+ * @property int|null $thumbnail_asset_id
  * @property string $status
  * @property string|null $error_message
  */
@@ -50,6 +52,8 @@ class MusicAlbum extends Model
         'tracks_outline',
         'compiled_asset_id',
         'compiled_chapters',
+        'seo_package',
+        'thumbnail_asset_id',
         'status',
         'error_message',
     ];
@@ -76,6 +80,7 @@ class MusicAlbum extends Model
             'character_dna' => 'array',
             'tracks_outline' => 'array',
             'compiled_chapters' => 'array',
+            'seo_package' => 'array',
         ];
     }
 
@@ -93,6 +98,14 @@ class MusicAlbum extends Model
     public function compiledAsset(): BelongsTo
     {
         return $this->belongsTo(Asset::class, 'compiled_asset_id');
+    }
+
+    /**
+     * @return BelongsTo<Asset, $this>
+     */
+    public function thumbnailAsset(): BelongsTo
+    {
+        return $this->belongsTo(Asset::class, 'thumbnail_asset_id');
     }
 
     /**

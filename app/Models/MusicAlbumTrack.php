@@ -23,6 +23,8 @@ use Illuminate\Support\Str;
  * @property array<int, array<string, mixed>>|null $video_clips
  * @property int|null $selected_music_file_id
  * @property int|null $rendered_clip_asset_id
+ * @property array<string, mixed>|null $seo_package
+ * @property int|null $thumbnail_asset_id
  * @property string $status
  */
 class MusicAlbumTrack extends Model
@@ -41,6 +43,8 @@ class MusicAlbumTrack extends Model
         'video_clips',
         'selected_music_file_id',
         'rendered_clip_asset_id',
+        'seo_package',
+        'thumbnail_asset_id',
         'status',
     ];
 
@@ -65,6 +69,7 @@ class MusicAlbumTrack extends Model
             'is_instrumental' => 'boolean',
             'video_clips' => 'array',
             'selected_music_file_id' => 'integer',
+            'seo_package' => 'array',
         ];
     }
 
@@ -90,6 +95,14 @@ class MusicAlbumTrack extends Model
     public function renderedClipAsset(): BelongsTo
     {
         return $this->belongsTo(Asset::class, 'rendered_clip_asset_id');
+    }
+
+    /**
+     * @return BelongsTo<Asset, $this>
+     */
+    public function thumbnailAsset(): BelongsTo
+    {
+        return $this->belongsTo(Asset::class, 'thumbnail_asset_id');
     }
 
     /**

@@ -892,6 +892,16 @@ export const api = {
         return data;
     },
 
+    async generateAlbumSeo(albumUuid: string): Promise<{ album: Record<string, unknown>; message: string }> {
+        const { data } = await http.post(`/api/albums/${albumUuid}/seo`);
+        return data;
+    },
+
+    async generateAlbumThumbnail(albumUuid: string, prompt?: string): Promise<{ album: Record<string, unknown>; message: string }> {
+        const { data } = await http.post(`/api/albums/${albumUuid}/thumbnail`, prompt ? { prompt } : {});
+        return data;
+    },
+
     async deleteMusicAlbum(albumUuid: string): Promise<{ message: string }> {
         const { data } = await http.delete(`/api/albums/${albumUuid}`);
         return data;
@@ -899,6 +909,16 @@ export const api = {
 
     async updateAlbumTrack(trackUuid: string, payload: Record<string, unknown>): Promise<{ album: Record<string, unknown>; message: string }> {
         const { data } = await http.patch(`/api/album-tracks/${trackUuid}`, payload);
+        return data;
+    },
+
+    async generateTrackSeo(trackUuid: string): Promise<{ album: Record<string, unknown>; message: string }> {
+        const { data } = await http.post(`/api/album-tracks/${trackUuid}/seo`);
+        return data;
+    },
+
+    async generateTrackThumbnail(trackUuid: string, prompt?: string): Promise<{ album: Record<string, unknown>; message: string }> {
+        const { data } = await http.post(`/api/album-tracks/${trackUuid}/thumbnail`, prompt ? { prompt } : {});
         return data;
     },
 
