@@ -295,14 +295,19 @@ export class VisualizerCanvasEngine {
         this.drawImageLayers('bg', timeSec, durationSec, imgLayers, settings);
 
         if (!audio.active) {
+            this.drawImageLayers('mid', timeSec, durationSec, imgLayers, settings);
+            const hasLyricsPreview = settings.lon && lyrics.length > 0;
+            if (hasLyricsPreview) {
+                const previewT = !opts.isPlaying && timeSec <= lyrics[0].t + 0.05 ? lyrics[0].t + 0.6 : timeSec;
+                this.drawLyricsSafe(previewT, durationSec || 60, settings, lyrics, liteMode);
+            }
             if (!hasBg) {
-                g.fillStyle = 'rgba(255,255,255,0.75)';
-                g.font = `600 ${(24 * this.H) / 720}px system-ui,sans-serif`;
+                g.fillStyle = hasLyricsPreview ? 'rgba(255,255,255,0.45)' : 'rgba(255,255,255,0.75)';
+                g.font = `600 ${(hasLyricsPreview ? 16 : 24) * (this.H / 720)}px system-ui,sans-serif`;
                 g.textAlign = 'center';
                 g.textBaseline = 'middle';
-                g.fillText('Pilih file audio / musik & tekan Putar', this.W / 2, this.H / 2);
+                g.fillText('Pilih file audio / musik & tekan Putar', this.W / 2, hasLyricsPreview ? this.H * 0.9 : this.H / 2);
             }
-            this.drawImageLayers('mid', timeSec, durationSec, imgLayers, settings);
             this.drawTitleAndLogo(timeSec, settings, logoImg);
             this.drawImageLayers('top', timeSec, durationSec, imgLayers, settings);
             this.drawProgressBar(timeSec, durationSec, settings, liteMode);
@@ -713,14 +718,15 @@ export class VisualizerCanvasEngine {
         const sz = settings.ts * S;
         const custom = tp === 'custom';
         const left = !custom && (tp === 'tl' || tp === 'bl');
-        const x = custom ? (this.W * settings.tpx) / 100 : left ? this.W * 0.05 : this.W / 2;
+        const right = !custom && tp === 'tr';
+        const x = custom ? (this.W * settings.tpx) / 100 : left ? this.W * 0.05 : right ? this.W * 0.95 : this.W / 2;
         let y = custom ? (this.H * settings.tpy) / 100 : tp[0] === 't' ? this.H * 0.09 : tp[0] === 'b' ? this.H * 0.9 : this.H / 2;
         if (t2 && !custom && tp[0] === 'b') y -= sz * 0.8;
 
         let tw = 0;
         g.save();
         g.globalAlpha = al;
-        g.textAlign = left ? 'left' : 'center';
+        g.textAlign = left ? 'left' : right ? 'right' : 'center';
         g.textBaseline = 'middle';
         g.shadowColor = settings.lc;
         g.shadowBlur = 24 * S;
@@ -742,7 +748,7 @@ export class VisualizerCanvasEngine {
             g.fillText(t2, x, y + sz * 0.8, this.W * 0.9);
         }
         g.restore();
-        const bx = left ? x : x - tw / 2;
+        const bx = left ? x : right ? x - tw : x - tw / 2;
         this.titleBox = { x: bx - sz * 0.15, y: y - sz * 0.65, w: tw + sz * 0.3, h: t2 ? sz * 1.85 : sz * 1.3, cx: bx + tw / 2, cy: y };
     }
 
@@ -787,27 +793,46 @@ export class VisualizerCanvasEngine {
     }
 
     private wrapTranslation(text: string, fs: number, maxW: number, rtl: boolean, settings: VisualizerSettings) {
-        const key = 'T|' + [text, fs, maxW, rtl, settings.ft].join('|');
-        const hit = this.layoutCache.get(key) as { l: string[]; w: number[]; f: string } | undefined;
+        const key = 'T2|' + [text, fs, maxW, rtl, settings.ft].join('|');
+        const hit = this.layoutCache.get(key) as
+            | { lines: Array<{ tokens: Array<{ t: string; gold: boolean }>; w: number }>; f: string; w: number[] }
+            | undefined;
         if (hit) return hit;
-        this.g.save();
-        this.g.font = this.fontSpec('', 0, fs, rtl, settings);
-        const l: string[] = [];
-        let ln = '';
-        for (const w of text.split(/\s+/)) {
-            const candidate = ln ? `${ln} ${w}` : w;
-            if (ln && this.g.measureText(candidate).width > maxW) {
-                l.push(ln);
-                ln = w;
-            } else {
-                ln = candidate;
+
+        const tokens: Array<{ t: string; gold: boolean }> = [];
+        for (const chunk of text.split(/(\*\*[^*]+\*\*)/g)) {
+            if (!chunk) continue;
+            const isGold = chunk.startsWith('**') && chunk.endsWith('**') && chunk.length > 4;
+            const body = isGold ? chunk.slice(2, -2) : chunk;
+            for (const word of body.split(/\s+/)) {
+                if (word) tokens.push({ t: word, gold: isGold });
             }
         }
-        if (ln) l.push(ln);
-        const widths = l.map((q) => this.g.measureText(q).width);
+
+        this.g.save();
+        this.g.font = this.fontSpec('', 0, fs, rtl, settings);
+        const lines: Array<{ tokens: Array<{ t: string; gold: boolean }>; w: number }> = [];
+        let curTokens: Array<{ t: string; gold: boolean }> = [];
+        let curText = '';
+
+        for (const tok of tokens) {
+            const candidate = curText ? `${curText} ${tok.t}` : tok.t;
+            if (curText && this.g.measureText(candidate).width > maxW) {
+                lines.push({ tokens: curTokens, w: this.g.measureText(curText).width });
+                curTokens = [tok];
+                curText = tok.t;
+            } else {
+                curTokens.push(tok);
+                curText = candidate;
+            }
+        }
+        if (curText) {
+            lines.push({ tokens: curTokens, w: this.g.measureText(curText).width });
+        }
+        const widths = lines.map((ln) => ln.w);
         const f = this.g.font;
         this.g.restore();
-        const out = { l, w: widths, f };
+        const out = { lines, w: widths, f };
         this.layoutCache.set(key, out);
         return out;
     }
@@ -943,7 +968,7 @@ export class VisualizerCanvasEngine {
         const trx = settings.tron && cur.tr ? cur.tr : '';
         const tfs = (fs0 * settings.trs) / 100;
         const tl = trx ? this.wrapTranslation(trx, tfs, hal !== 'auto' || ax === 'c' ? A.w : A.w * 0.625, isRtlText(trx), settings) : null;
-        const trH = tl ? tl.l.length * tfs * 1.3 + fs * 0.15 : 0;
+        const trH = tl ? tl.lines.length * tfs * 1.3 + fs * 0.15 : 0;
         const top =
             av === 't'
                 ? A.y + lh / 2
@@ -1030,7 +1055,7 @@ export class VisualizerCanvasEngine {
             else if (lcm === 'random') wc = `hsl(${(hashRand(i * 31 + it.idx) * 360) | 0},90%,60%)`;
             else wc = [settings.lc, '#fff', '#aaa'][it.idx % 3];
 
-            let en = clamp((ct - t - it.idx * (sty === 'stack' ? 0.18 : 0.07)) / 0.4, 0, 1);
+            let en = sty === 'fade' ? clamp((ct - t) / 0.45, 0, 1) : clamp((ct - t - it.idx * (sty === 'stack' ? 0.18 : 0.07)) / 0.4, 0, 1);
             const rv = sty === 'tulis' ? clamp((ct - t - it.idx * 0.25) / 0.8, 0, 1) : 1;
             if (sty === 'tulis' || sty === 'letters') en = 1;
 
@@ -1060,7 +1085,7 @@ export class VisualizerCanvasEngine {
             } else if (sty === 'stack') {
                 g.translate((1 - en) * this.W * 0.3 * (it.idx % 2 ? 1 : -1), 0);
             }
-            if (wp > 0 && wp < 1) {
+            if (wp > 0 && wp < 1 && sty !== 'fade') {
                 const k = 1.06 + this.bass * 0.12;
                 g.scale(k, k);
             }
@@ -1091,9 +1116,9 @@ export class VisualizerCanvasEngine {
             g.save();
             if (sty === 'tulis') clipRect(it.wd * rv, rv >= 1, it.wd);
             paintTxt(false);
-            g.fillStyle = 'rgba(255,255,255,.55)';
+            g.fillStyle = sty === 'fade' ? '#ffffff' : 'rgba(255,255,255,.55)';
             paintTxt(true);
-            if (wp > 0) {
+            if (wp > 0 && sty !== 'fade') {
                 g.save();
                 clipRect(it.wd * wp, wp >= 1, it.wd);
                 g.shadowColor = wc;
@@ -1120,21 +1145,39 @@ export class VisualizerCanvasEngine {
             const te = clamp((ct - t) / 0.4, 0, 1);
             const ty0 = top + (ly.nr - 1) * lh + lh / 2 + fs * 0.15 + tfs * 0.65;
             const tx0 = ax === 'l' ? A.x : ax === 'r' ? A.x + A.w : acx;
+            const trRtl = isRtlText(trx);
             g.save();
             g.globalAlpha = te;
             g.font = tl.f;
-            g.direction = isRtlText(trx) ? 'rtl' : 'ltr';
-            g.textAlign = ax === 'l' ? 'left' : ax === 'r' ? 'right' : 'center';
+            g.direction = trRtl ? 'rtl' : 'ltr';
             g.textBaseline = 'middle';
             g.lineJoin = 'round';
             g.lineWidth = tfs * 0.14;
-            g.strokeStyle = 'rgba(0,0,0,.75)';
-            g.fillStyle = settings.trc;
-            tl.l.forEach((q, j) => {
-                const y = ty0 + j * tfs * 1.3;
-                g.strokeText(q, tx0, y);
-                g.fillText(q, tx0, y);
-            });
+            g.strokeStyle = 'rgba(0,0,0,.78)';
+
+            if (trRtl) {
+                g.textAlign = ax === 'l' ? 'left' : ax === 'r' ? 'right' : 'center';
+                tl.lines.forEach((ln, j) => {
+                    const y = ty0 + j * tfs * 1.3;
+                    const txt = ln.tokens.map((tok) => tok.t).join(' ');
+                    g.fillStyle = ln.tokens.some((tok) => tok.gold) ? settings.lc : settings.trc;
+                    g.strokeText(txt, tx0, y);
+                    g.fillText(txt, tx0, y);
+                });
+            } else {
+                g.textAlign = 'left';
+                const spaceW = g.measureText(' ').width;
+                tl.lines.forEach((ln, j) => {
+                    const y = ty0 + j * tfs * 1.3;
+                    let cursorX = ax === 'l' ? tx0 : ax === 'r' ? tx0 - ln.w : tx0 - ln.w / 2;
+                    ln.tokens.forEach((tok, tidx) => {
+                        g.fillStyle = tok.gold ? settings.lc : settings.trc;
+                        g.strokeText(tok.t, cursorX, y);
+                        g.fillText(tok.t, cursorX, y);
+                        cursorX += g.measureText(tok.t).width + (tidx < ln.tokens.length - 1 ? spaceW : 0);
+                    });
+                });
+            }
             g.restore();
         }
         g.direction = 'ltr';

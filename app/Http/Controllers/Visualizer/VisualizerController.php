@@ -12,6 +12,7 @@ use App\Models\Project;
 use App\Models\User;
 use App\Services\Render\RenderQuotaService;
 use App\Services\Studio\AssetService;
+use App\Services\Visualizer\QuranAyahService;
 use App\Services\Visualizer\VisualizerSyncService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -27,6 +28,7 @@ final class VisualizerController extends Controller
         private readonly AssetService $assetService,
         private readonly RenderQuotaService $renderQuotaService,
         private readonly VisualizerSyncService $syncService,
+        private readonly QuranAyahService $quranService,
     ) {
     }
 
@@ -299,5 +301,40 @@ final class VisualizerController extends Controller
         );
 
         return response()->json(['items' => $items]);
+    }
+
+    public function quranSurahs(): JsonResponse
+    {
+        try {
+            return response()->json([
+                'surahs' => $this->quranService->listSurahs(),
+            ]);
+        } catch (\Throwable $e) {
+            return response()->json(['message' => $e->getMessage()], 502);
+        }
+    }
+
+    public function quranAyahs(Request $request): JsonResponse
+    {
+        /** @var array{surah: int, from: int, to: int, lang?: string|null} $validated */
+        $validated = $request->validate([
+            'surah' => ['required', 'integer', 'min:1', 'max:114'],
+            'from' => ['required', 'integer', 'min:1', 'max:286'],
+            'to' => ['required', 'integer', 'min:1', 'max:286'],
+            'lang' => ['nullable', Rule::in(['id', 'en'])],
+        ]);
+
+        try {
+            $payload = $this->quranService->fetchAyahRange(
+                surah: (int) $validated['surah'],
+                from: (int) $validated['from'],
+                to: (int) $validated['to'],
+                lang: (string) ($validated['lang'] ?? 'id'),
+            );
+
+            return response()->json($payload);
+        } catch (\Throwable $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
     }
 }

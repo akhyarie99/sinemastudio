@@ -270,6 +270,10 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
             ->name('api.visualizer.media');
         Route::post('/projects/{project}/visualizer/logo', [VisualizerController::class, 'uploadLogo'])
             ->name('api.visualizer.logo');
+        Route::get('/visualizer/quran/surahs', [VisualizerController::class, 'quranSurahs'])
+            ->name('api.visualizer.quran.surahs');
+        Route::post('/visualizer/quran/ayahs', [VisualizerController::class, 'quranAyahs'])
+            ->name('api.visualizer.quran.ayahs');
 
         Route::get('/series/{series}/status', [SeriesController::class, 'status'])
             ->name('api.series.status');

@@ -49,6 +49,64 @@ const geminiLang = ref('');
 const snapToOnsets = ref(true);
 const syncingGemini = ref(false);
 
+// Quran auto-importer state
+const showQuranBox = ref(false);
+const loadingSurahs = ref(false);
+const fetchingAyahs = ref(false);
+const quranSurahs = ref<Array<{ number: number; name_ar: string; name_en: string; ayahs_count: number }>>([]);
+const selectedSurah = ref(2);
+const ayahFrom = ref(1);
+const ayahTo = ref(7);
+const quranLang = ref<'id' | 'en'>('id');
+const fillSurahTitle = ref(true);
+
+async function toggleQuranBox(): Promise<void> {
+    showQuranBox.value = !showQuranBox.value;
+    if (!showQuranBox.value || quranSurahs.value.length > 0 || loadingSurahs.value) return;
+    loadingSurahs.value = true;
+    try {
+        const res = await api.listQuranSurahs();
+        quranSurahs.value = res.surahs;
+    } catch (err) {
+        emit('status', extractApiError(err).message);
+    } finally {
+        loadingSurahs.value = false;
+    }
+}
+
+async function handleImportQuranAyahs(): Promise<void> {
+    if (fetchingAyahs.value) return;
+    fetchingAyahs.value = true;
+    try {
+        const from = Math.max(1, Number(ayahFrom.value) || 1);
+        const to = Math.max(from, Math.min(from + 39, Number(ayahTo.value) || from));
+        ayahFrom.value = from;
+        ayahTo.value = to;
+        const res = await api.fetchQuranAyahs({
+            surah: Number(selectedSurah.value) || 1,
+            from,
+            to,
+            lang: quranLang.value,
+        });
+        props.settings.lyr = res.lines_text;
+        props.settings.ft = 'naskh';
+        props.settings.dr = 'auto';
+        props.settings.tron = true;
+        if (fillSurahTitle.value) {
+            props.settings.tt1 = res.surah_arabic;
+            props.settings.tt2 = res.surah_english;
+            props.settings.tp = 'tr';
+            props.settings.tm = 'all';
+        }
+        emit('lyricsChanged');
+        emit('status', `${res.count} ayat ${res.surah_english} + terjemahan dimuat! Tandai **kata** di terjemahan untuk warna emas.`);
+    } catch (err) {
+        emit('status', extractApiError(err).message);
+    } finally {
+        fetchingAyahs.value = false;
+    }
+}
+
 const rawItems = computed(() => parseRawLyrics(props.settings.lyr));
 const currentLineIdx = computed(() => {
     const ct = props.currentTimeSec + props.settings.off;
@@ -306,6 +364,57 @@ async function handleImportSubtitle(ev: Event): Promise<void> {
 
 <template>
     <div class="space-y-4">
+        <div class="space-y-2.5 rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-3 text-xs">
+            <div class="flex items-center justify-between gap-2">
+                <span class="font-bold text-emerald-300">🕌 Impor Ayat Al-Qur'an Otomatis (Murotal)</span>
+                <button
+                    type="button"
+                    class="rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-200 hover:bg-emerald-500/20"
+                    @click="toggleQuranBox"
+                >
+                    {{ showQuranBox ? 'Tutup' : '📖 Pilih Surat & Ayat' }}
+                </button>
+            </div>
+            <div v-if="showQuranBox" class="grid grid-cols-2 gap-2 border-t border-emerald-500/20 pt-2.5">
+                <label class="col-span-2 text-slate-300">
+                    <span class="mb-1 block">Surat Al-Qur'an {{ loadingSurahs ? '(Memuat daftar...)' : '' }}</span>
+                    <select v-model.number="selectedSurah" class="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-slate-100">
+                        <option v-if="quranSurahs.length === 0" :value="2">2. Al-Baqarah (سورة البقرة)</option>
+                        <option v-for="s in quranSurahs" :key="s.number" :value="s.number">
+                            {{ s.number }}. {{ s.name_en }} ({{ s.name_ar }}) · {{ s.ayahs_count }} ayat
+                        </option>
+                    </select>
+                </label>
+                <label class="text-slate-300">
+                    <span class="mb-1 block">Dari Ayat</span>
+                    <input v-model.number="ayahFrom" type="number" min="1" max="286" class="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-slate-100" />
+                </label>
+                <label class="text-slate-300">
+                    <span class="mb-1 block">Sampai Ayat (maks +40)</span>
+                    <input v-model.number="ayahTo" type="number" min="1" max="286" class="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-slate-100" />
+                </label>
+                <label class="col-span-2 text-slate-300">
+                    <span class="mb-1 block">Bahasa Terjemahan</span>
+                    <select v-model="quranLang" class="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-slate-100">
+                        <option value="id">Bahasa Indonesia</option>
+                        <option value="en">English (Sahih International)</option>
+                    </select>
+                </label>
+                <label class="col-span-2 flex items-center gap-2 text-slate-300">
+                    <input v-model="fillSurahTitle" type="checkbox" class="accent-emerald-400" />
+                    <span>Isi otomatis Judul Surat Arab + Inggris di pojok kanan atas</span>
+                </label>
+                <button
+                    type="button"
+                    :disabled="fetchingAyahs"
+                    class="col-span-2 rounded-xl bg-emerald-400 px-3 py-2 font-bold text-slate-950 hover:bg-emerald-300 disabled:opacity-50"
+                    @click="handleImportQuranAyahs"
+                >
+                    {{ fetchingAyahs ? 'Mengambil ayat...' : '📥 Muat Ayat + Terjemahan ke Editor' }}
+                </button>
+            </div>
+        </div>
+
         <div class="space-y-2.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
             <label class="block text-xs text-slate-300">
                 <span class="mb-1 block font-semibold">Lirik / Teks Narasi (LRC atau teks biasa, pisah terjemahan dengan | )</span>
@@ -331,6 +440,7 @@ async function handleImportSubtitle(ev: Event): Promise<void> {
                     <span class="mb-1 block">Animasi kata</span>
                     <select v-model="settings.ls" class="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-slate-100">
                         <option value="acak">Acak tiap baris</option>
+                        <option value="fade">Fade halus (Murotal)</option>
                         <option value="pop">Pop</option>
                         <option value="slide">Slide naik</option>
                         <option value="rotate">Putar masuk</option>
@@ -403,7 +513,7 @@ async function handleImportSubtitle(ev: Event): Promise<void> {
         <div class="grid grid-cols-2 gap-2.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs text-slate-300">
             <label class="col-span-2 flex items-center gap-2">
                 <input v-model="settings.tron" type="checkbox" class="accent-amber-400" />
-                <span>Tampilkan terjemahan (setelah tanda |)</span>
+                <span>Tampilkan terjemahan (setelah tanda | , gunakan **kata** untuk warna emas)</span>
             </label>
             <label>
                 <span>Ukuran terjemahan ({{ settings.trs }}%)</span>

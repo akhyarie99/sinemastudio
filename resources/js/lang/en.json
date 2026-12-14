@@ -359,6 +359,7 @@
     "export_json": "Export .proyek.json",
     "import_json": "Open .proyek.json",
     "reset_all": "Reset",
+    "tpl_murotal": "🕌 Quran Murotal",
     "tpl_nasyid": "Arabic Nasheed Preset",
     "tpl_podcast": "Story / Podcast VO Preset",
     "tpl_neon": "Bass Neon 3D Preset",

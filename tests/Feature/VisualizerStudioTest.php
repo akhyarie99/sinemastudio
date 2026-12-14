@@ -114,3 +114,55 @@ it('supports Visualizer project creation, Studio VO handoff, uploads, state pers
         ->assertJsonCount(2, 'items')
         ->assertJsonPath('items.0.start', '00:01.2');
 });
+
+it('fetches Surah list and Arabic + translation Ayah ranges for Murotal Visualizer mode', function () {
+    $user = User::factory()->create(['credit_balance' => 4]);
+
+    Http::fake([
+        'https://api.alquran.cloud/v1/surah' => Http::response([
+            'data' => [
+                ['number' => 1, 'name' => 'سُورَةُ ٱلْفَاتِحَةِ', 'englishName' => 'Al-Faatiha', 'numberOfAyahs' => 7],
+                ['number' => 2, 'name' => 'سُورَةُ البَقَرَةِ', 'englishName' => 'Al-Baqara', 'numberOfAyahs' => 286],
+            ],
+        ], 200),
+        'https://api.alquran.cloud/v1/surah/2/editions/quran-uthmani,en.sahih' => Http::response([
+            'data' => [
+                [
+                    'name' => 'سُورَةُ البَقَرَةِ',
+                    'englishName' => 'Al-Baqara',
+                    'ayahs' => [
+                        ['numberInSurah' => 6, 'text' => 'إِنَّ الَّذِينَ كَفَرُوا سَوَاءٌ عَلَيْهِمْ أَأَنذَرْتَهُمْ أَمْ لَمْ تُنذِرْهُمْ'],
+                        ['numberInSurah' => 7, 'text' => 'خَتَمَ اللَّهُ عَلَىٰ قُلُوبِهِمْ وَعَلَىٰ أَبْصَارِهِمْ غِشَاوَةٌ'],
+                    ],
+                ],
+                [
+                    'ayahs' => [
+                        ['numberInSurah' => 6, 'text' => 'Whether you warn them or do not warn them'],
+                        ['numberInSurah' => 7, 'text' => 'Allah has set a seal upon their hearts and over their vision is a veil'],
+                    ],
+                ],
+            ],
+        ], 200),
+    ]);
+
+    $this->actingAs($user)
+        ->getJson('/api/visualizer/quran/surahs')
+        ->assertOk()
+        ->assertJsonCount(2, 'surahs')
+        ->assertJsonPath('surahs.1.name_en', 'Al-Baqara');
+
+    $ayahRes = $this->actingAs($user)
+        ->postJson('/api/visualizer/quran/ayahs', [
+            'surah' => 2,
+            'from' => 6,
+            'to' => 7,
+            'lang' => 'en',
+        ])
+        ->assertOk()
+        ->assertJsonPath('surah_english', 'SURAH AL-BAQARA')
+        ->assertJsonPath('count', 2);
+
+    expect((string) $ayahRes->json('lines_text'))
+        ->toContain('أَمْ لَمْ تُنذِرْهُمْ | Whether you warn them or do not warn them')
+        ->toContain('غِشَاوَةٌ | Allah has set a seal');
+});

@@ -80,7 +80,10 @@ describe('visualizer studio modules', () => {
         const settings = createDefaultVisualizerSettings();
         expect(settings.fx).toHaveLength(EFFECT_DEFINITIONS.length);
         expect(EFFECT_DEFINITIONS).toHaveLength(25);
-        expect(VISUALIZER_TEMPLATES).toHaveLength(4);
+        expect(VISUALIZER_TEMPLATES).toHaveLength(5);
+        expect(VISUALIZER_TEMPLATES[0].id).toBe('murotal_quran');
+        expect(VISUALIZER_TEMPLATES[0].patch.tp).toBe('tr');
+        expect(VISUALIZER_TEMPLATES[0].patch.ls).toBe('fade');
 
         expect(colorToRgba('#ff3d81', 0.5)).toBe('rgba(255,61,129,0.5)');
         expect(mixHexRgb('#000000', '#ffffff', 0.5)).toBe('rgb(128,128,128)');

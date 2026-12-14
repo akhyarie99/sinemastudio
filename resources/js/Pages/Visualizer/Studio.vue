@@ -1468,6 +1468,7 @@ onBeforeUnmount(() => {
                                 <select v-model="settings.tp" class="w-full rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-100">
                                     <option value="tc">Atas tengah</option>
                                     <option value="tl">Kiri atas</option>
+                                    <option value="tr">Kanan atas</option>
                                     <option value="c">Tengah</option>
                                     <option value="bc">Bawah tengah</option>
                                     <option value="bl">Kiri bawah</option>

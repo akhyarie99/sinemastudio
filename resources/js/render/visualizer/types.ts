@@ -4,6 +4,7 @@ export type EffectColorMode = 'spektrum' | 'solid' | 'duo' | 'rainbow' | 'asli';
 export type LogoAnimKind = 'off' | 'zoom' | 'bass' | 'spin' | 'swing' | 'flip' | 'float' | 'zoomspin';
 export type LyricAnimStyle =
     | 'acak'
+    | 'fade'
     | 'pop'
     | 'slide'
     | 'rotate'
@@ -125,7 +126,7 @@ export interface VisualizerSettings {
     bgo: number;
     tt1: string;
     tt2: string;
-    tp: 'tc' | 'tl' | 'c' | 'bc' | 'bl' | 'custom';
+    tp: 'tc' | 'tl' | 'tr' | 'c' | 'bc' | 'bl' | 'custom';
     ts: number;
     tm: 'all' | 'intro' | 'off';
     lgp: 'tr' | 'tl' | 'br' | 'bl' | 'custom';
@@ -383,6 +384,36 @@ export interface VisualizerTemplatePreset {
 }
 
 export const VISUALIZER_TEMPLATES: VisualizerTemplatePreset[] = [
+    {
+        id: 'murotal_quran',
+        nameKey: 'visualizer.tpl_murotal',
+        patch: {
+            spon: false,
+            bgo: 40,
+            kbm: 'zi',
+            kbs: 4,
+            tp: 'tr',
+            ts: 42,
+            tm: 'all',
+            lgp: 'tl',
+            lgs: 12,
+            dr: 'auto',
+            ft: 'naskh',
+            fs: 68,
+            ls: 'fade',
+            lp: 'c',
+            lrows: 1,
+            tron: true,
+            trs: 42,
+            trc: '#f8fafc',
+            lbg: 'off',
+            lcm: 'solid',
+            lc: '#fbbf24',
+            lc2: '#ffffff',
+            pb: 'off',
+        },
+        enableEffects: [4, 6, 23],
+    },
     {
         id: 'nasyid_arab',
         nameKey: 'visualizer.tpl_nasyid',

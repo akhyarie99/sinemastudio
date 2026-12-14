@@ -317,6 +317,30 @@ export const api = {
         return data;
     },
 
+    async listQuranSurahs(): Promise<{
+        surahs: Array<{ number: number; name_ar: string; name_en: string; ayahs_count: number }>;
+    }> {
+        const { data } = await http.get('/api/visualizer/quran/surahs');
+        return data;
+    },
+
+    async fetchQuranAyahs(payload: {
+        surah: number;
+        from: number;
+        to: number;
+        lang: 'id' | 'en';
+    }): Promise<{
+        surah_number: number;
+        surah_arabic: string;
+        surah_english: string;
+        lines: string[];
+        lines_text: string;
+        count: number;
+    }> {
+        const { data } = await http.post('/api/visualizer/quran/ayahs', payload);
+        return data;
+    },
+
     async uploadMotionAudio(
         projectUuid: string,
         file: File,
