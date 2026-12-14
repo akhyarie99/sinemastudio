@@ -54,7 +54,7 @@ const props = defineProps<{
 const page = usePage();
 const { t, locale } = useI18n();
 const loadingEmail = ref<string | null>(null);
-const previewMode = ref<'video' | 'motion' | 'voice' | 'music' | 'autopilot'>('video');
+const previewMode = ref<'video' | 'motion' | 'ad' | 'voice' | 'music' | 'loop' | 'autopilot'>('video');
 const catalogTab = ref<'visual' | 'motion'>('visual');
 
 const flashError = computed(() => (page.props.flash as { error?: string | null } | undefined)?.error ?? null);
@@ -112,6 +112,18 @@ const faqList = computed<FaqItem[]>(() =>
                   topic: 'kredit',
                   question: 'Apakah ada biaya langganan bulanan?',
                   answer_md: 'Tidak ada langganan bulanan. Anda langsung mendapat **4 kredit gratis** dan **2× render MP4 gratis setiap hari**. Pembuatan naskah, suara Gemini, dan gambar Cloudflare gratis **0 kredit** memakai API key Anda sendiri.',
+              },
+              {
+                  id: 3,
+                  topic: 'fitur',
+                  question: 'Apakah Studio Iklan Produk hanya untuk aplikasi HP saja?',
+                  answer_md: 'Tidak. Tersedia preset **Unboxing**, **Fashion (Baju, Jas, Sepatu)**, **Kuliner**, **Katalog Multi-Produk**, hingga **Aplikasi HP**. Anda bebas upload foto produk, screenshot, atau video I2V sendiri, maupun generate gambar AI langsung di setiap detik adegan.',
+              },
+              {
+                  id: 4,
+                  topic: 'fitur',
+                  question: 'Bagaimana video Looping 5–10 Jam tidak membuat server/HP berat?',
+                  answer_md: 'Sistem merender **1 siklus dasar** saja (visual Image-to-Video boomerang + overlay hujan/asap/awan/bintang + logo + visualizer), lalu menggandakannya ke **1–10 jam** dengan **FFmpeg Stream-Copy** tanpa render ulang piksel, serta mendukung auto-upload langsung ke **Google Drive**.',
               },
           ],
 );
@@ -286,6 +298,14 @@ function toggleLang(): void {
                                     <button
                                         type="button"
                                         class="rounded-lg px-2.5 py-1 font-semibold transition"
+                                        :class="previewMode === 'ad' ? 'bg-emerald-400 text-slate-950' : 'bg-slate-950 text-emerald-300 hover:text-white'"
+                                        @click="previewMode = 'ad'"
+                                    >
+                                        📢 Iklan Produk
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="rounded-lg px-2.5 py-1 font-semibold transition"
                                         :class="previewMode === 'voice' ? 'bg-amber-400 text-slate-950' : 'bg-slate-950 text-slate-400 hover:text-white'"
                                         @click="previewMode = 'voice'"
                                     >
@@ -298,6 +318,14 @@ function toggleLang(): void {
                                         @click="previewMode = 'music'"
                                     >
                                         🎵 Musik &amp; Album
+                                    </button>
+                                    <button
+                                        type="button"
+                                        class="rounded-lg px-2.5 py-1 font-semibold transition"
+                                        :class="previewMode === 'loop' ? 'bg-emerald-400 text-slate-950' : 'bg-slate-950 text-emerald-300 hover:text-white'"
+                                        @click="previewMode = 'loop'"
+                                    >
+                                        🔁 Loop 1–10 Jam
                                     </button>
                                     <button
                                         type="button"
@@ -358,6 +386,25 @@ function toggleLang(): void {
                                 </div>
                             </div>
 
+                            <div v-else-if="previewMode === 'ad'" class="mt-4 space-y-3">
+                                <div class="rounded-xl border border-emerald-500/30 bg-slate-950 p-3.5">
+                                    <p class="text-[11px] font-bold text-emerald-300">📢 Beat Sheet Iklan Presisi Per-Detik (Multi-Produk)</p>
+                                    <p class="mt-1 text-[11px] text-slate-400">
+                                        Template siap pakai untuk <strong>Unboxing, Fashion (Baju/Jas/Sepatu), Kuliner, Katalog Multi-Produk, &amp; Aplikasi HP</strong>—bisa lampirkan foto/video sendiri atau generate AI.
+                                    </p>
+                                </div>
+                                <div class="grid gap-2.5 sm:grid-cols-2">
+                                    <div class="rounded-xl border border-slate-800 bg-slate-950 p-3">
+                                        <p class="text-[11px] font-bold text-amber-300">Musik &amp; SFX Sinkron Ketukan</p>
+                                        <p class="mt-1 text-[11px] text-slate-400">Synth audio otomatis (tap, whoosh, chime, bass) tepat di pergantian detik + garis cahaya brand.</p>
+                                    </div>
+                                    <div class="rounded-xl border border-slate-800 bg-slate-950 p-3">
+                                        <p class="text-[11px] font-bold text-sky-300">Auto-Zoom &amp; Contact Sheet</p>
+                                        <p class="mt-1 text-[11px] text-slate-400">Klik foto untuk zoom detail produk + pratinjau grid semua adegan &amp; ekspor MP4 16:9 / 9:16.</p>
+                                    </div>
+                                </div>
+                            </div>
+
                             <div v-else-if="previewMode === 'voice'" class="mt-4 space-y-3">
                                 <div class="rounded-xl border border-slate-800 bg-slate-950 p-3.5">
                                     <p class="text-[11px] font-bold text-amber-300">🎙️ Voice Over 3 Bahasa + Auto-Harakat Arab</p>
@@ -385,6 +432,25 @@ function toggleLang(): void {
                                     <p class="mt-1 text-[11px] text-slate-400">
                                         Susun 2–20 track + 4 shot video klip per lagu (Cloudflare 0 Kredit / Flow Extension), kompilasi FFmpeg menjadi Album MP4 + Chapter YouTube!
                                     </p>
+                                </div>
+                            </div>
+
+                            <div v-else-if="previewMode === 'loop'" class="mt-4 space-y-3">
+                                <div class="rounded-xl border border-emerald-500/30 bg-slate-950 p-3.5">
+                                    <p class="text-[11px] font-bold text-emerald-300">🔁 Looping Relaksasi 1–10 Jam (FFmpeg Stream-Copy)</p>
+                                    <p class="mt-1 text-[11px] text-slate-400">
+                                        Gabungkan video Image-to-Video (mode Boomerang mulus) + musik MuGen/Album 1–3 menit, lalu gandakan menjadi video 1, 3, 5, hingga 10 jam tanpa render ulang piksel.
+                                    </p>
+                                </div>
+                                <div class="grid gap-2.5 sm:grid-cols-2">
+                                    <div class="rounded-xl border border-slate-800 bg-slate-950 p-3">
+                                        <p class="text-[11px] font-bold text-amber-300">Overlay + Logo + Visualizer</p>
+                                        <p class="mt-1 text-[11px] text-slate-400">Tinggal tempel efek Hujan, Asap, Awan, Bintang, Kunang-kunang, atau upload PNG/video efek &amp; spektrum bar sendiri.</p>
+                                    </div>
+                                    <div class="rounded-xl border border-slate-800 bg-slate-950 p-3">
+                                        <p class="text-[11px] font-bold text-sky-300">Auto-Upload Google Drive</p>
+                                        <p class="mt-1 text-[11px] text-slate-400">File besar 5–10 jam otomatis masuk Drive pribadi Anda &amp; file sementara di VPS langsung dibersihkan.</p>
+                                    </div>
                                 </div>
                             </div>
 
@@ -512,6 +578,38 @@ function toggleLang(): void {
                                 <li class="flex items-start gap-2"><span class="text-emerald-400">✓</span><span>Autopilot Jadwal Mingguan/Bulanan lengkap dengan cek QA kualitas otomatis</span></li>
                                 <li class="flex items-start gap-2"><span class="text-emerald-400">✓</span><span>Extension Flow Companion: Auto-Generate, Auto-Upscale 2K/4K, Direct Drive</span></li>
                                 <li class="flex items-start gap-2"><span class="text-emerald-400">✓</span><span>Auto-Backup MP4, VO, &amp; MP3 ke Google Drive masing-masing user (retensi fleksibel)</span></li>
+                            </ul>
+                        </article>
+
+                        <article class="rounded-2xl border border-emerald-400/45 bg-slate-900/75 p-6">
+                            <span class="text-[11px] font-bold uppercase tracking-wider text-emerald-300">
+                                STUDIO IKLAN PRODUK · BEAT SHEET PER-DETIK
+                            </span>
+                            <h3 class="mt-2 text-lg font-extrabold text-white">Iklan Promo Multi-Produk &amp; Spec Ad Tajam</h3>
+                            <p class="mt-1.5 text-xs leading-relaxed text-slate-400">
+                                Buat iklan 15–30 detik berpresisi per detik untuk Unboxing, Fashion (Baju, Jas, Sepatu), Kuliner, Katalog Multi-Produk, hingga Mockup Aplikasi HP.
+                            </p>
+                            <ul class="mt-4 space-y-2 border-t border-slate-800 pt-4 text-xs text-slate-200">
+                                <li class="flex items-start gap-2"><span class="text-emerald-300">✓</span><span>Lampirkan foto produk/screenshot/video I2V sendiri atau generate gambar AI per adegan</span></li>
+                                <li class="flex items-start gap-2"><span class="text-emerald-300">✓</span><span>Klik titik fokus foto untuk auto-zoom detail bahan + badge harga promo &amp; harga coret</span></li>
+                                <li class="flex items-start gap-2"><span class="text-emerald-300">✓</span><span>Musik prosedural BPM + SFX tap/whoosh/notif sinkron otomatis di setiap beat</span></li>
+                                <li class="flex items-start gap-2"><span class="text-emerald-300">✓</span><span>Pratinjau Contact Sheet semua adegan &amp; ekspor MP4 16:9 / 9:16 langsung di browser</span></li>
+                            </ul>
+                        </article>
+
+                        <article class="rounded-2xl border border-cyan-500/40 bg-slate-900/75 p-6">
+                            <span class="text-[11px] font-bold uppercase tracking-wider text-cyan-300">
+                                LOOPING RELAKSASI 1–10 JAM · STREAM-COPY
+                            </span>
+                            <h3 class="mt-2 text-lg font-extrabold text-white">Video Musik Panjang 5–10 Jam Ringan &amp; Otomatis</h3>
+                            <p class="mt-1.5 text-xs leading-relaxed text-slate-400">
+                                Perpanjang musik relaksasi 1–3 menit + klip Image-to-Video (atau hasil render Visualizer Studio) menjadi video YouTube 1–10 jam dalam hitungan detik.
+                            </p>
+                            <ul class="mt-4 space-y-2 border-t border-slate-800 pt-4 text-xs text-slate-200">
+                                <li class="flex items-start gap-2"><span class="text-cyan-300">✓</span><span>Overlay bawaan siap tempel: Hujan Rintik, Asap/Kabut, Awan, Bintang, &amp; Kunang-kunang</span></li>
+                                <li class="flex items-start gap-2"><span class="text-cyan-300">✓</span><span>Upload overlay PNG/video efek sendiri + Logo Channel + Visualizer Spektrum Audio</span></li>
+                                <li class="flex items-start gap-2"><span class="text-cyan-300">✓</span><span>Lapisan suara ambience alam (hujan, ombak, api unggun, malam) + crossfade mulus</span></li>
+                                <li class="flex items-start gap-2"><span class="text-cyan-300">✓</span><span>Auto-upload chunked ke Google Drive &amp; hapus otomatis file besar sementara di VPS</span></li>
                             </ul>
                         </article>
                     </div>
