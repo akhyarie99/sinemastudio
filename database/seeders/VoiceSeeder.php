@@ -6,6 +6,7 @@ namespace Database\Seeders;
 
 use App\Models\Voice;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\Cache;
 
 class VoiceSeeder extends Seeder
 {
@@ -70,6 +71,13 @@ class VoiceSeeder extends Seeder
             ['ustadzah-maryam', 'Ustadzah Maryam (Bahasa Arab & Doa)', 'Lembut, Fasih & Edukasi Arab', 'Bahasa Arab & Murottal', 'female', 'Laomedeia', 'gentle, serene, fluent Arabic Fusha female narrator ideal for daily prayers, Islamic stories, and family guidance'],
             ['faisal-ar', 'Faisal (Dokumenter & Berita Arab)', 'Tegas & Jelas (Arab Fusha)', 'Bahasa Arab & Murottal', 'male', 'Charon', 'authoritative, clear, broadcast-grade Arabic Fusha narrator for history and documentary storytelling'],
             ['yasmin-ar', 'Yasmin (Kisah & Doa Anak Arab)', 'Ceria & Fasih (Arab Anak/Ibu)', 'Bahasa Arab & Murottal', 'female', 'Callirrhoe', 'bright, clear, warm Arabic Fusha female storyteller for kids prayers, morals, and bilingual Indo-Arabic tales'],
+            // Bahasa Jawa: Dewasa & Anak-Anak (6)
+            ['mas-bagas-jv', 'Mas Bagas (Jawa Dewasa Pria)', 'Santai, Ngoko/Krama & Komunikatif', 'Bahasa Jawa (Dewasa & Anak)', 'male', 'Puck', 'warm, expressive Javanese Indonesian adult male narrator, natural Javanese Ngoko and Krama tone for storytelling, vlogs, and daily wisdom'],
+            ['pakdhe-wiro-jv', 'Pakdhe Wiro (Jawa Sepuh / Wayang)', 'Berwibawa, Teduh & Petuah Krama', 'Bahasa Jawa (Dewasa & Anak)', 'male', 'Charon', 'deep, wise, calm elderly Javanese male storyteller voice, dignified Krama Inggil cadence for wayang legends, history, and moral advice'],
+            ['mbak-sekar-jv', 'Mbak Sekar (Jawa Dewasa Wanita)', 'Lembut, Anggun & Storytelling', 'Bahasa Jawa (Dewasa & Anak)', 'female', 'Kore', 'gentle, warm, graceful Javanese adult female storyteller voice, soothing natural Javanese intonation for family tales, drama, and culture'],
+            ['budhe-ratri-jv', 'Budhe Ratri (Jawa Krama & Keluarga)', 'Sabar, Teduh & Keibuan', 'Bahasa Jawa (Dewasa & Anak)', 'female', 'Laomedeia', 'serene, caring, comforting Javanese motherly voice with smooth Krama Madya articulation for wisdom, prayers, and family guidance'],
+            ['tole-dimas-jv', 'Tole Dimas (Anak Laki-laki Jawa)', 'Ceria, Polos & Lincah (6-9 Thn)', 'Bahasa Jawa (Dewasa & Anak)', 'male', 'Fenrir', 'bright, playful, cheerful young Javanese boy voice, expressive and natural for Javanese kids fables, dongeng bocah, and educational stories'],
+            ['genduk-sari-jv', 'Genduk Sari (Anak Perempuan Jawa)', 'Manis, Ramah & Mendongeng (6-9 Thn)', 'Bahasa Jawa (Dewasa & Anak)', 'female', 'Leda', 'sweet, cheerful, clear young Javanese little girl voice with playful warm intonation for children tales and Javanese family stories'],
         ];
 
         foreach ($voices as $index => [$slug, $displayName, $persona, $category, $gender, $providerVoice, $stylePrompt]) {
@@ -89,5 +97,7 @@ class VoiceSeeder extends Seeder
                 ]
             );
         }
+
+        Cache::forget('api:catalog:v1');
     }
 }

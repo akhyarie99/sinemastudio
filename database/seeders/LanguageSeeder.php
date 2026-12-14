@@ -6,6 +6,7 @@ namespace Database\Seeders;
 
 use App\Models\Language;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\Cache;
 
 class LanguageSeeder extends Seeder
 {
@@ -14,6 +15,7 @@ class LanguageSeeder extends Seeder
         $languages = [
             ['id', 'Bahasa Indonesia', 'Bahasa Indonesia', 'id-ID'],
             ['en', 'English', 'English', 'en-US'],
+            ['jv', 'Bahasa Jawa', 'Basa Jawa', 'jv-ID'],
             ['ms', 'Malay', 'Bahasa Melayu', 'ms-MY'],
             ['ar', 'Arabic', 'العربية', 'ar-XA'],
             ['es', 'Spanish', 'Español', 'es-ES'],
@@ -41,5 +43,7 @@ class LanguageSeeder extends Seeder
                 ]
             );
         }
+
+        Cache::forget('api:catalog:v1');
     }
 }

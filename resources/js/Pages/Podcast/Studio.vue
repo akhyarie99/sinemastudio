@@ -109,12 +109,14 @@ const languages = computed(() => catalogStore.catalog?.languages ?? []);
 const voices = computed(() => catalogStore.catalog?.voices ?? []);
 const motionVoicePresets = new Set(['Kore', 'Aoede', 'Leda', 'Zephyr', 'Charon', 'Orus', 'Puck', 'Fenrir']);
 const arabicVoices = computed(() => voices.value.filter((v) => v.category === 'Bahasa Arab & Murottal'));
+const javaneseVoices = computed(() => voices.value.filter((v) => v.category === 'Bahasa Jawa (Dewasa & Anak)'));
 const kidsVoices = computed(() => voices.value.filter((v) => v.category === 'Cerita Anak'));
 const recommendedVoices = computed(() =>
     voices.value.filter(
         (v) =>
             v.category !== 'Cerita Anak' &&
             v.category !== 'Bahasa Arab & Murottal' &&
+            v.category !== 'Bahasa Jawa (Dewasa & Anak)' &&
             motionVoicePresets.has(v.provider_voice),
     ),
 );
@@ -123,6 +125,7 @@ const otherVoices = computed(() =>
         (v) =>
             v.category !== 'Cerita Anak' &&
             v.category !== 'Bahasa Arab & Murottal' &&
+            v.category !== 'Bahasa Jawa (Dewasa & Anak)' &&
             !motionVoicePresets.has(v.provider_voice),
     ),
 );
@@ -1074,6 +1077,9 @@ onBeforeUnmount(() => {
                                 v-model="state.host_voice_id"
                                 class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
                             >
+                                <optgroup v-if="javaneseVoices.length" label="Bahasa Jawa (Dewasa &amp; Anak)">
+                                    <option v-for="v in javaneseVoices" :key="v.id" :value="v.id">{{ v.display_name }} • {{ v.persona }}</option>
+                                </optgroup>
                                 <optgroup v-if="arabicVoices.length" label="Bahasa Arab &amp; Murottal">
                                     <option v-for="v in arabicVoices" :key="v.id" :value="v.id">{{ v.display_name }} • {{ v.persona }}</option>
                                 </optgroup>
@@ -1132,6 +1138,9 @@ onBeforeUnmount(() => {
                                 v-model="state.guest_voice_id"
                                 class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-slate-100"
                             >
+                                <optgroup v-if="javaneseVoices.length" label="Bahasa Jawa (Dewasa &amp; Anak)">
+                                    <option v-for="v in javaneseVoices" :key="v.id" :value="v.id">{{ v.display_name }} • {{ v.persona }}</option>
+                                </optgroup>
                                 <optgroup v-if="arabicVoices.length" label="Bahasa Arab &amp; Murottal">
                                     <option v-for="v in arabicVoices" :key="v.id" :value="v.id">{{ v.display_name }} • {{ v.persona }}</option>
                                 </optgroup>

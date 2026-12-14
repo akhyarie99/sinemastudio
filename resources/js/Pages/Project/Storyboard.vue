@@ -135,12 +135,17 @@ async function openExternalTool(url: string, prompt: string): Promise<void> {
 }
 
 const visualStyles = computed(() => catalogStore.catalog?.visual_styles ?? []);
+const javaneseVoices = computed(() => (catalogStore.catalog?.voices ?? []).filter((v) => v.category === 'Bahasa Jawa (Dewasa & Anak)'));
 const kidsVoices = computed(() => (catalogStore.catalog?.voices ?? []).filter((v) => v.category === 'Cerita Anak'));
 const femaleVoices = computed(() =>
-    (catalogStore.catalog?.voices ?? []).filter((v) => v.gender === 'female' && v.category !== 'Cerita Anak'),
+    (catalogStore.catalog?.voices ?? []).filter(
+        (v) => v.gender === 'female' && v.category !== 'Cerita Anak' && v.category !== 'Bahasa Jawa (Dewasa & Anak)',
+    ),
 );
 const maleVoices = computed(() =>
-    (catalogStore.catalog?.voices ?? []).filter((v) => v.gender === 'male' && v.category !== 'Cerita Anak'),
+    (catalogStore.catalog?.voices ?? []).filter(
+        (v) => v.gender === 'male' && v.category !== 'Cerita Anak' && v.category !== 'Bahasa Jawa (Dewasa & Anak)',
+    ),
 );
 
 let eventSource: EventSource | null = null;
@@ -542,6 +547,11 @@ onBeforeUnmount(() => {
                         class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
                         @change="updateProjectSettings"
                     >
+                        <optgroup v-if="javaneseVoices.length" label="Bahasa Jawa (Dewasa &amp; Anak)">
+                            <option v-for="v in javaneseVoices" :key="v.id" :value="v.id">
+                                {{ v.display_name }} • {{ v.persona }}
+                            </option>
+                        </optgroup>
                         <optgroup :label="t('video_ai.voice_kids')">
                             <option v-for="v in kidsVoices" :key="v.id" :value="v.id">
                                 {{ v.display_name }} • {{ v.persona }} ({{ v.category }})

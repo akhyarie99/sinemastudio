@@ -47,16 +47,23 @@ final class ArabicTashkeelService
      */
     public static function promptInstruction(string $languageCode, string $contextText = ''): string
     {
-        $isArabicLang = strtolower(trim($languageCode)) === 'ar';
+        $lang = strtolower(trim($languageCode));
+        $instructions = [];
+
+        if ($lang === 'jv' || preg_match('/\b(basa jawa|bahasa jawa|ngoko|krama inggil|jawani)\b/i', $contextText) === 1) {
+            $instructions[] = 'Wajib tulis naskah dalam Bahasa Jawa yang alami, luwes, dan enak dibacakan oleh Voice Over TTS (gunakan tingkat tutur Ngoko atau Krama sesuai tema/karakter, eja konsonan "dh"/"th" dan vokal "é"/"è" bila membantu ketepatan pelafalan agar logat Jawa terdengar jelas).';
+        }
+
+        $isArabicLang = $lang === 'ar';
         $hasArabicContext = self::hasArabic($contextText)
             || preg_match('/\b(arab|arabic|doa|hadis|hadits|ayat|alquran|murottal|hijaiyah|islami)\b/i', $contextText) === 1;
 
-        if (! $isArabicLang && ! $hasArabicContext) {
-            return '';
+        if ($isArabicLang || $hasArabicContext) {
+            $instructions[] = 'Wajib tambahkan harakat / tashkeel bahasa Arab yang lengkap, akurat, dan jelas (التشكيل الكامل: Fathah, Kasrah, Dammah, Sukun, Shaddah, Tanwin) pada setiap kata berbahasa Arab atau kutipan doa/ayat agar terbaca fasih oleh Voice Over TTS (jangan menulis Arab gundul tanpa harakat). '
+                .'Jika naskah mencampur huruf Latin (Indonesia/Inggris) dengan tulisan Arab, WAJIB tempatkan setiap kalimat/kutipan Arab di baris tersendiri (pisahkan dengan baris baru sebelum dan sesudah teks Arab).';
         }
 
-        return ' Wajib tambahkan harakat / tashkeel bahasa Arab yang lengkap, akurat, dan jelas (التشكيل الكامل: Fathah, Kasrah, Dammah, Sukun, Shaddah, Tanwin) pada setiap kata berbahasa Arab atau kutipan doa/ayat agar terbaca fasih oleh Voice Over TTS (jangan menulis Arab gundul tanpa harakat). '
-            .'Jika naskah mencampur huruf Latin (Indonesia/Inggris) dengan tulisan Arab, WAJIB tempatkan setiap kalimat/kutipan Arab di baris tersendiri (pisahkan dengan baris baru sebelum dan sesudah teks Arab). ';
+        return $instructions === [] ? '' : ' '.implode(' ', $instructions).' ';
     }
 
     /**

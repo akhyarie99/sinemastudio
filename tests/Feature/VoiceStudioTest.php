@@ -292,3 +292,61 @@ it('automatically formats mixed Indonesian, English, and Arabic lines when gener
     expect($project->render_settings['voice_script'] ?? '')
         ->toBe("Selamat pagi sahabat, stay strong! Ingatlah firman-Nya:\nوَاصْبِرْ وَمَا صَبْرُكَ إِلَّا بِاللَّهِ.\nSemoga harimu berkah.");
 });
+
+it('exposes Javanese language and adult plus kid VO voices and injects Basa Jawa rules in script prompts', function () {
+    $this->seed(DatabaseSeeder::class);
+
+    $owner = User::factory()->create(['credit_balance' => 4]);
+
+    $catalog = $this->actingAs($owner)->getJson('/api/catalog')->assertOk();
+    expect(collect($catalog->json('languages'))->pluck('code'))->toContain('jv');
+
+    $jvVoices = collect($catalog->json('voices'))
+        ->where('category', 'Bahasa Jawa (Dewasa & Anak)');
+    expect($jvVoices)->toHaveCount(6)
+        ->and($jvVoices->where('gender', 'male'))->toHaveCount(3)
+        ->and($jvVoices->where('gender', 'female'))->toHaveCount(3);
+
+    $capturedSystem = '';
+    Http::fake([
+        'https://generativelanguage.googleapis.com/v1beta/models?*' => Http::response(['models' => []], 200),
+        'https://generativelanguage.googleapis.com/v1beta/models/*:generateContent*' => function ($request) use (&$capturedSystem) {
+            $capturedSystem = (string) ($request->data()['systemInstruction']['parts'][0]['text'] ?? '');
+
+            return Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [['text' => json_encode([
+                        'title' => 'Piwulang Esuk',
+                        'narration' => 'Sugeng enjang para sedherek. Ayo padha njaga budi pekerti lan tansah rukun marang sapadha-padha.',
+                    ])]]],
+                ]],
+            ], 200);
+        },
+    ]);
+
+    app(ApiKeyService::class)->store($owner, ApiKeyProvider::Gemini, ['api_key' => 'AIzaVoiceJawaKey0001']);
+
+    $createRes = $this->actingAs($owner)
+        ->postJson('/api/projects', [
+            'type' => 'voice',
+            'topic' => 'Dongeng kancil lan baya nganggo basa Jawa',
+            'language_code' => 'jv',
+            'duration_minutes' => 1,
+        ])
+        ->assertCreated();
+
+    $uuid = (string) $createRes->json('project.uuid');
+
+    $this->actingAs($owner)
+        ->postJson("/api/projects/{$uuid}/voice/script", [
+            'idea' => 'Dongeng kancil lan baya nganggo basa Jawa',
+            'duration_minutes' => 1,
+            'language_code' => 'jv',
+        ])
+        ->assertAccepted();
+
+    $project = Project::query()->where('uuid', $uuid)->firstOrFail();
+    expect($capturedSystem)->toContain('Bahasa Jawa')
+        ->and($project->render_settings['voice_script'] ?? '')
+        ->toContain('Sugeng enjang');
+});
