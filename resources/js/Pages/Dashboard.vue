@@ -58,6 +58,23 @@ const adCategory = ref<'unboxing' | 'fashion' | 'food' | 'app' | 'catalog'>('unb
 const adBrand = ref('');
 const adBrief = ref('');
 const adAspect = ref<'16:9' | '9:16'>('16:9');
+const projectCategory = ref('');
+const categoryPresets = [
+    'Islami',
+    'Edukasi',
+    'Horor',
+    'Iklan',
+    'Musik Relaksasi',
+    'Podcast',
+    'Cerita & Dongeng',
+    'Berita & Opini',
+    'Umum',
+];
+
+function toggleCategoryPreset(preset: string): void {
+    projectCategory.value = projectCategory.value === preset ? '' : preset;
+}
+
 const phoneWaInput = ref('');
 const savingPhoneWa = ref(false);
 const phoneWaSaved = ref(false);
@@ -125,6 +142,8 @@ async function handleGenerateAngles(openKeyModal: (provider: 'gemini' | 'cloudfl
         if (!projectUuid.value) {
             const created = await api.createProject({
                 type: 'video',
+                title: undefined,
+                category: projectCategory.value.trim() || undefined,
                 niche_slug: selectedNiche.value.slug,
                 topic: topic.value.trim(),
                 language_code: languageCode.value,
@@ -226,6 +245,7 @@ async function startMotionProject(styleSlug: string): Promise<void> {
     try {
         const res = await api.createProject({
             type: 'motion',
+            category: projectCategory.value.trim() || undefined,
             motion_style_slug: styleSlug,
             aspect_ratio: '9:16',
         });
@@ -245,6 +265,7 @@ async function startVoiceProject(): Promise<void> {
         const parsedMinutes = Math.max(0.5, Math.min(15, Number(voiceDuration.value) || 3));
         const res = await api.createProject({
             type: 'voice',
+            category: projectCategory.value.trim() || undefined,
             topic: voiceTopic.value.trim() || undefined,
             language_code: voiceLanguage.value,
             duration_minutes: parsedMinutes,
@@ -267,6 +288,7 @@ async function startVisualizerProject(): Promise<void> {
         const res = await api.createProject({
             type: 'visualizer',
             title: visualizerTitle.value.trim() || undefined,
+            category: projectCategory.value.trim() || undefined,
             aspect_ratio: visualizerAspect.value,
         });
         router.visit(`/visualizer/${res.project.uuid}`);
@@ -287,6 +309,7 @@ async function startPodcastProject(): Promise<void> {
         const parsedMinutes = Math.max(0.5, Math.min(15, Number(podcastDuration.value) || 3));
         const res = await api.createProject({
             type: 'podcast',
+            category: projectCategory.value.trim() || undefined,
             topic: podcastTopic.value.trim() || undefined,
             language_code: podcastLanguage.value,
             duration_minutes: parsedMinutes,
@@ -311,6 +334,7 @@ async function startAdProject(): Promise<void> {
         const res = await api.createProject({
             type: 'ad',
             title: adBrand.value.trim() || undefined,
+            category: projectCategory.value.trim() || undefined,
             topic: adBrief.value.trim() || undefined,
             aspect_ratio: adAspect.value,
             ad_category: adCategory.value,
@@ -510,6 +534,46 @@ onMounted(() => {
             >
                 🗓 {{ t('dashboard.tab_autopilot') }}
             </Link>
+        </div>
+
+        <div
+            v-if="activeTab !== 'music'"
+            class="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/60 px-4 py-3 text-xs"
+        >
+            <div class="flex flex-wrap items-center gap-1.5">
+                <span class="mr-1 font-semibold text-slate-300">📁 Kategori / Folder Proyek (Opsional):</span>
+                <button
+                    v-for="preset in categoryPresets"
+                    :key="preset"
+                    type="button"
+                    class="rounded-full border px-2.5 py-1 text-[11px] font-medium transition"
+                    :class="
+                        projectCategory === preset
+                            ? 'border-amber-400 bg-amber-400/20 text-amber-300'
+                            : 'border-slate-700 bg-slate-950/60 text-slate-300 hover:border-slate-500'
+                    "
+                    @click="toggleCategoryPreset(preset)"
+                >
+                    {{ preset }}
+                </button>
+            </div>
+            <div class="flex items-center gap-2">
+                <input
+                    v-model="projectCategory"
+                    type="text"
+                    maxlength="60"
+                    placeholder="Atau ketik kategori/channel..."
+                    class="w-52 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+                />
+                <button
+                    v-if="projectCategory"
+                    type="button"
+                    class="rounded-lg border border-slate-700 px-2 py-1 text-[11px] text-slate-400 hover:text-slate-200"
+                    @click="projectCategory = ''"
+                >
+                    Reset
+                </button>
+            </div>
         </div>
 
         <div v-if="errorMsg" class="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">

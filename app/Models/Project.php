@@ -19,6 +19,7 @@ use Illuminate\Support\Str;
  * @property int $user_id
  * @property ProjectType $type
  * @property string $title
+ * @property string|null $category
  * @property int|null $niche_id
  * @property int|null $motion_style_id
  * @property string|null $topic
@@ -49,6 +50,7 @@ class Project extends Model
         'series_part_number',
         'type',
         'title',
+        'category',
         'niche_id',
         'motion_style_id',
         'topic',

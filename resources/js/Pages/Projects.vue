@@ -9,6 +9,7 @@ interface ProjectRow {
     uuid: string;
     type: 'video' | 'motion' | 'voice' | 'visualizer' | 'podcast' | 'ad';
     title: string;
+    category?: string | null;
     duration_minutes: number;
     progress_pct: number;
     scenes_count: number;
@@ -33,12 +34,114 @@ interface DriveConnectionInfo {
 
 const props = defineProps<{
     projects: ProjectRow[];
+    categories?: string[];
     storage_used_bytes: number;
     storage_limit_bytes: number;
     drive_connection?: DriveConnectionInfo | null;
     drive_stats?: { backed_up_count: number; archived_count: number };
     drive_oauth_ready?: boolean;
 }>();
+
+const searchQuery = ref('');
+const selectedCategory = ref<string>('__all__');
+const selectedType = ref<string>('__all__');
+
+const categoryModalProject = ref<ProjectRow | null>(null);
+const categoryInput = ref('');
+const savingCategory = ref(false);
+const categoryError = ref<string | null>(null);
+
+const categoryChips = computed(() => {
+    const counts = new Map<string, number>();
+    let uncategorized = 0;
+
+    for (const p of props.projects) {
+        const cat = (p.category ?? '').trim();
+        if (cat) {
+            counts.set(cat, (counts.get(cat) ?? 0) + 1);
+        } else {
+            uncategorized += 1;
+        }
+    }
+
+    const items: Array<{ key: string; label: string; count: number }> = [
+        { key: '__all__', label: 'Semua', count: props.projects.length },
+    ];
+
+    for (const [cat, count] of Array.from(counts.entries()).sort((a, b) => a[0].localeCompare(b[0]))) {
+        items.push({ key: cat, label: cat, count });
+    }
+
+    if (uncategorized > 0) {
+        items.push({ key: '__none__', label: 'Tanpa Kategori', count: uncategorized });
+    }
+
+    return items;
+});
+
+const availableCategoryOptions = computed(() => {
+    const set = new Set<string>(props.categories ?? []);
+    for (const p of props.projects) {
+        const cat = (p.category ?? '').trim();
+        if (cat) {
+            set.add(cat);
+        }
+    }
+    return Array.from(set);
+});
+
+const filteredProjects = computed(() => {
+    const q = searchQuery.value.trim().toLowerCase();
+    return props.projects.filter((p) => {
+        if (selectedType.value !== '__all__' && p.type !== selectedType.value) {
+            return false;
+        }
+        const cat = (p.category ?? '').trim();
+        if (selectedCategory.value === '__none__') {
+            if (cat !== '') {
+                return false;
+            }
+        } else if (selectedCategory.value !== '__all__') {
+            if (cat !== selectedCategory.value) {
+                return false;
+            }
+        }
+        if (q) {
+            const hay = `${p.title} ${cat} ${p.series_title ?? ''}`.toLowerCase();
+            if (!hay.includes(q)) {
+                return false;
+            }
+        }
+        return true;
+    });
+});
+
+function openCategoryModal(project: ProjectRow): void {
+    categoryModalProject.value = project;
+    categoryInput.value = (project.category ?? '').trim();
+    categoryError.value = null;
+}
+
+async function saveProjectCategory(nextCategory?: string | null): Promise<void> {
+    if (!categoryModalProject.value || savingCategory.value) {
+        return;
+    }
+    savingCategory.value = true;
+    categoryError.value = null;
+    const raw = nextCategory !== undefined ? (nextCategory ?? '') : categoryInput.value;
+    const cleaned = raw.trim();
+    try {
+        await api.updateProject(categoryModalProject.value.uuid, {
+            category: cleaned !== '' ? cleaned : null,
+        });
+        categoryModalProject.value = null;
+        router.reload({ only: ['projects', 'categories'] });
+    } catch (err) {
+        categoryError.value = extractApiError(err).message || (err instanceof Error ? err.message : 'Gagal memperbarui kategori.');
+    } finally {
+        savingCategory.value = false;
+    }
+}
 
 const { t } = useI18n();
 const page = usePage();
@@ -316,15 +419,76 @@ async function handleRestoreProjectArchive(assetUuid: string): Promise<void> {
         </section>
 
         <div
+            v-if="projects.length > 0"
+            class="mb-5 space-y-3 rounded-2xl border border-slate-800 bg-slate-900/60 p-4"
+        >
+            <div class="flex flex-wrap items-center gap-3">
+                <input
+                    v-model="searchQuery"
+                    type="search"
+                    placeholder="Cari judul atau kategori proyek..."
+                    class="min-w-[220px] flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-xs text-slate-100 placeholder-slate-500 focus:border-amber-400 focus:outline-none"
+                />
+                <select
+                    v-model="selectedType"
+                    class="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-200 focus:border-amber-400 focus:outline-none"
+                >
+                    <option value="__all__">Semua Studio</option>
+                    <option value="video">Video AI</option>
+                    <option value="motion">Motion</option>
+                    <option value="voice">Voice Over</option>
+                    <option value="visualizer">Visualizer</option>
+                    <option value="podcast">Podcast</option>
+                    <option value="ad">Iklan Produk</option>
+                </select>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+                <span class="mr-1 text-[11px] font-semibold text-slate-400">📁 Kategori:</span>
+                <button
+                    v-for="chip in categoryChips"
+                    :key="chip.key"
+                    type="button"
+                    class="rounded-full border px-3 py-1 text-[11px] font-medium transition"
+                    :class="
+                        selectedCategory === chip.key
+                            ? 'border-amber-400 bg-amber-400/20 text-amber-300'
+                            : 'border-slate-700 bg-slate-950/70 text-slate-300 hover:border-slate-500'
+                    "
+                    @click="selectedCategory = chip.key"
+                >
+                    {{ chip.label }} ({{ chip.count }})
+                </button>
+            </div>
+        </div>
+
+        <div
             v-if="projects.length === 0"
             class="rounded-2xl border border-dashed border-slate-800 p-8 text-center text-xs text-slate-400"
         >
             {{ t('projects.empty') }}
         </div>
 
+        <div
+            v-else-if="filteredProjects.length === 0"
+            class="rounded-2xl border border-dashed border-slate-800 p-8 text-center text-xs text-slate-400"
+        >
+            <p>Tidak ada proyek yang cocok dengan filter ini.</p>
+            <button
+                type="button"
+                class="mt-3 rounded-lg border border-slate-700 px-3 py-1.5 text-slate-200 hover:border-amber-400"
+                @click="
+                    searchQuery = '';
+                    selectedCategory = '__all__';
+                    selectedType = '__all__';
+                "
+            >
+                Reset Filter
+            </button>
+        </div>
+
         <div v-else class="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
             <article
-                v-for="p in projects"
+                v-for="p in filteredProjects"
                 :key="p.uuid"
                 class="flex flex-col justify-between rounded-2xl border border-slate-800 bg-slate-900/70 p-4"
             >
@@ -338,13 +502,23 @@ async function handleRestoreProjectArchive(assetUuid: string): Promise<void> {
                     <p class="mt-1 text-xs text-slate-400">
                         {{ p.niche?.name ?? p.motion_style?.name ?? 'Studio' }} · {{ p.duration_minutes }} mnt · {{ p.scenes_count }} adegan
                     </p>
-                    <Link
-                        v-if="p.series_uuid"
-                        :href="`/series/${p.series_uuid}`"
-                        class="mt-1.5 inline-block rounded-full border border-violet-500/35 bg-violet-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/25"
-                    >
-                        📚 Seri: {{ p.series_title }} · Part {{ p.series_part_number }}
-                    </Link>
+                    <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        <button
+                            v-if="p.category"
+                            type="button"
+                            class="inline-block rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/25"
+                            @click="selectedCategory = p.category"
+                        >
+                            📁 {{ p.category }}
+                        </button>
+                        <Link
+                            v-if="p.series_uuid"
+                            :href="`/series/${p.series_uuid}`"
+                            class="inline-block rounded-full border border-violet-500/35 bg-violet-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/25"
+                        >
+                            📚 Seri: {{ p.series_title }} · Part {{ p.series_part_number }}
+                        </Link>
+                    </div>
                     <div class="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
                         <div class="h-full bg-emerald-400" :style="{ width: `${p.progress_pct}%` }" />
                     </div>
@@ -385,6 +559,18 @@ async function handleRestoreProjectArchive(assetUuid: string): Promise<void> {
                     <button type="button" class="rounded-lg border border-slate-700 px-2.5 py-1.5 text-slate-300" @click="handleRename(p)">
                         {{ t('projects.rename') }}
                     </button>
+                    <button
+                        type="button"
+                        class="rounded-lg border px-2.5 py-1.5 transition"
+                        :class="
+                            p.category
+                                ? 'border-amber-500/40 bg-amber-500/10 text-amber-300 hover:border-amber-400'
+                                : 'border-slate-700 text-slate-300 hover:border-slate-500'
+                        "
+                        @click="openCategoryModal(p)"
+                    >
+                        🏷️ {{ p.category || 'Kategori' }}
+                    </button>
                     <button type="button" class="rounded-lg border border-slate-700 px-2.5 py-1.5 text-slate-300" @click="handleDuplicate(p.uuid)">
                         {{ t('projects.duplicate') }}
                     </button>
@@ -396,6 +582,81 @@ async function handleRestoreProjectArchive(assetUuid: string): Promise<void> {
                     </button>
                 </div>
             </article>
+        </div>
+
+        <div
+            v-if="categoryModalProject"
+            class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+            @click.self="categoryModalProject = null"
+        >
+            <div class="w-full max-w-md rounded-2xl border border-slate-700 bg-slate-900 p-5 shadow-2xl">
+                <h3 class="text-sm font-bold text-slate-100">📁 Atur Kategori / Folder Proyek</h3>
+                <p class="mt-1 truncate text-xs text-slate-400">{{ categoryModalProject.title }}</p>
+                <p class="mt-1 text-[11px] text-slate-500">
+                    Kategori ini juga dipakai sebagai nama subfolder otomatis saat backup ke Google Drive.
+                </p>
+
+                <div class="mt-3 flex flex-wrap gap-1.5">
+                    <button
+                        v-for="opt in availableCategoryOptions"
+                        :key="opt"
+                        type="button"
+                        class="rounded-full border px-2.5 py-1 text-[11px] font-medium transition"
+                        :class="
+                            categoryInput.trim() === opt
+                                ? 'border-amber-400 bg-amber-400/20 text-amber-300'
+                                : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
+                        "
+                        @click="categoryInput = opt"
+                    >
+                        {{ opt }}
+                    </button>
+                </div>
+
+                <div class="mt-3">
+                    <label class="mb-1 block text-[11px] font-semibold text-slate-300">Atau ketik nama kategori baru</label>
+                    <input
+                        v-model="categoryInput"
+                        type="text"
+                        maxlength="60"
+                        placeholder="Mis. Islami, Horor, Edukasi, Klien A..."
+                        class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 focus:border-amber-400 focus:outline-none"
+                        @keydown.enter.prevent="saveProjectCategory()"
+                    />
+                </div>
+
+                <p v-if="categoryError" class="mt-2 text-xs text-rose-400">{{ categoryError }}</p>
+
+                <div class="mt-4 flex flex-wrap items-center justify-between gap-2">
+                    <button
+                        v-if="categoryModalProject.category"
+                        type="button"
+                        :disabled="savingCategory"
+                        class="rounded-lg border border-rose-500/40 px-3 py-1.5 text-xs text-rose-300 hover:bg-rose-500/10 disabled:opacity-50"
+                        @click="saveProjectCategory(null)"
+                    >
+                        Hapus Kategori
+                    </button>
+                    <span v-else />
+                    <div class="flex items-center gap-2">
+                        <button
+                            type="button"
+                            class="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
+                            @click="categoryModalProject = null"
+                        >
+                            Batal
+                        </button>
+                        <button
+                            type="button"
+                            :disabled="savingCategory"
+                            class="rounded-lg bg-amber-400 px-4 py-1.5 text-xs font-semibold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                            @click="saveProjectCategory()"
+                        >
+                            {{ savingCategory ? 'Menyimpan...' : 'Simpan Kategori' }}
+                        </button>
+                    </div>
+                </div>
+            </div>
         </div>
     </AppLayout>
 </template>

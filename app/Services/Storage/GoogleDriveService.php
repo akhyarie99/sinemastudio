@@ -122,10 +122,11 @@ final class GoogleDriveService
         UserDriveConnection $conn,
         ?string $projectTitle = null,
         ?string $seriesTitle = null,
+        ?string $categoryName = null,
     ): array {
         $accessToken = $this->ensureAccessToken($conn);
 
-        $rootName = (string) config('studio.storage.drive_root_folder', 'Sinema Studio Backup');
+        $rootName = (string) config('studio.storage.drive_root_folder', 'Studio Produksi Backup');
         $rootFolderId = $conn->folder_id;
         if (empty($rootFolderId)) {
             $rootFolderId = $this->ensureFolder($accessToken, $rootName);
@@ -134,6 +135,12 @@ final class GoogleDriveService
 
         $pathParts = [$rootName];
         $targetFolderId = $rootFolderId;
+
+        $catSub = Str::limit(trim((string) $categoryName), 60, '');
+        if ($catSub !== '') {
+            $targetFolderId = $this->ensureFolder($accessToken, $catSub, $targetFolderId);
+            $pathParts[] = $catSub;
+        }
 
         $seriesSub = Str::limit(trim((string) $seriesTitle), 80, '');
         if ($seriesSub !== '') {
@@ -168,6 +175,7 @@ final class GoogleDriveService
             $conn,
             $projectTitle,
             $asset->project?->series?->title,
+            $asset->project?->category,
         );
         $accessToken = $folderInfo['access_token'];
         $targetFolderId = $folderInfo['folder_id'];

@@ -32,6 +32,19 @@ use Inertia\Response;
 
 final class ProjectController extends Controller
 {
+    /** @var list<string> */
+    public const DEFAULT_CATEGORIES = [
+        'Islami',
+        'Edukasi',
+        'Horor',
+        'Iklan',
+        'Musik Relaksasi',
+        'Podcast',
+        'Cerita & Dongeng',
+        'Berita & Opini',
+        'Umum',
+    ];
+
     public function page(Request $request): Response
     {
         /** @var User $user */
@@ -51,6 +64,7 @@ final class ProjectController extends Controller
                     'uuid' => $p->uuid,
                     'type' => $p->type->value,
                     'title' => $p->title,
+                    'category' => $p->category,
                     'duration_minutes' => $p->duration_minutes,
                     'progress_pct' => $p->progress_pct,
                     'scenes_count' => $p->scenes_count,
@@ -72,8 +86,17 @@ final class ProjectController extends Controller
             'archived_count' => Asset::query()->where('user_id', $user->id)->whereNotNull('purged_from_vps_at')->count(),
         ];
 
+        $categories = $projects
+            ->pluck('category')
+            ->filter(fn ($c): bool => is_string($c) && trim($c) !== '')
+            ->merge(self::DEFAULT_CATEGORIES)
+            ->unique()
+            ->values()
+            ->all();
+
         return Inertia::render('Projects', [
             'projects' => $projects,
+            'categories' => $categories,
             'storage_used_bytes' => $user->storage_used_bytes,
             'storage_limit_bytes' => (int) config('studio.storage.max_bytes_per_user', 2 * 1024 * 1024 * 1024),
             'drive_connection' => GoogleDriveController::serializeConnection($user->driveConnection),
@@ -87,8 +110,12 @@ final class ProjectController extends Controller
         /** @var User $user */
         $user = $request->user();
 
+        $categoryFilter = trim((string) $request->query('category', ''));
+
         $projects = Project::query()
             ->where('user_id', $user->id)
+            ->when($categoryFilter === '__none__', fn ($q) => $q->whereNull('category'))
+            ->when($categoryFilter !== '' && $categoryFilter !== '__none__', fn ($q) => $q->where('category', $categoryFilter))
             ->with(['niche:id,slug,name', 'motionStyle:id,slug,name'])
             ->withCount('scenes')
             ->latest('updated_at')
@@ -99,10 +126,11 @@ final class ProjectController extends Controller
 
     public function store(Request $request): JsonResponse
     {
-        /** @var array{type: string, title?: string|null, niche_slug?: string|null, motion_style_slug?: string|null, podcast_style?: string|null, ad_category?: string|null, topic?: string|null, language_code?: string|null, duration_minutes?: float|null, aspect_ratio?: string|null, source_project_uuid?: string|null} $validated */
+        /** @var array{type: string, title?: string|null, category?: string|null, niche_slug?: string|null, motion_style_slug?: string|null, podcast_style?: string|null, ad_category?: string|null, topic?: string|null, language_code?: string|null, duration_minutes?: float|null, aspect_ratio?: string|null, source_project_uuid?: string|null} $validated */
         $validated = $request->validate([
             'type' => ['required', Rule::in(['video', 'motion', 'voice', 'visualizer', 'podcast', 'ad'])],
             'title' => ['nullable', 'string', 'max:200'],
+            'category' => ['nullable', 'string', 'max:60'],
             'niche_slug' => ['nullable', 'string', 'max:60'],
             'motion_style_slug' => ['nullable', 'string', 'max:60'],
             'podcast_style' => ['nullable', Rule::in(['ngobrol_santai', 'tanya_jawab', 'debat_seru', 'kajian_islami', 'storytelling_duo'])],
@@ -215,10 +243,14 @@ final class ProjectController extends Controller
             $title = $topic !== '' ? Str::limit($topic, 80, '') : $fallbackTitle;
         }
 
+        $rawCategory = Str::limit(trim((string) ($validated['category'] ?? '')), 60, '');
+        $category = $rawCategory !== '' ? $rawCategory : null;
+
         $project = Project::query()->create([
             'user_id' => $user->id,
             'type' => $type,
             'title' => $title,
+            'category' => $category,
             'niche_id' => $niche?->id,
             'motion_style_id' => $motionStyle?->id,
             'topic' => $topic !== '' ? $topic : null,
@@ -256,6 +288,7 @@ final class ProjectController extends Controller
         /** @var array<string, mixed> $validated */
         $validated = $request->validate([
             'title' => ['sometimes', 'string', 'max:200'],
+            'category' => ['sometimes', 'nullable', 'string', 'max:60'],
             'topic' => ['sometimes', 'nullable', 'string', 'max:500'],
             'language_code' => ['sometimes', 'string', 'max:8'],
             'duration_minutes' => ['sometimes', 'numeric', 'min:0.5', 'max:30'],
@@ -266,6 +299,11 @@ final class ProjectController extends Controller
             'seo' => ['sometimes', 'nullable', 'array'],
             'render_settings' => ['sometimes', 'nullable', 'array'],
         ]);
+
+        if (array_key_exists('category', $validated)) {
+            $cleanCategory = Str::limit(trim((string) ($validated['category'] ?? '')), 60, '');
+            $validated['category'] = $cleanCategory !== '' ? $cleanCategory : null;
+        }
 
         $styleChanged = array_key_exists('visual_style_id', $validated) && (int) $validated['visual_style_id'] !== (int) $project->visual_style_id;
         $secondaryBefore = $project->render_settings['secondary_visual_style_id'] ?? null;
