@@ -67,8 +67,10 @@ const props = defineProps<{
         client_secret_hint: string;
         redirect_uri: string;
         drive_redirect_uri: string;
+        youtube_redirect_uri: string;
         suggested_login_redirect: string;
         suggested_drive_redirect: string;
+        suggested_youtube_redirect: string;
     };
     music_admin: {
         settings: {
@@ -151,6 +153,7 @@ const oauthClientId = ref(props.google_oauth.client_id || '');
 const oauthClientSecret = ref('');
 const oauthLoginRedirect = ref(props.google_oauth.redirect_uri || props.google_oauth.suggested_login_redirect);
 const oauthDriveRedirect = ref(props.google_oauth.drive_redirect_uri || props.google_oauth.suggested_drive_redirect);
+const oauthYoutubeRedirect = ref(props.google_oauth.youtube_redirect_uri || props.google_oauth.suggested_youtube_redirect);
 const showOauthSecret = ref(false);
 const copiedField = ref<string | null>(null);
 
@@ -425,6 +428,7 @@ async function saveGoogleOAuth(): Promise<void> {
             client_secret: oauthClientSecret.value.trim() || undefined,
             redirect_uri: oauthLoginRedirect.value.trim() || undefined,
             drive_redirect_uri: oauthDriveRedirect.value.trim() || undefined,
+            youtube_redirect_uri: oauthYoutubeRedirect.value.trim() || undefined,
         });
         oauthState.value = res.google_oauth as typeof props.google_oauth;
         oauthClientSecret.value = '';
@@ -1003,6 +1007,24 @@ async function retryMusicDownload(uuid: string): Promise<void> {
                                 </button>
                             </div>
                         </div>
+
+                        <div>
+                            <span class="mb-1 block text-slate-400">Authorized Redirect URI #3 — YouTube Multi-Channel</span>
+                            <div class="flex gap-1.5">
+                                <input
+                                    v-model="oauthYoutubeRedirect"
+                                    type="url"
+                                    class="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 font-mono text-[11px] text-slate-200"
+                                />
+                                <button
+                                    type="button"
+                                    class="shrink-0 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[11px] text-slate-200 hover:bg-slate-700"
+                                    @click="copyRedirectUrl(oauthYoutubeRedirect, 'youtube')"
+                                >
+                                    {{ copiedField === 'youtube' ? 'Disalin ✓' : '📋 Copy' }}
+                                </button>
+                            </div>
+                        </div>
                     </div>
 
                     <div class="flex flex-wrap items-center gap-2 pt-1">
@@ -1050,7 +1072,7 @@ async function retryMusicDownload(uuid: string): Promise<void> {
                             lalu beri nama misalnya <code>Studio Produksi</code>.
                         </li>
                         <li>
-                            <strong>Aktifkan Google Drive API:</strong> Buka
+                            <strong>Aktifkan Google Drive API &amp; YouTube Data API v3:</strong> Buka
                             <a
                                 href="https://console.cloud.google.com/apis/library/drive.googleapis.com"
                                 target="_blank"
@@ -1059,7 +1081,16 @@ async function retryMusicDownload(uuid: string): Promise<void> {
                             >
                                 Google Drive API Library ↗
                             </a>
-                            lalu klik tombol biru <strong>Enable</strong>.
+                            dan
+                            <a
+                                href="https://console.cloud.google.com/apis/library/youtube.googleapis.com"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                class="font-semibold text-rose-300 underline hover:text-rose-200"
+                            >
+                                YouTube Data API v3 Library ↗
+                            </a>
+                            lalu klik <strong>Enable</strong> pada keduanya.
                         </li>
                         <li>
                             <strong>Atur Layar Izin (OAuth Consent):</strong> Buka
@@ -1086,7 +1117,7 @@ async function retryMusicDownload(uuid: string): Promise<void> {
                             → klik <strong>+ Create Credentials → OAuth client ID</strong> → pilih Application type: <strong>Web application</strong>.
                         </li>
                         <li>
-                            <strong>Tempel Kedua Redirect URI:</strong> Salin <strong>Redirect URI #1</strong> &amp; <strong>#2</strong> di sebelah kiri (pakai tombol Copy) ke kolom <em>Authorized redirect URIs</em> di Google Cloud → klik <strong>Create</strong> → salin <strong>Client ID</strong> &amp; <strong>Client Secret</strong> ke form ini dan klik Simpan.
+                            <strong>Tempel Ketiga Redirect URI:</strong> Salin <strong>Redirect URI #1, #2 &amp; #3</strong> di sebelah kiri (pakai tombol Copy) ke kolom <em>Authorized redirect URIs</em> di Google Cloud → klik <strong>Save / Create</strong> → salin <strong>Client ID</strong> &amp; <strong>Client Secret</strong> ke form ini dan klik Simpan.
                         </li>
                     </ol>
                 </div>

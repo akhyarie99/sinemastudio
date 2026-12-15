@@ -636,6 +636,7 @@ export const api = {
         client_secret?: string;
         redirect_uri?: string;
         drive_redirect_uri?: string;
+        youtube_redirect_uri?: string;
     }): Promise<{ google_oauth: Record<string, unknown>; message: string }> {
         const { data } = await http.post('/admin/gateway/google-oauth', payload);
         return data;
@@ -1126,6 +1127,72 @@ export const api = {
         const { data } = await http.post(`/api/projects/${projectUuid}/ad/beats/${beatIndex}/image`, {
             ...(prompt ? { prompt } : {}),
         });
+        return data;
+    },
+
+    // YouTube Multi-Channel Auto-Publisher
+    async youtubeChannels(): Promise<{ channels: Record<string, unknown>[] }> {
+        const { data } = await http.get('/api/youtube/channels');
+        return data;
+    },
+
+    async youtubeUpdateChannel(channelUuid: string, payload: Record<string, unknown>): Promise<{ channels: Record<string, unknown>[]; message: string }> {
+        const { data } = await http.patch(`/api/youtube/channels/${channelUuid}`, payload);
+        return data;
+    },
+
+    async youtubeDisconnectChannel(channelUuid: string): Promise<{ channels: Record<string, unknown>[]; jobs: Record<string, unknown>[]; message: string }> {
+        const { data } = await http.delete(`/api/youtube/channels/${channelUuid}`);
+        return data;
+    },
+
+    async youtubeJobs(): Promise<{ jobs: Record<string, unknown>[] }> {
+        const { data } = await http.get('/api/youtube/jobs');
+        return data;
+    },
+
+    async youtubeDispatchNow(): Promise<{ dispatched: number; jobs: Record<string, unknown>[]; message: string }> {
+        const { data } = await http.post('/api/youtube/dispatch-now');
+        return data;
+    },
+
+    async youtubeQueueAlbum(albumUuid: string, payload: Record<string, unknown>): Promise<{ created_count: number; jobs: Record<string, unknown>[]; message: string }> {
+        const { data } = await http.post(`/api/youtube/queue/album/${albumUuid}`, payload);
+        return data;
+    },
+
+    async youtubeQueueTrack(trackUuid: string, payload: Record<string, unknown>): Promise<{ jobs: Record<string, unknown>[]; message: string }> {
+        const { data } = await http.post(`/api/youtube/queue/track/${trackUuid}`, payload);
+        return data;
+    },
+
+    async youtubeQueueAutopilotItem(itemUuid: string, payload: Record<string, unknown>): Promise<{ job_uuid: string; jobs: Record<string, unknown>[]; message: string }> {
+        const { data } = await http.post(`/api/youtube/queue/autopilot-item/${itemUuid}`, payload);
+        return data;
+    },
+
+    async youtubeQueueLoopJob(loopUuid: string, payload: Record<string, unknown>): Promise<{ jobs: Record<string, unknown>[]; message: string }> {
+        const { data } = await http.post(`/api/youtube/queue/loop/${loopUuid}`, payload);
+        return data;
+    },
+
+    async youtubeQueueAsset(payload: Record<string, unknown>): Promise<{ jobs: Record<string, unknown>[]; message: string }> {
+        const { data } = await http.post('/api/youtube/queue/asset', payload);
+        return data;
+    },
+
+    async youtubeRetryJob(jobUuid: string): Promise<{ jobs: Record<string, unknown>[]; message: string }> {
+        const { data } = await http.post(`/api/youtube/jobs/${jobUuid}/retry`);
+        return data;
+    },
+
+    async youtubeCancelJob(jobUuid: string): Promise<{ jobs: Record<string, unknown>[]; message: string }> {
+        const { data } = await http.post(`/api/youtube/jobs/${jobUuid}/cancel`);
+        return data;
+    },
+
+    async youtubeDeleteJob(jobUuid: string): Promise<{ jobs: Record<string, unknown>[]; message: string }> {
+        const { data } = await http.delete(`/api/youtube/jobs/${jobUuid}`);
         return data;
     },
 };

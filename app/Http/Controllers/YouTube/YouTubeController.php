@@ -1,0 +1,703 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Http\Controllers\YouTube;
+
+use App\Http\Controllers\Controller;
+use App\Jobs\UploadToYouTubeJob;
+use App\Models\Asset;
+use App\Models\ContentScheduleItem;
+use App\Models\MusicAlbum;
+use App\Models\MusicAlbumTrack;
+use App\Models\MusicLoopJob;
+use App\Models\User;
+use App\Models\YoutubeChannel;
+use App\Models\YoutubePublishJob;
+use App\Services\Storage\GoogleOAuthSettingsService;
+use App\Services\Studio\AssetService;
+use App\Services\YouTube\YouTubeApiService;
+use App\Services\YouTube\YouTubeDispatcherService;
+use App\Services\YouTube\YouTubeSchedulerService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\Rule;
+use Inertia\Inertia;
+use Inertia\Response;
+use Laravel\Socialite\Contracts\User as SocialiteUser;
+use Laravel\Socialite\Facades\Socialite;
+use Laravel\Socialite\Two\GoogleProvider as SocialiteGoogleProvider;
+use Symfony\Component\HttpFoundation\RedirectResponse as SymfonyRedirectResponse;
+use Throwable;
+
+final class YouTubeController extends Controller
+{
+    public function __construct(
+        private readonly YouTubeApiService $ytApi,
+        private readonly YouTubeSchedulerService $scheduler,
+        private readonly YouTubeDispatcherService $dispatcher,
+        private readonly AssetService $assetService,
+    ) {
+    }
+
+    public function index(Request $request): Response
+    {
+        GoogleOAuthSettingsService::applyConfig();
+
+        /** @var User $user */
+        $user = $request->user();
+        $redirectUri = $this->resolveRedirectUri($request);
+
+        return Inertia::render('YouTube/Index', [
+            'oauth_configured' => trim((string) config('services.google.client_id', '')) !== ''
+                && trim((string) config('services.google.client_secret', '')) !== '',
+            'youtube_redirect_uri' => $redirectUri,
+            'channels' => $this->serializeChannels($user),
+            'jobs' => $this->serializeJobs($user),
+            'ready_sources' => $this->gatherReadySources($user),
+        ]);
+    }
+
+    public function redirect(Request $request): SymfonyRedirectResponse
+    {
+        GoogleOAuthSettingsService::applyConfig();
+
+        $clientId = trim((string) config('services.google.client_id', ''));
+        if ($clientId === '') {
+            return redirect('/youtube')->with('error', 'Kredensial Google OAuth belum diatur Admin.');
+        }
+
+        $categoryHint = trim((string) $request->query('category', 'umum'));
+        if (in_array($categoryHint, ['cerita', 'musik', 'murotal', 'edukasi', 'iklan', 'umum'], true)) {
+            $request->session()->put('youtube_connect_category', $categoryHint);
+        }
+
+        $redirectUri = $this->resolveRedirectUri($request);
+
+        /** @var SocialiteGoogleProvider $driver */
+        $driver = Socialite::driver('google');
+
+        return $driver
+            ->redirectUrl($redirectUri)
+            ->scopes(YouTubeApiService::oauthScopes())
+            ->with([
+                'access_type' => 'offline',
+                'prompt' => 'consent select_account',
+                'include_granted_scopes' => 'true',
+            ])
+            ->redirect();
+    }
+
+    public function callback(Request $request): SymfonyRedirectResponse
+    {
+        GoogleOAuthSettingsService::applyConfig();
+
+        /** @var User $user */
+        $user = $request->user();
+        $redirectUri = $this->resolveRedirectUri($request);
+        $categoryHint = (string) $request->session()->pull('youtube_connect_category', 'umum');
+
+        try {
+            /** @var SocialiteGoogleProvider $driver */
+            $driver = Socialite::driver('google');
+            /** @var SocialiteUser $googleUser */
+            $googleUser = $driver->redirectUrl($redirectUri)->user();
+        } catch (Throwable $e) {
+            Log::warning('YouTube OAuth callback failed: '.$e->getMessage());
+
+            return redirect('/youtube')->with('error', 'Gagal menghubungkan akun Google YouTube: '.$e->getMessage());
+        }
+
+        $refreshToken = trim((string) ($googleUser->refreshToken ?? ''));
+        $accessToken = trim((string) ($googleUser->token ?? ''));
+        $email = trim((string) ($googleUser->getEmail() ?: $user->email));
+
+        if ($accessToken === '') {
+            return redirect('/youtube')->with('error', 'Google tidak memberikan access token. Coba hubungkan ulang.');
+        }
+
+        try {
+            $fetchedChannels = $this->ytApi->fetchMyChannels($accessToken);
+        } catch (Throwable $e) {
+            return redirect('/youtube')->with('error', $e->getMessage());
+        }
+
+        if ($fetchedChannels === []) {
+            return redirect('/youtube')->with('error', "Akun {$email} belum memiliki Channel YouTube. Buat channel YouTube terlebih dahulu di YouTube Studio, lalu hubungkan kembali.");
+        }
+
+        $countSaved = 0;
+        foreach ($fetchedChannels as $ch) {
+            $existing = YoutubeChannel::query()
+                ->where('user_id', $user->id)
+                ->where('channel_id', $ch['channel_id'])
+                ->first();
+
+            $effectiveRefresh = $refreshToken !== '' ? $refreshToken : ($existing?->decryptedRefreshToken() ?? '');
+            if ($effectiveRefresh === '') {
+                continue;
+            }
+
+            $defaultCatId = match ($categoryHint) {
+                'musik', 'murotal' => '10',
+                'edukasi' => '27',
+                default => '24',
+            };
+
+            YoutubeChannel::query()->updateOrCreate(
+                [
+                    'user_id' => $user->id,
+                    'channel_id' => $ch['channel_id'],
+                ],
+                [
+                    'channel_title' => $ch['title'],
+                    'channel_handle' => $ch['handle'],
+                    'thumbnail_url' => $ch['thumbnail_url'],
+                    'google_email' => $email,
+                    'category_tag' => $existing ? $existing->category_tag : $categoryHint,
+                    'default_category_id' => $existing ? $existing->default_category_id : $defaultCatId,
+                    'refresh_token_encrypted' => Crypt::encryptString($effectiveRefresh),
+                    'access_token_encrypted' => Crypt::encryptString($accessToken),
+                    'token_expires_at' => now()->addSeconds(max(60, (int) ($googleUser->expiresIn ?? 3600))),
+                    'last_error' => null,
+                ],
+            );
+            $countSaved++;
+        }
+
+        if ($countSaved === 0) {
+            return redirect('/youtube')->with('error', 'Google tidak mengirim refresh token. Centang semua izin akses YouTube saat konfirmasi OAuth.');
+        }
+
+        return redirect('/youtube')->with('success', "Berhasil menghubungkan {$countSaved} channel YouTube dari {$email}!");
+    }
+
+    public function listChannels(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        return response()->json([
+            'channels' => $this->serializeChannels($user),
+        ]);
+    }
+
+    public function updateChannel(Request $request, YoutubeChannel $channel): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $this->authorizeOwner($user, $channel->user_id);
+
+        /** @var array{
+         *   category_tag?: string,
+         *   default_privacy?: string,
+         *   default_category_id?: string,
+         *   daily_upload_limit?: int,
+         *   min_gap_minutes?: int
+         * } $validated
+         */
+        $validated = $request->validate([
+            'category_tag' => ['nullable', 'string', 'max:40'],
+            'default_privacy' => ['nullable', Rule::in(['private', 'unlisted', 'public'])],
+            'default_category_id' => ['nullable', 'string', 'max:10'],
+            'daily_upload_limit' => ['nullable', 'integer', 'min:1', 'max:20'],
+            'min_gap_minutes' => ['nullable', 'integer', 'min:15', 'max:1440'],
+        ]);
+
+        $channel->forceFill([
+            'category_tag' => $validated['category_tag'] ?? $channel->category_tag,
+            'default_privacy' => $validated['default_privacy'] ?? $channel->default_privacy,
+            'default_category_id' => $validated['default_category_id'] ?? $channel->default_category_id,
+            'daily_upload_limit' => $validated['daily_upload_limit'] ?? $channel->daily_upload_limit,
+            'min_gap_minutes' => $validated['min_gap_minutes'] ?? $channel->min_gap_minutes,
+        ])->save();
+
+        return response()->json([
+            'channels' => $this->serializeChannels($user),
+            'message' => "Pengaturan channel {$channel->channel_title} diperbarui.",
+        ]);
+    }
+
+    public function disconnectChannel(Request $request, YoutubeChannel $channel): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $this->authorizeOwner($user, $channel->user_id);
+
+        $title = $channel->channel_title;
+        $channel->delete();
+
+        return response()->json([
+            'channels' => $this->serializeChannels($user),
+            'jobs' => $this->serializeJobs($user),
+            'message' => "Channel {$title} berhasil diputuskan.",
+        ]);
+    }
+
+    public function listJobs(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        return response()->json([
+            'jobs' => $this->serializeJobs($user),
+        ]);
+    }
+
+    public function queueAlbum(Request $request, MusicAlbum $album): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $this->authorizeOwner($user, $album->user_id);
+
+        $validated = $request->validate([
+            'channel_uuids' => ['required', 'array', 'min:1', 'max:20'],
+            'channel_uuids.*' => ['required', 'uuid'],
+            'include_full_album' => ['boolean'],
+            'include_tracks' => ['boolean'],
+            'start_at' => ['nullable', 'date'],
+            'interval_hours' => ['integer', 'min:1', 'max:168'],
+            'jitter_minutes' => ['integer', 'min:0', 'max:180'],
+            'per_channel_chunk' => ['integer', 'min:1', 'max:10'],
+            'privacy_status' => [Rule::in(['private', 'unlisted', 'public'])],
+            'create_playlist' => ['boolean'],
+            'playlist_title' => ['nullable', 'string', 'max:140'],
+            'dispatch_now' => ['boolean'],
+        ]);
+
+        $channels = YoutubeChannel::query()
+            ->where('user_id', $user->id)
+            ->whereIn('uuid', $validated['channel_uuids'])
+            ->get()
+            ->all();
+
+        if ($channels === []) {
+            return response()->json(['message' => 'Channel YouTube tidak ditemukan.'], 422);
+        }
+
+        if (count($channels) === 1) {
+            $album->forceFill(['youtube_channel_id' => $channels[0]->id])->save();
+        }
+
+        $jobs = $this->scheduler->enqueueFromAlbumBatch($user, $album, $channels, $validated);
+        if (! empty($validated['dispatch_now'])) {
+            $this->dispatcher->dispatchDue($user->id);
+        }
+
+        return response()->json([
+            'created_count' => count($jobs),
+            'jobs' => $this->serializeJobs($user),
+            'message' => count($jobs).' video album/track berhasil masuk jadwal upload YouTube!',
+        ], 201);
+    }
+
+    public function queueTrack(Request $request, MusicAlbumTrack $track): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $track->loadMissing(['album', 'renderedClipAsset', 'thumbnailAsset']);
+        $this->authorizeOwner($user, $track->album->user_id);
+
+        if ($track->renderedClipAsset === null) {
+            return response()->json(['message' => 'Single MV MP4 untuk track ini belum dirender.'], 422);
+        }
+
+        $validated = $request->validate([
+            'channel_uuid' => ['required', 'uuid'],
+            'title' => ['nullable', 'string', 'max:100'],
+            'description' => ['nullable', 'string', 'max:5000'],
+            'privacy_status' => ['nullable', Rule::in(['private', 'unlisted', 'public'])],
+            'publish_at' => ['nullable', 'date'],
+            'jitter_minutes' => ['nullable', 'integer', 'min:0', 'max:120'],
+            'playlist_title' => ['nullable', 'string', 'max:140'],
+            'dispatch_now' => ['boolean'],
+        ]);
+
+        $channel = YoutubeChannel::query()
+            ->where('user_id', $user->id)
+            ->where('uuid', $validated['channel_uuid'])
+            ->firstOrFail();
+
+        $album = $track->album;
+        $seo = is_array($track->seo_package) ? $track->seo_package : [];
+        $tags = is_array($seo['tags'] ?? null) ? $seo['tags'] : [$album->genre, 'MusicVideo'];
+
+        $job = $this->scheduler->enqueueManualAsset($user, $track->renderedClipAsset, $channel, [
+            'title' => $validated['title'] ?? ($seo['titles'][0] ?? "{$track->title} - {$album->title}"),
+            'description' => $validated['description'] ?? ($seo['description'] ?? ($track->lyrics ?: $album->theme_idea)),
+            'tags' => $tags,
+            'category_id' => '10',
+            'default_language' => $album->language_code ?: 'id',
+            'privacy_status' => $validated['privacy_status'] ?? $channel->default_privacy,
+            'publish_at' => $validated['publish_at'] ?? null,
+            'jitter_minutes' => (int) ($validated['jitter_minutes'] ?? 15),
+            'playlist_title' => $validated['playlist_title'] ?? $album->title,
+            'thumbnail_asset_uuid' => ($track->thumbnailAsset ?: $album->thumbnailAsset)?->uuid,
+        ]);
+
+        $job->forceFill([
+            'source_type' => 'music_track',
+            'source_id' => $track->id,
+        ])->save();
+
+        if (! empty($validated['dispatch_now']) || empty($validated['publish_at'])) {
+            $this->dispatcher->dispatchDue($user->id);
+        }
+
+        return response()->json([
+            'jobs' => $this->serializeJobs($user),
+            'message' => "Single MV \"{$track->title}\" dijadwalkan ke {$channel->channel_title}.",
+        ], 201);
+    }
+
+    public function queueAutopilotItem(Request $request, ContentScheduleItem $item): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $this->authorizeOwner($user, $item->user_id);
+
+        $validated = $request->validate([
+            'channel_uuid' => ['required', 'uuid'],
+            'title' => ['nullable', 'string', 'max:100'],
+            'description' => ['nullable', 'string', 'max:5000'],
+            'privacy_status' => ['nullable', Rule::in(['private', 'unlisted', 'public'])],
+            'category_id' => ['nullable', 'string', 'max:10'],
+            'publish_at' => ['nullable', 'date'],
+            'jitter_minutes' => ['nullable', 'integer', 'min:0', 'max:120'],
+            'playlist_title' => ['nullable', 'string', 'max:140'],
+            'dispatch_now' => ['boolean'],
+        ]);
+
+        $channel = YoutubeChannel::query()
+            ->where('user_id', $user->id)
+            ->where('uuid', $validated['channel_uuid'])
+            ->firstOrFail();
+
+        $job = $this->scheduler->enqueueAutopilotItemManual($user, $item, $channel, $validated);
+        if (! empty($validated['dispatch_now']) || empty($validated['publish_at'])) {
+            $this->dispatcher->dispatchDue($user->id);
+        }
+
+        return response()->json([
+            'job_uuid' => $job->uuid,
+            'jobs' => $this->serializeJobs($user),
+            'message' => "Video Autopilot dijadwalkan ke channel {$channel->channel_title}.",
+        ], 201);
+    }
+
+    public function queueLoopJob(Request $request, MusicLoopJob $loopJob): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $this->authorizeOwner($user, $loopJob->user_id);
+
+        $validated = $request->validate([
+            'channel_uuid' => ['required', 'uuid'],
+            'title' => ['nullable', 'string', 'max:100'],
+            'description' => ['nullable', 'string', 'max:5000'],
+            'privacy_status' => ['nullable', Rule::in(['private', 'unlisted', 'public'])],
+            'publish_at' => ['nullable', 'date'],
+            'jitter_minutes' => ['nullable', 'integer', 'min:0', 'max:120'],
+            'playlist_title' => ['nullable', 'string', 'max:140'],
+            'dispatch_now' => ['boolean'],
+        ]);
+
+        $channel = YoutubeChannel::query()
+            ->where('user_id', $user->id)
+            ->where('uuid', $validated['channel_uuid'])
+            ->firstOrFail();
+
+        $this->scheduler->enqueueFromLoopJob($user, $loopJob, $channel, $validated);
+        if (! empty($validated['dispatch_now']) || empty($validated['publish_at'])) {
+            $this->dispatcher->dispatchDue($user->id);
+        }
+
+        return response()->json([
+            'jobs' => $this->serializeJobs($user),
+            'message' => "Video Looping Relaksasi dijadwalkan ke channel {$channel->channel_title}.",
+        ], 201);
+    }
+
+    public function queueAsset(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'asset_uuid' => ['required', 'uuid'],
+            'channel_uuid' => ['required', 'uuid'],
+            'title' => ['required', 'string', 'min:2', 'max:100'],
+            'description' => ['nullable', 'string', 'max:5000'],
+            'tags' => ['nullable', 'array', 'max:20'],
+            'tags.*' => ['string', 'max:35'],
+            'category_id' => ['nullable', 'string', 'max:10'],
+            'privacy_status' => ['nullable', Rule::in(['private', 'unlisted', 'public'])],
+            'publish_at' => ['nullable', 'date'],
+            'jitter_minutes' => ['nullable', 'integer', 'min:0', 'max:120'],
+            'playlist_title' => ['nullable', 'string', 'max:140'],
+            'thumbnail_asset_uuid' => ['nullable', 'uuid'],
+            'dispatch_now' => ['boolean'],
+        ]);
+
+        $videoAsset = Asset::query()
+            ->where('user_id', $user->id)
+            ->where('uuid', $validated['asset_uuid'])
+            ->firstOrFail();
+
+        $channel = YoutubeChannel::query()
+            ->where('user_id', $user->id)
+            ->where('uuid', $validated['channel_uuid'])
+            ->firstOrFail();
+
+        $this->scheduler->enqueueManualAsset($user, $videoAsset, $channel, $validated);
+        if (! empty($validated['dispatch_now']) || empty($validated['publish_at'])) {
+            $this->dispatcher->dispatchDue($user->id);
+        }
+
+        return response()->json([
+            'jobs' => $this->serializeJobs($user),
+            'message' => "Video dijadwalkan ke {$channel->channel_title}.",
+        ], 201);
+    }
+
+    public function dispatchNow(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $count = $this->dispatcher->dispatchDue($user->id);
+
+        return response()->json([
+            'dispatched' => $count,
+            'jobs' => $this->serializeJobs($user),
+            'message' => $count > 0
+                ? "{$count} antrean upload mulai dijalankan di background."
+                : 'Belum ada antrean upload yang jatuh tempo (atau limit harian channel sudah tercapai).',
+        ]);
+    }
+
+    public function retryJob(Request $request, YoutubePublishJob $job): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $this->authorizeOwner($user, $job->user_id);
+
+        if ($job->status === 'completed') {
+            return response()->json(['message' => 'Video sudah berhasil di-upload ke YouTube.'], 422);
+        }
+
+        $job->forceFill([
+            'status' => 'uploading',
+            'progress' => 2,
+            'error_message' => null,
+            'upload_trigger_at' => now(),
+        ])->save();
+
+        UploadToYouTubeJob::dispatch($job->id);
+
+        return response()->json([
+            'jobs' => $this->serializeJobs($user),
+            'message' => 'Upload ulang dimulai di background.',
+        ]);
+    }
+
+    public function cancelJob(Request $request, YoutubePublishJob $job): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $this->authorizeOwner($user, $job->user_id);
+
+        if ($job->status === 'queued') {
+            $job->forceFill(['status' => 'cancelled'])->save();
+        }
+
+        return response()->json([
+            'jobs' => $this->serializeJobs($user),
+            'message' => 'Antrean dibatalkan.',
+        ]);
+    }
+
+    public function destroyJob(Request $request, YoutubePublishJob $job): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $this->authorizeOwner($user, $job->user_id);
+        $job->delete();
+
+        return response()->json([
+            'jobs' => $this->serializeJobs($user),
+            'message' => 'Riwayat upload dihapus.',
+        ]);
+    }
+
+    private function resolveRedirectUri(Request $request): string
+    {
+        $configured = trim((string) config('services.google.youtube_redirect', ''));
+
+        return $configured !== '' ? $configured : ($request->getSchemeAndHttpHost().'/auth/youtube/callback');
+    }
+
+    private function authorizeOwner(User $user, int $ownerId): void
+    {
+        if ($user->id !== $ownerId && ! $user->isAdmin()) {
+            abort(403, 'Akses ditolak.');
+        }
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function serializeChannels(User $user): array
+    {
+        $channels = YoutubeChannel::query()
+            ->where('user_id', $user->id)
+            ->orderBy('channel_title')
+            ->get();
+
+        return $channels->map(function (YoutubeChannel $ch): array {
+            $uploadedToday = YoutubePublishJob::query()
+                ->where('youtube_channel_id', $ch->id)
+                ->whereIn('status', ['completed', 'uploading'])
+                ->where('updated_at', '>=', now()->subDay())
+                ->count();
+
+            $queuedCount = YoutubePublishJob::query()
+                ->where('youtube_channel_id', $ch->id)
+                ->where('status', 'queued')
+                ->count();
+
+            return [
+                'id' => $ch->id,
+                'uuid' => $ch->uuid,
+                'channel_id' => $ch->channel_id,
+                'channel_title' => $ch->channel_title,
+                'channel_handle' => $ch->channel_handle,
+                'thumbnail_url' => $ch->thumbnail_url,
+                'google_email' => $ch->google_email,
+                'category_tag' => $ch->category_tag,
+                'default_privacy' => $ch->default_privacy,
+                'default_category_id' => $ch->default_category_id,
+                'daily_upload_limit' => $ch->daily_upload_limit,
+                'min_gap_minutes' => $ch->min_gap_minutes,
+                'uploaded_last_24h' => $uploadedToday,
+                'queued_count' => $queuedCount,
+                'last_uploaded_at' => $ch->last_uploaded_at?->timezone('Asia/Jakarta')->format('d M Y H:i'),
+                'last_error' => $ch->last_error,
+            ];
+        })->values()->all();
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function serializeJobs(User $user): array
+    {
+        $tz = (string) config('studio.timezone', 'Asia/Jakarta');
+        $jobs = YoutubePublishJob::query()
+            ->with(['channel:id,uuid,channel_title,channel_handle,category_tag,thumbnail_url'])
+            ->where('user_id', $user->id)
+            ->latest('id')
+            ->limit(60)
+            ->get();
+
+        return $jobs->map(fn (YoutubePublishJob $j): array => [
+            'uuid' => $j->uuid,
+            'source_type' => $j->source_type,
+            'title' => $j->title,
+            'privacy_status' => $j->privacy_status,
+            'effective_privacy' => $j->effective_privacy,
+            'playlist_title' => $j->playlist_title,
+            'status' => $j->status,
+            'progress' => $j->progress,
+            'publish_at' => $j->publish_at?->timezone($tz)->format('d M Y H:i').($j->publish_at ? ' WIB' : ''),
+            'upload_trigger_at' => $j->upload_trigger_at->timezone($tz)->format('d M Y H:i').' WIB',
+            'youtube_video_id' => $j->youtube_video_id,
+            'youtube_url' => $j->youtube_url,
+            'error_message' => $j->error_message,
+            'uploaded_at' => $j->uploaded_at?->timezone($tz)->format('d M Y H:i').($j->uploaded_at ? ' WIB' : ''),
+            'channel' => $j->channel ? [
+                'uuid' => $j->channel->uuid,
+                'title' => $j->channel->channel_title,
+                'handle' => $j->channel->channel_handle,
+                'category_tag' => $j->channel->category_tag,
+                'thumbnail_url' => $j->channel->thumbnail_url,
+            ] : null,
+        ])->values()->all();
+    }
+
+    /**
+     * @return array<string, list<array<string, mixed>>>
+     */
+    private function gatherReadySources(User $user): array
+    {
+        $autopilotItems = ContentScheduleItem::query()
+            ->with(['outputAsset', 'project'])
+            ->where('user_id', $user->id)
+            ->whereNotNull('output_asset_id')
+            ->whereHas('outputAsset', fn ($q) => $q->where('mime', 'like', 'video/%'))
+            ->latest('id')
+            ->limit(20)
+            ->get()
+            ->map(fn (ContentScheduleItem $it): array => [
+                'uuid' => $it->uuid,
+                'title' => $it->project?->title ?: $it->topic,
+                'type' => $it->project_type->value,
+                'asset_uuid' => $it->outputAsset?->uuid,
+                'created_at' => $it->completed_at?->timezone('Asia/Jakarta')->format('d M H:i'),
+            ])->values()->all();
+
+        $albums = MusicAlbum::query()
+            ->with(['compiledAsset', 'tracks.renderedClipAsset'])
+            ->where('user_id', $user->id)
+            ->latest('id')
+            ->limit(15)
+            ->get()
+            ->filter(fn (MusicAlbum $a): bool => $a->compiledAsset !== null || $a->tracks->contains(fn ($t) => $t->renderedClipAsset !== null))
+            ->map(fn (MusicAlbum $a): array => [
+                'uuid' => $a->uuid,
+                'title' => $a->title,
+                'genre' => $a->genre,
+                'has_full_album' => $a->compiledAsset !== null,
+                'ready_tracks_count' => $a->tracks->filter(fn ($t) => $t->renderedClipAsset !== null)->count(),
+            ])->values()->all();
+
+        $loopJobs = MusicLoopJob::query()
+            ->with('outputAsset')
+            ->where('user_id', $user->id)
+            ->where('status', 'completed')
+            ->whereNotNull('output_asset_id')
+            ->latest('id')
+            ->limit(15)
+            ->get()
+            ->map(fn (MusicLoopJob $l): array => [
+                'uuid' => $l->uuid,
+                'title' => $l->title,
+                'duration_minutes' => $l->target_duration_minutes,
+                'asset_uuid' => $l->outputAsset?->uuid,
+            ])->values()->all();
+
+        $videoAssets = Asset::query()
+            ->with('project:id,uuid,title,type')
+            ->where('user_id', $user->id)
+            ->where('mime', 'like', 'video/%')
+            ->latest('id')
+            ->limit(25)
+            ->get()
+            ->map(fn (Asset $a): array => [
+                'uuid' => $a->uuid,
+                'title' => $a->project?->title ?: basename($a->path),
+                'project_type' => $a->project?->type?->value ?: 'render',
+                'duration_ms' => $a->duration_ms,
+                'size_mb' => round(((int) $a->size_bytes) / 1048576, 1),
+                'url' => $this->assetService->signedUrl($a),
+            ])->values()->all();
+
+        return [
+            'autopilot_items' => $autopilotItems,
+            'albums' => $albums,
+            'loop_jobs' => $loopJobs,
+            'video_assets' => $videoAssets,
+        ];
+    }
+}

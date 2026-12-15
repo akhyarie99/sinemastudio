@@ -22,6 +22,11 @@ use Illuminate\Support\Str;
  * @property string $aspect_ratio
  * @property string $language_code
  * @property string $timezone
+ * @property int|null $youtube_channel_id
+ * @property bool $youtube_auto_publish
+ * @property string $youtube_privacy
+ * @property string $youtube_category_id
+ * @property int $youtube_jitter_minutes
  * @property \Illuminate\Support\Carbon|null $last_dispatched_at
  */
 class ContentSchedule extends Model
@@ -37,6 +42,11 @@ class ContentSchedule extends Model
         'aspect_ratio',
         'language_code',
         'timezone',
+        'youtube_channel_id',
+        'youtube_auto_publish',
+        'youtube_privacy',
+        'youtube_category_id',
+        'youtube_jitter_minutes',
         'last_dispatched_at',
     ];
 
@@ -64,6 +74,9 @@ class ContentSchedule extends Model
             'window_days' => 'integer',
             'auto_render' => 'boolean',
             'use_credit_if_quota_empty' => 'boolean',
+            'youtube_channel_id' => 'integer',
+            'youtube_auto_publish' => 'boolean',
+            'youtube_jitter_minutes' => 'integer',
             'last_dispatched_at' => 'datetime',
         ];
     }
@@ -74,6 +87,14 @@ class ContentSchedule extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    /**
+     * @return BelongsTo<YoutubeChannel, $this>
+     */
+    public function youtubeChannel(): BelongsTo
+    {
+        return $this->belongsTo(YoutubeChannel::class, 'youtube_channel_id');
     }
 
     /**

@@ -153,6 +153,22 @@ class User extends Authenticatable
     }
 
     /**
+     * @return HasMany<YoutubeChannel, $this>
+     */
+    public function youtubeChannels(): HasMany
+    {
+        return $this->hasMany(YoutubeChannel::class)->latest('id');
+    }
+
+    /**
+     * @return HasMany<YoutubePublishJob, $this>
+     */
+    public function youtubePublishJobs(): HasMany
+    {
+        return $this->hasMany(YoutubePublishJob::class)->latest('id');
+    }
+
+    /**
      * @return HasMany<MusicAlbum, $this>
      */
     public function musicAlbums(): HasMany

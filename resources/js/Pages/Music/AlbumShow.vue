@@ -92,10 +92,29 @@ const props = defineProps<{
     album: AlbumData;
     music_config: { enabled: boolean; paused: boolean; has_api_key: boolean; credit_cost: number };
     presets: Array<{ id: number; name: string; styles: string; is_instrumental_default: boolean }>;
+    youtube_channels?: Array<{
+        uuid: string;
+        channel_title: string;
+        channel_handle: string | null;
+        category_tag: string;
+        default_privacy: string;
+        thumbnail_url: string | null;
+    }>;
 }>();
 
 const authStore = useAuthStore();
 const album = ref<AlbumData>(props.album);
+const ytChannels = ref(props.youtube_channels ?? []);
+const selectedYtChannels = ref<string[]>(props.youtube_channels?.[0]?.uuid ? [props.youtube_channels[0].uuid] : []);
+const ytIntervalHours = ref(24);
+const ytJitterMinutes = ref(30);
+const ytPerChannelChunk = ref(1);
+const ytCreatePlaylist = ref(true);
+const ytIncludeFull = ref(true);
+const ytIncludeTracks = ref(true);
+const ytPrivacy = ref<'private' | 'unlisted' | 'public'>('private');
+const ytStartAt = ref('');
+const ytSingleChannelUuid = ref<string>(props.youtube_channels?.[0]?.uuid ?? '');
 const noticeMsg = ref<string | null>(null);
 const errorMsg = ref<string | null>(null);
 const busyAction = ref<string | null>(null);
@@ -445,6 +464,66 @@ async function handleGenerateTrackThumbnail(track: TrackItem): Promise<void> {
     }
 }
 
+function toggleYtChannel(uuid: string): void {
+    const idx = selectedYtChannels.value.indexOf(uuid);
+    if (idx >= 0) {
+        selectedYtChannels.value.splice(idx, 1);
+    } else {
+        selectedYtChannels.value.push(uuid);
+    }
+}
+
+async function handleScheduleAlbumYoutube(): Promise<void> {
+    if (selectedYtChannels.value.length === 0) {
+        errorMsg.value = 'Pilih minimal 1 channel YouTube tujuan.';
+        return;
+    }
+    busyAction.value = 'yt_album';
+    errorMsg.value = null;
+    noticeMsg.value = null;
+    try {
+        const res = await api.youtubeQueueAlbum(album.value.uuid, {
+            channel_uuids: selectedYtChannels.value,
+            include_full_album: ytIncludeFull.value,
+            include_tracks: ytIncludeTracks.value,
+            start_at: ytStartAt.value || undefined,
+            interval_hours: ytIntervalHours.value,
+            jitter_minutes: ytJitterMinutes.value,
+            per_channel_chunk: ytPerChannelChunk.value,
+            privacy_status: ytPrivacy.value,
+            create_playlist: ytCreatePlaylist.value,
+            dispatch_now: !ytStartAt.value,
+        });
+        noticeMsg.value = res.message;
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message;
+    } finally {
+        busyAction.value = null;
+    }
+}
+
+async function handleUploadTrackYoutube(track: TrackItem): Promise<void> {
+    const chUuid = ytSingleChannelUuid.value || ytChannels.value[0]?.uuid || '';
+    if (!chUuid) {
+        errorMsg.value = 'Hubungkan channel YouTube terlebih dahulu di menu 📺 YouTube.';
+        return;
+    }
+    busyAction.value = `yt_track_${track.uuid}`;
+    errorMsg.value = null;
+    noticeMsg.value = null;
+    try {
+        const res = await api.youtubeQueueTrack(track.uuid, {
+            channel_uuid: chUuid,
+            dispatch_now: true,
+        });
+        noticeMsg.value = res.message;
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message;
+    } finally {
+        busyAction.value = null;
+    }
+}
+
 onMounted(() => {
     if (hasActiveTasks.value) {
         ensurePolling();
@@ -675,6 +754,94 @@ onBeforeUnmount(() => {
             </div>
         </section>
 
+        <!-- JADWALKAN OTOMATIS KE YOUTUBE MULTI-CHANNEL -->
+        <section class="mb-6 rounded-2xl border border-rose-500/30 bg-rose-950/10 p-5 text-xs">
+            <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-sm font-bold text-rose-200">📺 Jadwalkan &amp; Upload Otomatis ke YouTube (1 Channel / Multi-Channel)</h2>
+                    <p class="text-[11px] text-slate-400">
+                        Upload Album Utuh dan/atau semua Single MV yang sudah dirender ke 1 Channel (+ Playlist otomatis) atau bagi bergiliran ke beberapa Channel dengan jeda acak anti-robot.
+                    </p>
+                </div>
+                <Link href="/youtube" class="rounded-lg border border-rose-500/40 px-3 py-1.5 font-semibold text-rose-200 hover:bg-rose-500/15">
+                    Buka Hub YouTube ({{ ytChannels.length }} Channel) →
+                </Link>
+            </div>
+
+            <div v-if="ytChannels.length === 0" class="rounded-xl border border-dashed border-slate-700 p-4 text-center text-slate-400">
+                Belum ada channel YouTube terhubung. Klik <strong>Buka Hub YouTube</strong> di kanan atas untuk menghubungkan Channel Musik Anda.
+            </div>
+
+            <div v-else class="grid gap-4 lg:grid-cols-12">
+                <div class="space-y-2 lg:col-span-5">
+                    <span class="block font-semibold text-slate-300">Pilih Channel Tujuan (Bisa &gt;1 untuk Round-Robin):</span>
+                    <div class="max-h-32 space-y-1.5 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950 p-2.5">
+                        <label v-for="ch in ytChannels" :key="ch.uuid" class="flex items-center gap-2 text-slate-200">
+                            <input
+                                type="checkbox"
+                                :checked="selectedYtChannels.includes(ch.uuid)"
+                                class="accent-rose-400"
+                                @change="toggleYtChannel(ch.uuid)"
+                            />
+                            <span class="font-semibold">{{ ch.channel_title }}</span>
+                            <span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-amber-300">{{ ch.category_tag }}</span>
+                        </label>
+                    </div>
+                    <div class="flex flex-wrap gap-3 pt-1">
+                        <label class="flex items-center gap-1.5">
+                            <input v-model="ytIncludeFull" type="checkbox" class="accent-rose-400" />
+                            <span>Album Full MP4</span>
+                        </label>
+                        <label class="flex items-center gap-1.5">
+                            <input v-model="ytIncludeTracks" type="checkbox" class="accent-rose-400" />
+                            <span>Single MV Siap</span>
+                        </label>
+                        <label class="flex items-center gap-1.5">
+                            <input v-model="ytCreatePlaylist" type="checkbox" class="accent-rose-400" />
+                            <span>Auto Playlist Album</span>
+                        </label>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:col-span-7">
+                    <label>
+                        <span class="mb-1 block text-slate-400">Mulai (WIB)</span>
+                        <input v-model="ytStartAt" type="datetime-local" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-100" />
+                    </label>
+                    <label>
+                        <span class="mb-1 block text-slate-400">Jarak Video (Jam)</span>
+                        <input v-model.number="ytIntervalHours" type="number" min="1" max="168" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-100" />
+                    </label>
+                    <label>
+                        <span class="mb-1 block text-slate-400">Lagu/Channel/Giliran</span>
+                        <input v-model.number="ytPerChannelChunk" type="number" min="1" max="10" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-100" />
+                    </label>
+                    <label>
+                        <span class="mb-1 block text-slate-400">Acak Anti-Robot (±m)</span>
+                        <input v-model.number="ytJitterMinutes" type="number" min="0" max="180" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-100" />
+                    </label>
+                    <label class="col-span-2">
+                        <span class="mb-1 block text-slate-400">Privasi</span>
+                        <select v-model="ytPrivacy" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-100">
+                            <option value="private">Private / PublishAt Terjadwal</option>
+                            <option value="unlisted">Unlisted</option>
+                            <option value="public">Public (Butuh OAuth Verified)</option>
+                        </select>
+                    </label>
+                    <div class="col-span-2 flex items-end">
+                        <button
+                            type="button"
+                            :disabled="busyAction === 'yt_album'"
+                            class="w-full rounded-xl bg-rose-500 px-4 py-2 font-bold text-white hover:bg-rose-400 disabled:opacity-50"
+                            @click="handleScheduleAlbumYoutube"
+                        >
+                            {{ busyAction === 'yt_album' ? 'Menjadwalkan...' : '🚀 Jadwalkan ke YouTube' }}
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </section>
+
         <!-- DAFTAR TRACK + VIDEO KLIP -->
         <div class="space-y-5">
             <section
@@ -718,6 +885,22 @@ onBeforeUnmount(() => {
                             📤 Upload MP3
                             <input type="file" accept="audio/*" class="hidden" @change="handleUploadTrackAudio(track, $event)" />
                         </label>
+                        <template v-if="track.rendered_mv_url && ytChannels.length > 0">
+                            <select
+                                v-model="ytSingleChannelUuid"
+                                class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-[11px] text-slate-200"
+                            >
+                                <option v-for="ch in ytChannels" :key="ch.uuid" :value="ch.uuid">{{ ch.channel_title }}</option>
+                            </select>
+                            <button
+                                type="button"
+                                :disabled="busyAction === `yt_track_${track.uuid}`"
+                                class="rounded-lg bg-rose-500 px-3 py-1.5 font-bold text-white hover:bg-rose-400 disabled:opacity-50"
+                                @click="handleUploadTrackYoutube(track)"
+                            >
+                                {{ busyAction === `yt_track_${track.uuid}` ? 'Mengirim...' : '📺 Upload Single MV ke YouTube' }}
+                            </button>
+                        </template>
                     </div>
                 </div>
 

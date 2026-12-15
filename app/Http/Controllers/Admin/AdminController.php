@@ -329,6 +329,7 @@ final class AdminController extends Controller
             'client_secret' => ['nullable', 'string', 'max:255'],
             'redirect_uri' => ['nullable', 'url', 'max:255'],
             'drive_redirect_uri' => ['nullable', 'url', 'max:255'],
+            'youtube_redirect_uri' => ['nullable', 'url', 'max:255'],
         ]);
 
         $existingStatus = $this->googleOAuthSettings->maskedStatus($request);
@@ -344,6 +345,7 @@ final class AdminController extends Controller
             plainSecret: $plainSecret !== '' ? $plainSecret : null,
             redirectUri: $validated['redirect_uri'] ?? null,
             driveRedirectUri: $validated['drive_redirect_uri'] ?? null,
+            youtubeRedirectUri: $validated['youtube_redirect_uri'] ?? null,
         );
 
         return response()->json([

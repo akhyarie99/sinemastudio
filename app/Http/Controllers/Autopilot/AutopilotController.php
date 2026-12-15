@@ -11,6 +11,8 @@ use App\Http\Controllers\Controller;
 use App\Models\ContentSchedule;
 use App\Models\ContentScheduleItem;
 use App\Models\User;
+use App\Models\YoutubeChannel;
+use App\Models\YoutubePublishJob;
 use App\Services\Autopilot\AutopilotRunnerService;
 use App\Services\Render\RenderQuotaService;
 use App\Services\Studio\AssetService;
@@ -39,6 +41,7 @@ final class AutopilotController extends Controller
 
         return Inertia::render('Autopilot/Index', [
             'schedules' => $this->serializeSchedules($user),
+            'youtube_channels' => $this->serializeYoutubeChannels($user),
             'free_renders_left' => $this->renderQuotaService->remainingFreeToday($user),
             'ffmpeg_available' => $this->checkFfmpegAvailable(),
         ]);
@@ -128,6 +131,11 @@ final class AutopilotController extends Controller
             'auto_render' => ['boolean'],
             'use_credit_if_quota_empty' => ['boolean'],
             'start_now' => ['boolean'],
+            'youtube_channel_uuid' => ['nullable', 'uuid'],
+            'youtube_auto_publish' => ['boolean'],
+            'youtube_privacy' => ['nullable', Rule::in(['private', 'unlisted', 'public'])],
+            'youtube_category_id' => ['nullable', 'string', 'max:10'],
+            'youtube_jitter_minutes' => ['nullable', 'integer', 'min:0', 'max:120'],
             'items' => ['required', 'array', 'min:1', 'max:60'],
             'items.*.topic' => ['required', 'string', 'min:3', 'max:300'],
             'items.*.project_type' => ['nullable', Rule::in(['video', 'voice', 'motion', 'visualizer'])],
@@ -148,7 +156,16 @@ final class AutopilotController extends Controller
             $timezone,
         );
 
-        $schedule = DB::transaction(function () use ($user, $validated, $timezone, $defaultAutoRender, $defaultUseCredit, $slots): ContentSchedule {
+        $youtubeChannel = null;
+        if (! empty($validated['youtube_channel_uuid'])) {
+            $youtubeChannel = YoutubeChannel::query()
+                ->where('user_id', $user->id)
+                ->where('uuid', $validated['youtube_channel_uuid'])
+                ->first();
+        }
+        $youtubeAutoPublish = $youtubeChannel !== null && (bool) ($validated['youtube_auto_publish'] ?? false);
+
+        $schedule = DB::transaction(function () use ($user, $validated, $timezone, $defaultAutoRender, $defaultUseCredit, $slots, $youtubeChannel, $youtubeAutoPublish): ContentSchedule {
             $schedule = ContentSchedule::query()->create([
                 'uuid' => (string) Str::uuid(),
                 'user_id' => $user->id,
@@ -160,6 +177,11 @@ final class AutopilotController extends Controller
                 'aspect_ratio' => $validated['aspect_ratio'],
                 'language_code' => $validated['language_code'],
                 'timezone' => $timezone,
+                'youtube_channel_id' => $youtubeChannel?->id,
+                'youtube_auto_publish' => $youtubeAutoPublish,
+                'youtube_privacy' => (string) ($validated['youtube_privacy'] ?? $youtubeChannel?->default_privacy ?? 'private'),
+                'youtube_category_id' => (string) ($validated['youtube_category_id'] ?? $youtubeChannel?->default_category_id ?? '24'),
+                'youtube_jitter_minutes' => (int) ($validated['youtube_jitter_minutes'] ?? 25),
             ]);
 
             foreach ($validated['items'] as $idx => $row) {
@@ -346,7 +368,7 @@ final class AutopilotController extends Controller
      */
     private function serializeSchedule(ContentSchedule $schedule): array
     {
-        $schedule->loadMissing(['items.project', 'items.outputAsset']);
+        $schedule->loadMissing(['items.project', 'items.outputAsset', 'youtubeChannel']);
 
         return [
             'uuid' => $schedule->uuid,
@@ -358,6 +380,11 @@ final class AutopilotController extends Controller
             'aspect_ratio' => $schedule->aspect_ratio,
             'language_code' => $schedule->language_code,
             'timezone' => $schedule->timezone,
+            'youtube_channel_uuid' => $schedule->youtubeChannel?->uuid,
+            'youtube_channel_title' => $schedule->youtubeChannel?->channel_title,
+            'youtube_auto_publish' => (bool) $schedule->youtube_auto_publish,
+            'youtube_privacy' => $schedule->youtube_privacy,
+            'youtube_jitter_minutes' => $schedule->youtube_jitter_minutes,
             'created_at' => $schedule->created_at?->toIso8601String(),
             'items' => $schedule->items->map(fn (ContentScheduleItem $i): array => $this->serializeItem($i))->values()->all(),
         ];
@@ -382,6 +409,13 @@ final class AutopilotController extends Controller
         }
 
         $tz = (string) config('studio.timezone', 'Asia/Jakarta');
+
+        $ytJob = YoutubePublishJob::query()
+            ->with('channel:id,uuid,channel_title,category_tag')
+            ->where('source_type', 'autopilot_item')
+            ->where('source_id', $item->id)
+            ->latest('id')
+            ->first();
 
         return [
             'uuid' => $item->uuid,
@@ -408,8 +442,37 @@ final class AutopilotController extends Controller
             'output_ext' => $item->outputAsset !== null ? pathinfo($item->outputAsset->path, PATHINFO_EXTENSION) : null,
             'output_is_archived' => $item->outputAsset?->isArchivedToDrive() ?? false,
             'output_drive_url' => $item->outputAsset?->drive_web_url,
+            'youtube_job' => $ytJob ? [
+                'uuid' => $ytJob->uuid,
+                'status' => $ytJob->status,
+                'youtube_url' => $ytJob->youtube_url,
+                'channel_title' => $ytJob->channel?->channel_title,
+                'publish_at' => $ytJob->publish_at?->setTimezone($tz)->format('d M Y, H:i').($ytJob->publish_at ? ' WIB' : ''),
+                'error_message' => $ytJob->error_message,
+            ] : null,
             'completed_at' => $item->completed_at?->setTimezone($tz)->format('d M Y, H:i'),
         ];
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function serializeYoutubeChannels(User $user): array
+    {
+        return $user->youtubeChannels()
+            ->orderBy('channel_title')
+            ->get()
+            ->map(fn (YoutubeChannel $c): array => [
+                'uuid' => $c->uuid,
+                'channel_title' => $c->channel_title,
+                'channel_handle' => $c->channel_handle,
+                'category_tag' => $c->category_tag,
+                'default_privacy' => $c->default_privacy,
+                'default_category_id' => $c->default_category_id,
+                'thumbnail_url' => $c->thumbnail_url,
+            ])
+            ->values()
+            ->all();
     }
 
     private function checkFfmpegAvailable(): bool

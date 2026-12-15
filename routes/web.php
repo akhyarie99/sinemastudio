@@ -33,6 +33,7 @@ use App\Http\Controllers\Topup\MidtransWebhookController;
 use App\Http\Controllers\Topup\TopupController;
 use App\Http\Controllers\Visualizer\VisualizerController;
 use App\Http\Controllers\Voice\VoiceStudioController;
+use App\Http\Controllers\YouTube\YouTubeController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
@@ -131,6 +132,9 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
     Route::get('/autopilot', [AutopilotController::class, 'index'])->name('autopilot.index');
     Route::get('/auth/google-drive/redirect', [GoogleDriveController::class, 'redirect'])->name('auth.google_drive.redirect');
     Route::get('/auth/google-drive/callback', [GoogleDriveController::class, 'callback'])->name('auth.google_drive.callback');
+    Route::get('/youtube', [YouTubeController::class, 'index'])->name('youtube.index');
+    Route::get('/auth/youtube/redirect', [YouTubeController::class, 'redirect'])->name('auth.youtube.redirect');
+    Route::get('/auth/youtube/callback', [YouTubeController::class, 'callback'])->name('auth.youtube.callback');
     Route::get('/projects', [ProjectController::class, 'page'])->name('projects.page');
     Route::get('/series', [SeriesController::class, 'index'])->name('series.index');
     Route::get('/series/{series}', [SeriesController::class, 'show'])->name('series.show');
@@ -416,5 +420,20 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
         Route::post('/music/loop/from-video', [MusicLoopController::class, 'storeFromVideo'])->name('api.music.loop.from_video');
         Route::get('/music/loop/{loopJob}', [MusicLoopController::class, 'show'])->name('api.music.loop.show');
         Route::delete('/music/loop/{loopJob}', [MusicLoopController::class, 'destroy'])->name('api.music.loop.destroy');
+
+        // YouTube Multi-Channel Auto-Publisher
+        Route::get('/youtube/channels', [YouTubeController::class, 'listChannels'])->name('api.youtube.channels');
+        Route::patch('/youtube/channels/{channel}', [YouTubeController::class, 'updateChannel'])->name('api.youtube.channels.update');
+        Route::delete('/youtube/channels/{channel}', [YouTubeController::class, 'disconnectChannel'])->name('api.youtube.channels.destroy');
+        Route::get('/youtube/jobs', [YouTubeController::class, 'listJobs'])->name('api.youtube.jobs');
+        Route::post('/youtube/dispatch-now', [YouTubeController::class, 'dispatchNow'])->name('api.youtube.dispatch_now');
+        Route::post('/youtube/queue/album/{album}', [YouTubeController::class, 'queueAlbum'])->name('api.youtube.queue_album');
+        Route::post('/youtube/queue/track/{track}', [YouTubeController::class, 'queueTrack'])->name('api.youtube.queue_track');
+        Route::post('/youtube/queue/autopilot-item/{item}', [YouTubeController::class, 'queueAutopilotItem'])->name('api.youtube.queue_autopilot');
+        Route::post('/youtube/queue/loop/{loopJob}', [YouTubeController::class, 'queueLoopJob'])->name('api.youtube.queue_loop');
+        Route::post('/youtube/queue/asset', [YouTubeController::class, 'queueAsset'])->name('api.youtube.queue_asset');
+        Route::post('/youtube/jobs/{job}/retry', [YouTubeController::class, 'retryJob'])->name('api.youtube.jobs.retry');
+        Route::post('/youtube/jobs/{job}/cancel', [YouTubeController::class, 'cancelJob'])->name('api.youtube.jobs.cancel');
+        Route::delete('/youtube/jobs/{job}', [YouTubeController::class, 'destroyJob'])->name('api.youtube.jobs.destroy');
     });
 });

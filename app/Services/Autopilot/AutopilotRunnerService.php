@@ -38,6 +38,8 @@ use App\Services\Studio\ModerationService;
 use App\Services\Studio\PromptTranslatorService;
 use App\Services\Studio\StudioScriptService;
 use App\Services\Visualizer\VisualizerSyncService;
+use App\Services\YouTube\YouTubeDispatcherService;
+use App\Services\YouTube\YouTubeSchedulerService;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -63,6 +65,8 @@ final class AutopilotRunnerService
         private readonly RenderQuotaService $renderQuotaService,
         private readonly MotionPlanSanitizer $motionSanitizer,
         private readonly ArabicTashkeelService $arabicTashkeel,
+        private readonly YouTubeSchedulerService $youtubeScheduler,
+        private readonly YouTubeDispatcherService $youtubeDispatcher,
     ) {
     }
 
@@ -908,6 +912,15 @@ final class AutopilotRunnerService
         ])->save();
 
         $this->notifications->notifyCompleted($item);
+
+        try {
+            $ytJob = $this->youtubeScheduler->enqueueFromAutopilotItem($item);
+            if ($ytJob !== null) {
+                $this->youtubeDispatcher->dispatchDue($user->id);
+            }
+        } catch (Throwable $e) {
+            Log::warning("Autopilot YouTube auto-enqueue skipped for item #{$item->id}: ".$e->getMessage());
+        }
     }
 
     private function advanceQueue(ContentScheduleItem $item, bool $forceChain): void

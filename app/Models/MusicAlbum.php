@@ -29,6 +29,7 @@ use Illuminate\Support\Str;
  * @property array<int, array<string, mixed>>|null $compiled_chapters
  * @property array<string, mixed>|null $seo_package
  * @property int|null $thumbnail_asset_id
+ * @property int|null $youtube_channel_id
  * @property string $status
  * @property string|null $error_message
  */
@@ -54,6 +55,7 @@ class MusicAlbum extends Model
         'compiled_chapters',
         'seo_package',
         'thumbnail_asset_id',
+        'youtube_channel_id',
         'status',
         'error_message',
     ];
@@ -90,6 +92,14 @@ class MusicAlbum extends Model
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
+    }
+
+    /**
+     * @return BelongsTo<YoutubeChannel, $this>
+     */
+    public function youtubeChannel(): BelongsTo
+    {
+        return $this->belongsTo(YoutubeChannel::class, 'youtube_channel_id');
     }
 
     /**

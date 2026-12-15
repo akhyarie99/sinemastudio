@@ -71,6 +71,9 @@ const visuals = ref<VisualOption[]>([]);
 const audios = ref<AudioOption[]>([]);
 const albumPresets = ref<AlbumPresetOption[]>([]);
 const overlays = ref<OverlayOption[]>([]);
+const ytChannels = ref<Array<{ uuid: string; channel_title: string; category_tag: string }>>([]);
+const selectedYtChannelUuid = ref<string>('');
+const uploadingYtUuid = ref<string | null>(null);
 
 // Form state
 const title = ref('Musik Relaksasi Tidur Dalam — 5 Jam');
@@ -329,8 +332,36 @@ function formatMinutesLabel(mins: number): string {
 
 onMounted(async () => {
     await fetchLoopData();
+    try {
+        const res = await api.youtubeChannels();
+        ytChannels.value = res.channels as unknown as Array<{ uuid: string; channel_title: string; category_tag: string }>;
+        selectedYtChannelUuid.value = ytChannels.value[0]?.uuid ?? '';
+    } catch {
+        // optional
+    }
     startPollingIfNeeded();
 });
+
+async function handleSendLoopToYoutube(job: LoopJobItem): Promise<void> {
+    const chUuid = selectedYtChannelUuid.value || ytChannels.value[0]?.uuid || '';
+    if (!chUuid) {
+        errorMsg.value = 'Hubungkan channel YouTube dulu di menu 📺 YouTube.';
+        return;
+    }
+    uploadingYtUuid.value = job.uuid;
+    errorMsg.value = null;
+    try {
+        const res = await api.youtubeQueueLoopJob(job.uuid, {
+            channel_uuid: chUuid,
+            dispatch_now: true,
+        });
+        noticeMsg.value = res.message;
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message;
+    } finally {
+        uploadingYtUuid.value = null;
+    }
+}
 
 onBeforeUnmount(() => {
     if (pollTimer !== null) {
@@ -780,6 +811,24 @@ onBeforeUnmount(() => {
                     >
                         ☁️ Buka di Google Drive
                     </a>
+                    <template v-if="ytChannels.length > 0">
+                        <select
+                            v-model="selectedYtChannelUuid"
+                            class="rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-[11px] text-slate-200"
+                        >
+                            <option v-for="ch in ytChannels" :key="ch.uuid" :value="ch.uuid">
+                                {{ ch.channel_title }}
+                            </option>
+                        </select>
+                        <button
+                            type="button"
+                            :disabled="uploadingYtUuid === job.uuid"
+                            class="rounded-lg bg-rose-500 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-rose-400 disabled:opacity-50"
+                            @click="handleSendLoopToYoutube(job)"
+                        >
+                            {{ uploadingYtUuid === job.uuid ? 'Mengirim...' : '📺 Upload ke YouTube' }}
+                        </button>
+                    </template>
                     <span v-if="job.auto_purged_from_vps" class="text-[10px] text-emerald-300">
                         ✓ File sementara di VPS sudah dibersihkan otomatis (tersimpan aman di Drive).
                     </span>

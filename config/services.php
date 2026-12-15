@@ -47,6 +47,7 @@ return [
         'client_secret' => env('GOOGLE_CLIENT_SECRET'),
         'redirect' => env('GOOGLE_REDIRECT_URI'),
         'drive_redirect' => env('GOOGLE_DRIVE_REDIRECT_URI'),
+        'youtube_redirect' => env('GOOGLE_YOUTUBE_REDIRECT_URI'),
     ],
 
     'midtrans' => [

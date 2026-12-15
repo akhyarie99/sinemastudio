@@ -48,6 +48,11 @@ final class GoogleOAuthSettingsService
             if ($driveRedirect !== '') {
                 config(['services.google.drive_redirect' => $driveRedirect]);
             }
+
+            $youtubeRedirect = trim((string) ($stored['youtube_redirect_uri'] ?? ''));
+            if ($youtubeRedirect !== '') {
+                config(['services.google.youtube_redirect' => $youtubeRedirect]);
+            }
         } catch (Throwable) {
             // Safely ignore during early artisan/test bootstrap or invalid APP_KEY
         }
@@ -58,6 +63,7 @@ final class GoogleOAuthSettingsService
         ?string $plainSecret,
         ?string $redirectUri,
         ?string $driveRedirectUri,
+        ?string $youtubeRedirectUri = null,
     ): void {
         $existing = SiteSetting::getValue(self::SETTING_KEY, []);
         $existingArr = is_array($existing) ? $existing : [];
@@ -79,6 +85,7 @@ final class GoogleOAuthSettingsService
             'client_secret_encrypted' => $encSecret,
             'redirect_uri' => trim((string) $redirectUri),
             'drive_redirect_uri' => trim((string) $driveRedirectUri),
+            'youtube_redirect_uri' => trim((string) $youtubeRedirectUri),
             'updated_at' => now()->toIso8601String(),
         ]);
 
@@ -95,6 +102,7 @@ final class GoogleOAuthSettingsService
             'services.google.client_secret' => env('GOOGLE_CLIENT_SECRET'),
             'services.google.redirect' => env('GOOGLE_REDIRECT_URI'),
             'services.google.drive_redirect' => env('GOOGLE_DRIVE_REDIRECT_URI'),
+            'services.google.youtube_redirect' => env('GOOGLE_YOUTUBE_REDIRECT_URI'),
         ]);
     }
 
@@ -115,6 +123,7 @@ final class GoogleOAuthSettingsService
         $origin = rtrim($request->getSchemeAndHttpHost(), '/');
         $suggestedLogin = "{$origin}/auth/google/callback";
         $suggestedDrive = "{$origin}/auth/google-drive/callback";
+        $suggestedYoutube = "{$origin}/auth/youtube/callback";
 
         $hint = '';
         if ($clientSecret !== '') {
@@ -132,8 +141,10 @@ final class GoogleOAuthSettingsService
             'client_secret_hint' => $hint,
             'redirect_uri' => trim((string) config('services.google.redirect', '')) ?: $suggestedLogin,
             'drive_redirect_uri' => trim((string) config('services.google.drive_redirect', '')) ?: $suggestedDrive,
+            'youtube_redirect_uri' => trim((string) config('services.google.youtube_redirect', '')) ?: $suggestedYoutube,
             'suggested_login_redirect' => $suggestedLogin,
             'suggested_drive_redirect' => $suggestedDrive,
+            'suggested_youtube_redirect' => $suggestedYoutube,
         ];
     }
 }

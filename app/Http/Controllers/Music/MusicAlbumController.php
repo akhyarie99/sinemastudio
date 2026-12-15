@@ -109,6 +109,9 @@ final class MusicAlbumController extends Controller
         Gate::authorize('view', $album);
         $this->settings->ensureDefaultSeedData();
 
+        /** @var User $user */
+        $user = $request->user();
+
         return Inertia::render('Music/AlbumShow', [
             'album' => $this->serializeAlbum($album),
             'music_config' => [
@@ -120,6 +123,19 @@ final class MusicAlbumController extends Controller
             'presets' => MusicStylePreset::query()->where('is_active', true)->orderBy('sort_order')->get(['id', 'name', 'styles', 'is_instrumental_default']),
             'visual_styles' => VisualStyle::query()->where('is_active', true)->orderBy('sort')->get(['slug', 'name', 'icon']),
             'languages' => Language::query()->where('is_active', true)->orderBy('id')->get(['code', 'name']),
+            'youtube_channels' => $user->youtubeChannels()
+                ->orderBy('channel_title')
+                ->get()
+                ->map(fn ($c): array => [
+                    'uuid' => $c->uuid,
+                    'channel_title' => $c->channel_title,
+                    'channel_handle' => $c->channel_handle,
+                    'category_tag' => $c->category_tag,
+                    'default_privacy' => $c->default_privacy,
+                    'thumbnail_url' => $c->thumbnail_url,
+                ])
+                ->values()
+                ->all(),
         ]);
     }
 

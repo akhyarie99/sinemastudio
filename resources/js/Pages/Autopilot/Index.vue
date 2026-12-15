@@ -48,7 +48,25 @@ interface ScheduleItemDto {
     output_ext: string | null;
     output_is_archived?: boolean;
     output_drive_url?: string | null;
+    youtube_job?: {
+        uuid: string;
+        status: string;
+        youtube_url: string | null;
+        channel_title: string | null;
+        publish_at: string | null;
+        error_message: string | null;
+    } | null;
     completed_at: string | null;
+}
+
+interface YoutubeChannelOption {
+    uuid: string;
+    channel_title: string;
+    channel_handle: string | null;
+    category_tag: string;
+    default_privacy: 'private' | 'unlisted' | 'public';
+    default_category_id: string;
+    thumbnail_url: string | null;
 }
 
 interface ScheduleDto {
@@ -60,6 +78,9 @@ interface ScheduleDto {
     use_credit_if_quota_empty: boolean;
     aspect_ratio: string;
     language_code: string;
+    youtube_channel_uuid?: string | null;
+    youtube_channel_title?: string | null;
+    youtube_auto_publish?: boolean;
     items: ScheduleItemDto[];
 }
 
@@ -71,6 +92,7 @@ interface DraftRow {
 
 const props = defineProps<{
     schedules: ScheduleDto[];
+    youtube_channels?: YoutubeChannelOption[];
     free_renders_left: number;
     ffmpeg_available: boolean;
 }>();
@@ -79,6 +101,7 @@ const authStore = useAuthStore();
 const catalogStore = useCatalogStore();
 
 const schedules = ref<ScheduleDto[]>(props.schedules);
+const ytChannels = ref<YoutubeChannelOption[]>(props.youtube_channels ?? []);
 const freeLeft = ref<number>(props.free_renders_left);
 const busy = ref<string | null>(null);
 const bannerMsg = ref<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -102,6 +125,12 @@ const tone = ref('');
 const autoRender = ref(false);
 const useCreditIfQuotaEmpty = ref(false);
 const startNow = ref(true);
+
+const youtubeAutoPublish = ref(false);
+const youtubeChannelUuid = ref<string>(props.youtube_channels?.[0]?.uuid ?? '');
+const youtubePrivacy = ref<'private' | 'unlisted' | 'public'>('private');
+const youtubeJitterMinutes = ref<number>(25);
+const quickYtChannelUuid = ref<string>(props.youtube_channels?.[0]?.uuid ?? '');
 
 const baseTheme = ref('');
 const draftRows = ref<DraftRow[]>(
@@ -213,6 +242,10 @@ async function handleCreateSchedule(): Promise<void> {
             auto_render: autoRender.value,
             use_credit_if_quota_empty: useCreditIfQuotaEmpty.value,
             start_now: startNow.value,
+            youtube_channel_uuid: youtubeAutoPublish.value && youtubeChannelUuid.value ? youtubeChannelUuid.value : null,
+            youtube_auto_publish: youtubeAutoPublish.value && Boolean(youtubeChannelUuid.value),
+            youtube_privacy: youtubePrivacy.value,
+            youtube_jitter_minutes: youtubeJitterMinutes.value,
             items: validRows.map((r) => ({
                 topic: r.topic.trim(),
                 project_type: r.project_type,
@@ -250,6 +283,27 @@ async function handleRunNow(scheduleUuid: string): Promise<void> {
         setBanner('ok', 'Antrean autopilot dijalankan berurutan dari item berikutnya.');
     } catch (err) {
         setBanner('err', extractApiError(err).message || 'Gagal menjalankan jadwal.');
+    } finally {
+        busy.value = null;
+    }
+}
+
+async function handleQueueItemToYoutube(item: ScheduleItemDto): Promise<void> {
+    const chUuid = quickYtChannelUuid.value || ytChannels.value[0]?.uuid || '';
+    if (!chUuid) {
+        setBanner('err', 'Belum ada channel YouTube terhubung. Hubungkan dulu di halaman YouTube.');
+        return;
+    }
+    busy.value = `yt-${item.uuid}`;
+    try {
+        const res = await api.youtubeQueueAutopilotItem(item.uuid, {
+            channel_uuid: chUuid,
+            dispatch_now: true,
+        });
+        await refreshSchedules();
+        setBanner('ok', res.message);
+    } catch (err) {
+        setBanner('err', extractApiError(err).message);
     } finally {
         busy.value = null;
     }
@@ -604,6 +658,52 @@ onBeforeUnmount(() => {
                         </label>
                     </div>
 
+                    <!-- Auto-Upload YouTube Channel -->
+                    <div class="space-y-2.5 rounded-xl border border-rose-500/30 bg-rose-950/15 p-3">
+                        <div class="flex items-center justify-between gap-2">
+                            <label class="flex items-center gap-2">
+                                <input
+                                    v-model="youtubeAutoPublish"
+                                    type="checkbox"
+                                    :disabled="ytChannels.length === 0"
+                                    class="accent-rose-400"
+                                    @change="if (youtubeAutoPublish && !autoRender) { autoRender = true; applyDefaultAutoRenderToRows(); }"
+                                />
+                                <strong class="text-rose-200">📺 Auto-Upload ke Channel YouTube</strong>
+                            </label>
+                            <Link href="/youtube" class="text-[11px] font-semibold text-sky-300 hover:underline">
+                                Kelola Channel ({{ ytChannels.length }}) →
+                            </Link>
+                        </div>
+
+                        <p v-if="ytChannels.length === 0" class="text-[11px] text-slate-400">
+                            Belum ada channel terhubung. Buka menu <strong>📺 YouTube</strong> untuk menghubungkan Channel Cerita atau Channel Musik Anda.
+                        </p>
+
+                        <div v-else-if="youtubeAutoPublish" class="grid grid-cols-2 gap-2">
+                            <label class="col-span-2">
+                                <span class="mb-0.5 block text-[11px] text-slate-400">Channel Tujuan Jadwal Ini</span>
+                                <select v-model="youtubeChannelUuid" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100">
+                                    <option v-for="ch in ytChannels" :key="ch.uuid" :value="ch.uuid">
+                                        {{ ch.channel_title }} ({{ ch.category_tag }})
+                                    </option>
+                                </select>
+                            </label>
+                            <label>
+                                <span class="mb-0.5 block text-[11px] text-slate-400">Privasi</span>
+                                <select v-model="youtubePrivacy" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-100">
+                                    <option value="private">Private / PublishAt</option>
+                                    <option value="unlisted">Unlisted</option>
+                                    <option value="public">Public</option>
+                                </select>
+                            </label>
+                            <label>
+                                <span class="mb-0.5 block text-[11px] text-slate-400">Acak Jam Anti-Robot (±Menit)</span>
+                                <input v-model.number="youtubeJitterMinutes" type="number" min="0" max="120" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2 py-1.5 text-slate-100" />
+                            </label>
+                        </div>
+                    </div>
+
                     <!-- Per-Day Rows -->
                     <div class="space-y-2">
                         <div class="flex items-center justify-between">
@@ -685,6 +785,9 @@ onBeforeUnmount(() => {
                             </div>
                             <p class="mt-0.5 text-[11px] text-slate-400">
                                 {{ sched.items.length }} jadwal · {{ sched.aspect_ratio }} · {{ sched.auto_render ? 'Mode Auto-Render' : 'Mode Review Dulu' }}
+                                <span v-if="sched.youtube_auto_publish && sched.youtube_channel_title" class="ml-1.5 rounded bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-rose-200">
+                                    📺 Auto-YouTube: {{ sched.youtube_channel_title }}
+                                </span>
                             </p>
                         </div>
 
@@ -839,6 +942,40 @@ onBeforeUnmount(() => {
                                 >
                                     {{ copiedItemUuid === item.uuid ? '✓ SEO Tersalin!' : '📋 Salin Judul & Tag Upload Medsos' }}
                                 </button>
+
+                                <a
+                                    v-if="item.youtube_job?.youtube_url"
+                                    :href="item.youtube_job.youtube_url"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    class="rounded-lg bg-rose-500 px-2.5 py-1 font-bold text-white hover:bg-rose-400"
+                                >
+                                    ▶ YouTube ({{ item.youtube_job.channel_title }}) ↗
+                                </a>
+                                <span
+                                    v-else-if="item.youtube_job"
+                                    class="rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1 font-semibold text-rose-200"
+                                >
+                                    📺 YouTube {{ item.youtube_job.status }} ({{ item.youtube_job.channel_title }})
+                                </span>
+                                <template v-else-if="item.output_mime?.startsWith('video/') && ytChannels.length > 0">
+                                    <select
+                                        v-model="quickYtChannelUuid"
+                                        class="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200"
+                                    >
+                                        <option v-for="ch in ytChannels" :key="ch.uuid" :value="ch.uuid">
+                                            {{ ch.channel_title }}
+                                        </option>
+                                    </select>
+                                    <button
+                                        type="button"
+                                        :disabled="busy === `yt-${item.uuid}`"
+                                        class="rounded-lg bg-rose-500 px-2.5 py-1 font-bold text-white hover:bg-rose-400 disabled:opacity-50"
+                                        @click="handleQueueItemToYoutube(item)"
+                                    >
+                                        {{ busy === `yt-${item.uuid}` ? 'Mengirim...' : '📺 Upload ke YouTube' }}
+                                    </button>
+                                </template>
 
                                 <button
                                     v-if="['failed', 'cancelled'].includes(item.status)"
