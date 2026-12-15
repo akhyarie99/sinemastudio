@@ -739,3 +739,95 @@ it('generates YouTube SEO titles/description/tags and Cloudflare thumbnails for 
     $tThumbRes = $this->actingAs($owner)->postJson("/api/album-tracks/{$track->uuid}/thumbnail")->assertOk();
     expect($tThumbRes->json('album.tracks.0.thumbnail_url'))->not->toBeNull();
 });
+
+it('auto-increments duplicate album titles to Vol. 2 and forbids repeating track titles from previous albums', function () {
+    $user = User::factory()->create(['credit_balance' => 10]);
+
+    Http::fake([
+        'https://generativelanguage.googleapis.com/v1beta/models?*' => Http::response(['models' => []], 200),
+        'https://generativelanguage.googleapis.com/v1beta/models/*:generateContent*' => function ($req) {
+            $body = json_encode($req->data());
+            // Verify previous track title is included in prompt exclusion list
+            expect($body)->toContain('Raindrop Rhythm');
+
+            return Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [[
+                        'text' => json_encode([
+                            'character_name' => 'Kenji',
+                            'character_visual_summary' => 'Nocturnal illustrator in olive hoodie inside Kyoto bookshop',
+                            'tracks' => [
+                                [
+                                    'position' => 1,
+                                    // Intentionally collide with previous album track to test hard fallback deduplication
+                                    'title' => 'Raindrop Rhythm',
+                                    'styles' => 'lofi chillhop, mellow piano, 76 bpm',
+                                    'mugen_prompt' => 'Warm lo-fi chillhop beats',
+                                    'lyrics' => '',
+                                    'is_instrumental' => true,
+                                    'shots' => [
+                                        ['position' => 1, 'visual_prompt' => 'Shot 1', 'camera_motion' => 'zoom_in', 'lyric_cue' => 'Intro', 'duration_seconds' => 6],
+                                        ['position' => 2, 'visual_prompt' => 'Shot 2', 'camera_motion' => 'pan_left', 'lyric_cue' => 'Verse', 'duration_seconds' => 6],
+                                        ['position' => 3, 'visual_prompt' => 'Shot 3', 'camera_motion' => 'zoom_out', 'lyric_cue' => 'Bridge', 'duration_seconds' => 6],
+                                        ['position' => 4, 'visual_prompt' => 'Shot 4', 'camera_motion' => 'static', 'lyric_cue' => 'Outro', 'duration_seconds' => 6],
+                                    ],
+                                ],
+                                [
+                                    'position' => 2,
+                                    'title' => 'Kyoto Tea Mist',
+                                    'styles' => 'lofi rhodes jazz, 78 bpm',
+                                    'mugen_prompt' => 'Warm rhodes jazz',
+                                    'lyrics' => '',
+                                    'is_instrumental' => true,
+                                    'shots' => [
+                                        ['position' => 1, 'visual_prompt' => 'Shot 1', 'camera_motion' => 'zoom_in', 'lyric_cue' => 'Intro', 'duration_seconds' => 6],
+                                        ['position' => 2, 'visual_prompt' => 'Shot 2', 'camera_motion' => 'pan_right', 'lyric_cue' => 'Verse', 'duration_seconds' => 6],
+                                        ['position' => 3, 'visual_prompt' => 'Shot 3', 'camera_motion' => 'zoom_out', 'lyric_cue' => 'Bridge', 'duration_seconds' => 6],
+                                        ['position' => 4, 'visual_prompt' => 'Shot 4', 'camera_motion' => 'static', 'lyric_cue' => 'Outro', 'duration_seconds' => 6],
+                                    ],
+                                ],
+                            ],
+                        ]),
+                    ]]],
+                ]],
+            ], 200);
+        },
+    ]);
+
+    app(ApiKeyService::class)->store($user, ApiKeyProvider::Gemini, ['api_key' => 'AIzaDedupeTestKey001']);
+
+    $first = MusicAlbum::query()->create([
+        'uuid' => (string) \Illuminate\Support\Str::uuid(),
+        'user_id' => $user->id,
+        'title' => 'Midnight Rainy Study Sessions',
+        'theme_idea' => 'Cozy cafe lo-fi study beats.',
+        'genre' => 'Lo-Fi Chillhop',
+        'language_code' => 'en',
+        'aspect_ratio' => '16:9',
+        'track_count' => 2,
+    ]);
+    MusicAlbumTrack::query()->create([
+        'uuid' => (string) \Illuminate\Support\Str::uuid(),
+        'music_album_id' => $first->id,
+        'position' => 1,
+        'title' => 'Raindrop Rhythm',
+        'status' => 'planned',
+    ]);
+
+    // Creating an album with the exact same title automatically bumps to Vol. 2 and deduplicates colliding tracks
+    $res = $this->actingAs($user)
+        ->postJson('/api/albums', [
+            'title' => 'Midnight Rainy Study Sessions',
+            'theme_idea' => 'Fresh Kyoto bookshop rain lo-fi study beats.',
+            'genre' => 'Lo-Fi Chillhop',
+            'language_code' => 'en',
+            'track_count' => 2,
+            'auto_plan' => true,
+        ])
+        ->assertCreated();
+
+    expect($res->json('album.title'))->toBe('Midnight Rainy Study Sessions — Vol. 2')
+        ->and($res->json('album.tracks.0.title'))->not->toBe('Raindrop Rhythm')
+        ->and($res->json('album.tracks.0.title'))->toContain('Raindrop Rhythm (')
+        ->and($res->json('album.tracks.1.title'))->toBe('Kyoto Tea Mist');
+});

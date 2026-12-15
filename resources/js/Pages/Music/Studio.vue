@@ -271,15 +271,79 @@ const songTemplates: SongTemplate[] = [
     },
 ];
 
-function applyAlbumTemplate(tpl: AlbumTemplate): void {
-    albumTitle.value = tpl.title;
-    albumIdea.value = tpl.idea;
+const albumVariationIdx = ref(0);
+const albumAtmosphereTwists = [
+    {
+        suffix: 'Kyoto Rainy Bookshop',
+        ideaAdd: 'Atmosphere shift: quiet Kyoto wooden antique bookshop at night, smell of old paper & warm green tea, gentle rain on lantern-lit alleyways.',
+        charOverride: 'Young traveler reading and sketching by a lantern-lit Kyoto wooden bookshop window overlooking misty rain droplets at midnight',
+    },
+    {
+        suffix: 'Tokyo Midnight Rooftop',
+        ideaAdd: 'Atmosphere shift: tranquil Tokyo apartment balcony above distant neon bokeh glow, cool breeze, warm table lamp, and late-night vinyl rhythm.',
+        charOverride: 'Young nocturnal producer in olive hoodie wearing headphones beside a rooftop balcony desk with Tokyo skyline bokeh glowing softly in distance',
+    },
+    {
+        suffix: 'Alpine Cabin Fireplace',
+        ideaAdd: 'Atmosphere shift: secluded pine forest wooden cabin with warm crackling hearth, snow-dusted pines outside, hot cocoa, and serene acoustic calm.',
+        charOverride: 'Relaxed musician sitting near a warm stone fireplace inside a cozy wooden pine cabin looking out at misty dusk evergreens',
+    },
+    {
+        suffix: 'Moonlit Conservatory',
+        ideaAdd: 'Atmosphere shift: botanical glass conservatory bathed in soft moonlight, gentle indoor mist on lush ferns, crystal piano notes, and peaceful solitude.',
+        charOverride: 'Serene artist sketching beside indoor hanging lanterns and botanical ferns inside a glowing glass greenhouse under gentle night rain',
+    },
+];
+
+function nextUniqueAlbumTitle(baseTitle: string): string {
+    const existingLower = new Set(albums.value.map((a) => a.title.trim().toLowerCase()));
+    if (!existingLower.has(baseTitle.trim().toLowerCase())) {
+        return baseTitle;
+    }
+    const stripped = baseTitle.replace(/\s*(?:—|-)?\s*Vol\.?\s*\d+$/i, '').trim() || baseTitle;
+    let vol = 2;
+    while (existingLower.has(`${stripped} — Vol. ${vol}`.toLowerCase()) && vol < 99) {
+        vol++;
+    }
+    return `${stripped} — Vol. ${vol}`;
+}
+
+function applyAlbumTemplate(tpl: AlbumTemplate, forceFreshTwist = false): void {
+    const alreadyExists = albums.value.some((a) => a.title.trim().toLowerCase() === tpl.title.trim().toLowerCase());
+    if (alreadyExists || forceFreshTwist) {
+        const twist = albumAtmosphereTwists[albumVariationIdx.value % albumAtmosphereTwists.length];
+        albumVariationIdx.value++;
+        const baseStripped = tpl.title.replace(/\s*(?:—|-)?\s*Vol\.?\s*\d+$/i, '').trim();
+        albumTitle.value = nextUniqueAlbumTitle(`${baseStripped} (${twist.suffix})`);
+        albumIdea.value = `${tpl.idea}\n\n${twist.ideaAdd}`;
+        albumCharacterLock.value = twist.charOverride;
+    } else {
+        albumTitle.value = tpl.title;
+        albumIdea.value = tpl.idea;
+        albumCharacterLock.value = tpl.characterLock;
+    }
     albumGenre.value = tpl.genre;
     albumLanguage.value = tpl.language;
     albumTrackCount.value = tpl.trackCount;
     albumAspect.value = tpl.aspect;
-    albumCharacterLock.value = tpl.characterLock;
-    noticeMsg.value = `Template "${tpl.title}" diisi otomatis! Anda bisa langsung klik Buat Album atau ubah bagian mana pun sesuai selera.`;
+    noticeMsg.value = alreadyExists || forceFreshTwist
+        ? `Variasi baru "${albumTitle.value}" disiapkan! AI juga otomatis menghindari semua judul lagu dari album Anda sebelumnya.`
+        : `Template "${tpl.title}" diisi otomatis! Anda bisa langsung klik Buat Album atau ubah bagian mana pun sesuai selera.`;
+}
+
+function randomizeCurrentAlbumIdea(): void {
+    const twist = albumAtmosphereTwists[albumVariationIdx.value % albumAtmosphereTwists.length];
+    albumVariationIdx.value++;
+    const currentBase = (albumTitle.value.trim() || 'Midnight Chill Sessions')
+        .replace(/\s*\([^)]+\)\s*(?:—\s*Vol\.\s*\d+)?$/i, '')
+        .replace(/\s*(?:—|-)?\s*Vol\.?\s*\d+$/i, '')
+        .trim();
+    albumTitle.value = nextUniqueAlbumTitle(`${currentBase} (${twist.suffix})`);
+    albumIdea.value = albumIdea.value.trim()
+        ? `${albumIdea.value.replace(/\n\nAtmosphere shift:[\s\S]*$/m, '').trim()}\n\n${twist.ideaAdd}`
+        : twist.ideaAdd;
+    albumCharacterLock.value = twist.charOverride;
+    noticeMsg.value = `Variasi baru "${albumTitle.value}" siap dibuatkan 20 track unik!`;
 }
 
 function applySongTemplate(tpl: SongTemplate): void {
@@ -682,7 +746,16 @@ onBeforeUnmount(() => {
                 </p>
 
                 <div class="rounded-xl border border-sky-500/30 bg-sky-950/20 p-3">
-                    <span class="mb-2 block text-[11px] font-bold text-sky-300">📋 Template Contoh Siap Pakai (Klik 1x Isi Semua Kolom):</span>
+                    <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+                        <span class="text-[11px] font-bold text-sky-300">📋 Template Contoh Siap Pakai (Klik 1x Isi Semua Kolom):</span>
+                        <button
+                            type="button"
+                            class="rounded-lg border border-amber-400/40 bg-amber-400/10 px-2.5 py-1 text-[11px] font-semibold text-amber-300 hover:bg-amber-400/20"
+                            @click="randomizeCurrentAlbumIdea"
+                        >
+                            🎲 Acak Suasana &amp; Vol. Baru
+                        </button>
+                    </div>
                     <div class="flex flex-wrap gap-1.5">
                         <button
                             v-for="tpl in albumTemplates"

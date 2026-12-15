@@ -53,12 +53,25 @@ final class AlbumPlannerService
         $existingDna = is_array($album->character_dna) ? $album->character_dna : [];
         $lockBlock = $this->characterDnaService->buildLockBlock($existingDna);
 
+        $usedTrackTitles = MusicAlbumTrack::query()
+            ->where('music_album_id', '!=', $album->id)
+            ->whereHas('album', fn ($q) => $q->where('user_id', $user->id))
+            ->latest('id')
+            ->limit(100)
+            ->pluck('title')
+            ->map(fn (string $t): string => trim($t))
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
         $system = 'Kamu adalah Music Producer & Music Video Director profesional. '
             ."Tugasmu menyusun 1 Album Musik Lengkap ({$trackCount} lagu/track berurutan) dari satu ide besar, "
             .'termasuk lirik lagu siap nyanyi, prompt & tag gaya bahasa Inggris untuk generator musik AI (MuGen/Suno style), '
             ."serta {$shotsPerTrack} shot prompt video klip sinematik per track dengan kesinambungan karakter yang konsisten di seluruh album. "
             ."Bahasa lirik utama: {$langName}. Gaya visual video klip: {$styleName} ({$styleSuffix}). "
             .'Pastikan setiap lagu memiliki progression emosi yang saling melengkapi dari Track 1 sampai Track terakhir, '
+            .'judul track dan nuansa aransemen tidak mengulang album sebelumnya, '
             .'dan JANGAN menyebut nama artis asli berhak cipta dalam tag gaya maupun prompt.';
 
         $userPrompt = implode("\n", array_filter([
@@ -69,6 +82,9 @@ final class AlbumPlannerService
             "Jumlah Shot Video Klip per Track: {$shotsPerTrack} adegan berurutan",
             "Rasio Video Klip: {$album->aspect_ratio}",
             $lockBlock !== '' ? "Karakter Utama Wajib Konsisten:\n{$lockBlock}" : 'Tentukan juga profil visual karakter/tokoh utama video klip yang konsisten di seluruh album.',
+            $usedTrackTitles !== []
+                ? 'DAFTAR JUDUL LAGU YANG SUDAH PERNAH DIPAKAI DI ALBUM LAIN (WAJIB HINDARI — dilarang memakai judul atau konsep yang sama/mirip, ciptakan 100% judul lagu, lirik, dan suasana adegan baru): '.implode(', ', array_slice($usedTrackTitles, 0, 80))
+                : null,
         ]));
 
         $schema = [
@@ -137,6 +153,27 @@ final class AlbumPlannerService
         }
 
         $rawTracks = is_array($result['tracks'] ?? null) ? array_values($result['tracks']) : [];
+        $forbiddenLower = array_map('mb_strtolower', $usedTrackTitles);
+        foreach ($rawTracks as $idx => &$tRow) {
+            if (! is_array($tRow)) {
+                continue;
+            }
+            $cand = trim((string) ($tRow['title'] ?? ''));
+            if ($cand === '') {
+                $cand = 'Track #'.($idx + 1);
+            }
+            $lower = mb_strtolower($cand);
+            if (in_array($lower, $forbiddenLower, true)) {
+                $suffixes = ['Nocturne', 'Chapter II', 'Moonlight Mix', 'Horizon', 'Solitude', 'Twilight'];
+                $pick = $suffixes[$idx % count($suffixes)];
+                $cand = "{$cand} ({$pick})";
+                $lower = mb_strtolower($cand);
+            }
+            $forbiddenLower[] = $lower;
+            $tRow['title'] = $cand;
+        }
+        unset($tRow);
+
         $allowedCameras = ['zoom_in', 'zoom_out', 'pan_left', 'pan_right', 'tilt_up', 'static'];
 
         DB::transaction(function () use ($album, $trackCount, $shotsPerTrack, $rawTracks, $resolvedDna, $lockBlock, $styleName, $allowedCameras): void {

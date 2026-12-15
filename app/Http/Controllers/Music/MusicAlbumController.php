@@ -71,10 +71,22 @@ final class MusicAlbumController extends Controller
         /** @var User $user */
         $user = $request->user();
 
+        $baseTitle = trim($validated['title']);
+        $uniqueTitle = $baseTitle;
+        $existingLower = $user->musicAlbums()->pluck('title')->map(fn (string $t): string => mb_strtolower(trim($t)))->all();
+        if (in_array(mb_strtolower($uniqueTitle), $existingLower, true)) {
+            $stripped = preg_replace('/\s*(?:—|-)?\s*Vol\.?\s*\d+$/i', '', $baseTitle) ?: $baseTitle;
+            $vol = 2;
+            while (in_array(mb_strtolower("{$stripped} — Vol. {$vol}"), $existingLower, true) && $vol < 99) {
+                $vol++;
+            }
+            $uniqueTitle = Str::limit("{$stripped} — Vol. {$vol}", 200, '');
+        }
+
         $album = MusicAlbum::query()->create([
             'uuid' => (string) Str::uuid(),
             'user_id' => $user->id,
-            'title' => $validated['title'],
+            'title' => $uniqueTitle,
             'theme_idea' => $validated['theme_idea'],
             'genre' => trim((string) ($validated['genre'] ?? 'Pop Balada')) ?: 'Pop Balada',
             'language_code' => trim((string) ($validated['language_code'] ?? 'id')) ?: 'id',
