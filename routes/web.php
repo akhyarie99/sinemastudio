@@ -433,6 +433,7 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
         Route::delete('/youtube/channels/{channel}', [YouTubeController::class, 'disconnectChannel'])->name('api.youtube.channels.destroy');
         Route::get('/youtube/jobs', [YouTubeController::class, 'listJobs'])->name('api.youtube.jobs');
         Route::post('/youtube/dispatch-now', [YouTubeController::class, 'dispatchNow'])->name('api.youtube.dispatch_now');
+        Route::post('/youtube/suggest-seo', [YouTubeController::class, 'suggestSeo'])->name('api.youtube.suggest_seo');
         Route::post('/youtube/queue/album/{album}', [YouTubeController::class, 'queueAlbum'])->name('api.youtube.queue_album');
         Route::post('/youtube/queue/track/{track}', [YouTubeController::class, 'queueTrack'])->name('api.youtube.queue_track');
         Route::post('/youtube/queue/autopilot-item/{item}', [YouTubeController::class, 'queueAutopilotItem'])->name('api.youtube.queue_autopilot');

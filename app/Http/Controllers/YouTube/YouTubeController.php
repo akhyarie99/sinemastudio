@@ -553,10 +553,16 @@ final class YouTubeController extends Controller
             'dispatch_now' => ['boolean'],
         ]);
 
-        $channels = YoutubeChannel::query()
+        $channelMap = YoutubeChannel::query()
             ->where('user_id', $user->id)
             ->whereIn('uuid', $validated['channel_uuids'])
             ->get()
+            ->keyBy('uuid');
+
+        $channels = collect($validated['channel_uuids'])
+            ->map(fn (string $uuid) => $channelMap->get($uuid))
+            ->filter()
+            ->values()
             ->all();
 
         if ($channels === []) {
@@ -599,6 +605,8 @@ final class YouTubeController extends Controller
             'channel_uuid' => ['required', 'uuid'],
             'title' => ['nullable', 'string', 'max:100'],
             'description' => ['nullable', 'string', 'max:5000'],
+            'tags' => ['nullable', 'array', 'max:20'],
+            'tags.*' => ['string', 'max:35'],
             'privacy_status' => ['nullable', Rule::in(['private', 'unlisted', 'public'])],
             'publish_at' => ['nullable', 'date'],
             'jitter_minutes' => ['nullable', 'integer', 'min:0', 'max:120'],
@@ -654,6 +662,8 @@ final class YouTubeController extends Controller
             'channel_uuid' => ['required', 'uuid'],
             'title' => ['nullable', 'string', 'max:100'],
             'description' => ['nullable', 'string', 'max:5000'],
+            'tags' => ['nullable', 'array', 'max:20'],
+            'tags.*' => ['string', 'max:35'],
             'privacy_status' => ['nullable', Rule::in(['private', 'unlisted', 'public'])],
             'category_id' => ['nullable', 'string', 'max:10'],
             'publish_at' => ['nullable', 'date'],
@@ -694,6 +704,8 @@ final class YouTubeController extends Controller
             'channel_uuid' => ['required', 'uuid'],
             'title' => ['nullable', 'string', 'max:100'],
             'description' => ['nullable', 'string', 'max:5000'],
+            'tags' => ['nullable', 'array', 'max:20'],
+            'tags.*' => ['string', 'max:35'],
             'privacy_status' => ['nullable', Rule::in(['private', 'unlisted', 'public'])],
             'publish_at' => ['nullable', 'date'],
             'jitter_minutes' => ['nullable', 'integer', 'min:0', 'max:120'],
@@ -758,10 +770,11 @@ final class YouTubeController extends Controller
             ->firstOrFail();
 
         if (empty(trim((string) ($validated['title'] ?? '')))) {
-            $validated['title'] = $this->resolveHumanAssetTitle($user, $videoAsset);
+            $bundlePreview = $this->scheduler->resolveAssetSeoBundle($user, $videoAsset, allowAi: false);
+            $validated['title'] = $bundlePreview['title'] ?: $this->resolveHumanAssetTitle($user, $videoAsset);
         }
 
-        $this->scheduler->enqueueManualAsset($user, $videoAsset, $channel, $validated);
+        $job = $this->scheduler->enqueueManualAsset($user, $videoAsset, $channel, $validated);
         if (! empty($validated['dispatch_now']) || empty($validated['publish_at'])) {
             $this->dispatcher->dispatchDue($user->id);
         }
@@ -785,6 +798,35 @@ final class YouTubeController extends Controller
             'message' => $count > 0
                 ? "{$count} antrean upload mulai dijalankan di background."
                 : 'Belum ada antrean upload yang jatuh tempo (atau limit harian channel sudah tercapai).',
+        ]);
+    }
+
+    public function suggestSeo(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'asset_uuid' => ['required', 'uuid'],
+        ]);
+
+        $asset = Asset::query()
+            ->where('user_id', $user->id)
+            ->where('uuid', $validated['asset_uuid'])
+            ->firstOrFail();
+
+        $bundle = $this->scheduler->resolveAssetSeoBundle($user, $asset, allowAi: true);
+
+        return response()->json([
+            'seo' => [
+                'title' => $bundle['title'],
+                'description' => $bundle['description'],
+                'tags' => $bundle['tags'],
+                'playlist_title' => $bundle['playlist_title'],
+                'category_id' => $bundle['category_id'],
+            ],
+            'ready_sources' => $this->gatherReadySources($user),
+            'message' => 'Judul, deskripsi, dan tag SEO berhasil disiapkan otomatis!',
         ]);
     }
 
@@ -983,8 +1025,11 @@ final class YouTubeController extends Controller
             ->latest('id')
             ->limit(25)
             ->get()
-            ->map(function (ContentScheduleItem $it) use ($activeJobsByAsset, $tz): array {
+            ->map(function (ContentScheduleItem $it) use ($activeJobsByAsset, $tz, $user): array {
                 $existing = $it->output_asset_id !== null ? $activeJobsByAsset->get((int) $it->output_asset_id) : null;
+                $bundle = $it->outputAsset !== null
+                    ? $this->scheduler->resolveAssetSeoBundle($user, $it->outputAsset, allowAi: false)
+                    : null;
 
                 return [
                     'uuid' => $it->uuid,
@@ -994,6 +1039,10 @@ final class YouTubeController extends Controller
                     'already_uploaded' => $existing !== null,
                     'youtube_status' => $existing?->status,
                     'created_at' => $it->completed_at?->timezone($tz)->format('d M H:i'),
+                    'suggested_title' => $bundle['title'] ?? ($it->project?->title ?: $it->topic),
+                    'suggested_description' => $bundle['description'] ?? '',
+                    'suggested_tags' => $bundle['tags'] ?? [],
+                    'suggested_playlist' => $bundle['playlist_title'] ?? null,
                 ];
             })->values()->all();
 
@@ -1027,8 +1076,11 @@ final class YouTubeController extends Controller
             ->latest('id')
             ->limit(20)
             ->get()
-            ->map(function (MusicLoopJob $l) use ($activeJobsByAsset): array {
+            ->map(function (MusicLoopJob $l) use ($activeJobsByAsset, $user): array {
                 $existing = $l->output_asset_id !== null ? $activeJobsByAsset->get((int) $l->output_asset_id) : null;
+                $bundle = $l->outputAsset !== null
+                    ? $this->scheduler->resolveAssetSeoBundle($user, $l->outputAsset, allowAi: false)
+                    : null;
 
                 return [
                     'uuid' => $l->uuid,
@@ -1037,6 +1089,10 @@ final class YouTubeController extends Controller
                     'asset_uuid' => $l->outputAsset?->uuid,
                     'already_uploaded' => $existing !== null,
                     'youtube_status' => $existing?->status,
+                    'suggested_title' => $bundle['title'] ?? $l->title,
+                    'suggested_description' => $bundle['description'] ?? '',
+                    'suggested_tags' => $bundle['tags'] ?? [],
+                    'suggested_playlist' => $bundle['playlist_title'] ?? null,
                 ];
             })->values()->all();
 
@@ -1047,9 +1103,10 @@ final class YouTubeController extends Controller
             ->latest('id')
             ->limit(30)
             ->get()
-            ->map(function (Asset $a) use ($activeJobsByAsset, $loopByAsset, $albumByAsset, $trackByAsset, $tz): array {
+            ->map(function (Asset $a) use ($activeJobsByAsset, $loopByAsset, $albumByAsset, $trackByAsset, $tz, $user): array {
                 $existing = $activeJobsByAsset->get($a->id);
                 $title = $this->resolveHumanAssetTitleFromMaps($a, $loopByAsset, $albumByAsset, $trackByAsset);
+                $bundle = $this->scheduler->resolveAssetSeoBundle($user, $a, allowAi: false);
 
                 return [
                     'uuid' => $a->uuid,
@@ -1061,6 +1118,10 @@ final class YouTubeController extends Controller
                     'already_uploaded' => $existing !== null,
                     'youtube_status' => $existing?->status,
                     'url' => $this->assetService->signedUrl($a),
+                    'suggested_title' => $bundle['title'] ?: $title,
+                    'suggested_description' => $bundle['description'],
+                    'suggested_tags' => $bundle['tags'],
+                    'suggested_playlist' => $bundle['playlist_title'],
                 ];
             })->values()->all();
 

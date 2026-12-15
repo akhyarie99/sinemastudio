@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { Head, Link, usePage } from '@inertiajs/vue3';
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import { api, extractApiError } from '@/lib/api';
 
@@ -49,10 +49,47 @@ interface JobDto {
 }
 
 interface ReadySources {
-    autopilot_items: Array<{ uuid: string; title: string; type: string; asset_uuid: string | null; already_uploaded?: boolean; youtube_status?: string | null; created_at: string | null }>;
+    autopilot_items: Array<{
+        uuid: string;
+        title: string;
+        type: string;
+        asset_uuid: string | null;
+        already_uploaded?: boolean;
+        youtube_status?: string | null;
+        created_at: string | null;
+        suggested_title?: string;
+        suggested_description?: string;
+        suggested_tags?: string[];
+        suggested_playlist?: string | null;
+    }>;
     albums: Array<{ uuid: string; title: string; genre: string; has_full_album: boolean; ready_tracks_count: number; already_uploaded?: boolean }>;
-    loop_jobs: Array<{ uuid: string; title: string; duration_minutes: number; asset_uuid: string | null; already_uploaded?: boolean; youtube_status?: string | null }>;
-    video_assets: Array<{ uuid: string; title: string; project_type: string; duration_ms: number | null; size_mb: number; created_at?: string | null; already_uploaded?: boolean; youtube_status?: string | null; url: string | null }>;
+    loop_jobs: Array<{
+        uuid: string;
+        title: string;
+        duration_minutes: number;
+        asset_uuid: string | null;
+        already_uploaded?: boolean;
+        youtube_status?: string | null;
+        suggested_title?: string;
+        suggested_description?: string;
+        suggested_tags?: string[];
+        suggested_playlist?: string | null;
+    }>;
+    video_assets: Array<{
+        uuid: string;
+        title: string;
+        project_type: string;
+        duration_ms: number | null;
+        size_mb: number;
+        created_at?: string | null;
+        already_uploaded?: boolean;
+        youtube_status?: string | null;
+        url: string | null;
+        suggested_title?: string;
+        suggested_description?: string;
+        suggested_tags?: string[];
+        suggested_playlist?: string | null;
+    }>;
 }
 
 const props = defineProps<{
@@ -113,6 +150,7 @@ const selectedLoopUuid = ref<string>(props.ready_sources.loop_jobs.find((x) => !
 const selectedAssetUuid = ref<string>(props.ready_sources.video_assets.find((x) => !x.already_uploaded)?.uuid ?? '');
 const customTitle = ref('');
 const customDescription = ref('');
+const customTagsText = ref('');
 const customPlaylistTitle = ref('');
 const singlePrivacy = ref<'private' | 'unlisted' | 'public'>('private');
 const singlePublishAt = ref('');
@@ -120,6 +158,49 @@ const singleJitter = ref(20);
 const singleDispatchNow = ref(true);
 
 const selectedAssetObj = computed(() => readySources.value.video_assets.find((a) => a.uuid === selectedAssetUuid.value) ?? null);
+const currentSingleAssetUuid = computed(() => {
+    if (sourceTab.value === 'autopilot') {
+        return readySources.value.autopilot_items.find((x) => x.uuid === selectedAutopilotUuid.value)?.asset_uuid ?? null;
+    }
+    if (sourceTab.value === 'loop') {
+        return readySources.value.loop_jobs.find((x) => x.uuid === selectedLoopUuid.value)?.asset_uuid ?? null;
+    }
+    if (sourceTab.value === 'asset') {
+        return selectedAssetObj.value?.uuid ?? null;
+    }
+    return null;
+});
+
+function populateMetaFromSelectedSource(): void {
+    let item: { suggested_title?: string; suggested_description?: string; suggested_tags?: string[]; suggested_playlist?: string | null } | undefined;
+    if (sourceTab.value === 'autopilot') {
+        item = readySources.value.autopilot_items.find((x) => x.uuid === selectedAutopilotUuid.value);
+    } else if (sourceTab.value === 'loop') {
+        item = readySources.value.loop_jobs.find((x) => x.uuid === selectedLoopUuid.value);
+    } else if (sourceTab.value === 'asset') {
+        item = selectedAssetObj.value ?? undefined;
+    }
+
+    if (!item) {
+        customTitle.value = '';
+        customDescription.value = '';
+        customTagsText.value = '';
+        customPlaylistTitle.value = '';
+        return;
+    }
+    customTitle.value = item.suggested_title || '';
+    customDescription.value = item.suggested_description || '';
+    customTagsText.value = (item.suggested_tags ?? []).join(', ');
+    customPlaylistTitle.value = item.suggested_playlist || '';
+}
+
+watch(
+    [sourceTab, selectedAutopilotUuid, selectedLoopUuid, selectedAssetUuid],
+    () => {
+        populateMetaFromSelectedSource();
+    },
+    { immediate: true },
+);
 const selectedSingleIsBlocked = computed(() => {
     if (sourceTab.value === 'autopilot') {
         const it = readySources.value.autopilot_items.find((x) => x.uuid === selectedAutopilotUuid.value);
@@ -322,6 +403,12 @@ async function handleQueueSingle(): Promise<void> {
         };
         if (customTitle.value.trim()) payload.title = customTitle.value.trim();
         if (customDescription.value.trim()) payload.description = customDescription.value.trim();
+        const parsedTags = customTagsText.value
+            .split(',')
+            .map((t) => t.trim())
+            .filter(Boolean)
+            .slice(0, 20);
+        if (parsedTags.length > 0) payload.tags = parsedTags;
 
         let res: { jobs: Record<string, unknown>[]; ready_sources?: Record<string, unknown>; message: string };
         if (sourceTab.value === 'autopilot') {
@@ -339,10 +426,35 @@ async function handleQueueSingle(): Promise<void> {
         }
 
         syncSourcesState(res);
-        customTitle.value = '';
+        populateMetaFromSelectedSource();
         setBanner('ok', res.message);
     } catch (err) {
         setBanner('err', err instanceof Error ? err.message : extractApiError(err).message);
+    } finally {
+        busy.value = null;
+    }
+}
+
+async function handleSuggestSeoAi(): Promise<void> {
+    if (!currentSingleAssetUuid.value) {
+        setBanner('err', 'Pilih video terlebih dahulu.');
+        return;
+    }
+    busy.value = 'suggest-seo';
+    try {
+        const res = await api.youtubeSuggestSeo(currentSingleAssetUuid.value);
+        if (res.ready_sources) {
+            readySources.value = res.ready_sources as unknown as ReadySources;
+        }
+        customTitle.value = res.seo.title || '';
+        customDescription.value = res.seo.description || '';
+        customTagsText.value = (res.seo.tags ?? []).join(', ');
+        if (res.seo.playlist_title) {
+            customPlaylistTitle.value = res.seo.playlist_title;
+        }
+        setBanner('ok', res.message);
+    } catch (err) {
+        setBanner('err', extractApiError(err).message);
     } finally {
         busy.value = null;
     }
@@ -950,21 +1062,57 @@ onBeforeUnmount(() => {
                         </select>
                     </label>
 
-                    <label class="block">
-                        <span class="mb-1 block text-slate-400">Judul Video (Opsional — kosongkan untuk pakai judul otomatis)</span>
-                        <input
-                            v-model="customTitle"
-                            type="text"
-                            maxlength="100"
-                            :placeholder="sourceTab === 'asset' && selectedAssetObj ? selectedAssetObj.title : 'Otomatis dari SEO proyek'"
-                            class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100"
-                        />
-                    </label>
+                    <div class="space-y-2.5 rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <span class="font-semibold text-amber-300">✨ Metadata SEO YouTube (Terisi Otomatis)</span>
+                            <button
+                                v-if="currentSingleAssetUuid"
+                                type="button"
+                                :disabled="busy === 'suggest-seo'"
+                                class="rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-50"
+                                @click="handleSuggestSeoAi"
+                            >
+                                {{ busy === 'suggest-seo' ? 'Menyusun SEO AI...' : '🤖 Optimalkan SEO dengan AI' }}
+                            </button>
+                        </div>
 
-                    <label class="block">
-                        <span class="mb-1 block text-slate-400">Playlist (Opsional)</span>
-                        <input v-model="customPlaylistTitle" type="text" maxlength="140" placeholder="Misal: Kumpulan Cerita Islami / Sleep Lo-Fi" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100" />
-                    </label>
+                        <label class="block">
+                            <span class="mb-1 block text-slate-400">Judul Video YouTube</span>
+                            <input
+                                v-model="customTitle"
+                                type="text"
+                                maxlength="100"
+                                placeholder="Otomatis dari SEO proyek"
+                                class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100"
+                            />
+                        </label>
+
+                        <label class="block">
+                            <span class="mb-1 block text-slate-400">Deskripsi Video (+ Lirik / Chapter / Hashtag)</span>
+                            <textarea
+                                v-model="customDescription"
+                                rows="4"
+                                maxlength="5000"
+                                placeholder="Deskripsi video otomatis..."
+                                class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-[11px] text-slate-100"
+                            />
+                        </label>
+
+                        <label class="block">
+                            <span class="mb-1 block text-slate-400">Tag YouTube (pisahkan dengan koma)</span>
+                            <input
+                                v-model="customTagsText"
+                                type="text"
+                                placeholder="musik relaksasi, cerita hikmah, ..."
+                                class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-[11px] text-slate-100"
+                            />
+                        </label>
+
+                        <label class="block">
+                            <span class="mb-1 block text-slate-400">Playlist (Opsional)</span>
+                            <input v-model="customPlaylistTitle" type="text" maxlength="140" placeholder="Misal: Nama Album / Seri Cerita" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100" />
+                        </label>
+                    </div>
 
                     <div class="grid grid-cols-2 gap-2.5">
                         <label>

@@ -412,3 +412,67 @@ it('resolves human readable video asset titles and locks already uploaded videos
     $del->assertOk();
     expect($del->json('ready_sources.video_assets.0.already_uploaded'))->toBeFalse();
 });
+
+it('auto-populates rich title, description, tags, playlist, and thumbnail when queuing an album track from manual MP4 tab', function () {
+    $user = User::factory()->create(['credit_balance' => 10]);
+    $this->actingAs($user);
+
+    $ch = YoutubeChannel::query()->create([
+        'user_id' => $user->id,
+        'channel_id' => 'UC_SEO_RICH',
+        'channel_title' => 'Channel Musik Santai',
+        'category_tag' => 'musik',
+        'refresh_token_encrypted' => Crypt::encryptString('ref-seo'),
+    ]);
+
+    /** @var AssetService $assetSvc */
+    $assetSvc = app(AssetService::class);
+    $fakePng = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=');
+    $thumb = $assetSvc->storeBytes($user, (string) $fakePng, AssetKind::Image, AssetSource::Cloudflare, 'image/png', 'png');
+    $mvMp4 = $assetSvc->storeBytes($user, str_repeat('MP4', 40), AssetKind::Render, AssetSource::External, 'video/mp4', 'mp4');
+
+    $album = MusicAlbum::query()->create([
+        'user_id' => $user->id,
+        'title' => 'Serenity Beyond',
+        'theme_idea' => 'Musik instrumental tenang untuk malam hari',
+        'genre' => 'Ambient Relaxation',
+        'language_code' => 'en',
+        'aspect_ratio' => '16:9',
+        'track_count' => 1,
+        'thumbnail_asset_id' => $thumb->id,
+    ]);
+
+    MusicAlbumTrack::query()->create([
+        'music_album_id' => $album->id,
+        'position' => 1,
+        'title' => 'Raindrop Rhythm',
+        'styles' => 'lofi, ambient piano, soft rain',
+        'is_instrumental' => false,
+        'lyrics' => 'City sleeps under the rain tonight',
+        'rendered_clip_asset_id' => $mvMp4->id,
+        'status' => 'mv_ready',
+    ]);
+
+    $suggest = $this->postJson('/api/youtube/suggest-seo', ['asset_uuid' => $mvMp4->uuid]);
+    $suggest->assertOk();
+    expect($suggest->json('seo.description'))->toContain('Serenity Beyond')
+        ->and($suggest->json('seo.tags'))->toContain('Raindrop Rhythm')
+        ->and($suggest->json('seo.playlist_title'))->toBe('Serenity Beyond');
+
+    $queued = $this->postJson('/api/youtube/queue/asset', [
+        'asset_uuid' => $mvMp4->uuid,
+        'channel_uuid' => $ch->uuid,
+        'publish_at' => now()->addHour()->toIso8601String(),
+        'dispatch_now' => false,
+    ]);
+    $queued->assertCreated();
+
+    $job = YoutubePublishJob::query()->where('video_asset_id', $mvMp4->id)->firstOrFail();
+    expect($job->source_type)->toBe('music_track')
+        ->and($job->thumbnail_asset_id)->toBe($thumb->id)
+        ->and($job->playlist_title)->toBe('Serenity Beyond')
+        ->and($job->category_id)->toBe('10')
+        ->and($job->description)->toContain('Serenity Beyond')
+        ->and($job->description)->toContain('City sleeps under the rain tonight')
+        ->and($job->tags)->toContain('Raindrop Rhythm');
+});

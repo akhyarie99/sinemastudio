@@ -1171,6 +1171,15 @@ export const api = {
         return data;
     },
 
+    async youtubeSuggestSeo(assetUuid: string): Promise<{
+        seo: { title: string; description: string; tags: string[]; playlist_title: string | null; category_id: string };
+        ready_sources?: Record<string, unknown>;
+        message: string;
+    }> {
+        const { data } = await http.post('/api/youtube/suggest-seo', { asset_uuid: assetUuid });
+        return data;
+    },
+
     async youtubeQueueAlbum(albumUuid: string, payload: Record<string, unknown>): Promise<{ created_count: number; jobs: Record<string, unknown>[]; ready_sources?: Record<string, unknown>; message: string }> {
         const { data } = await http.post(`/api/youtube/queue/album/${albumUuid}`, payload);
         return data;

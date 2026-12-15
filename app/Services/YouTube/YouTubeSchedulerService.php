@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Services\YouTube;
 
+use App\Domain\Music\Album\AlbumPlannerService;
+use App\Enums\ApiKeyProvider;
 use App\Enums\AssetKind;
 use App\Enums\AssetSource;
 use App\Models\Asset;
@@ -13,8 +15,11 @@ use App\Models\MusicAlbumTrack;
 use App\Models\MusicLoopJob;
 use App\Models\Project;
 use App\Models\User;
+use App\Models\UserApiKey;
 use App\Models\YoutubeChannel;
 use App\Models\YoutubePublishJob;
+use App\Providers\Ai\Contracts\TextProvider;
+use App\Services\Keys\KeyPool;
 use App\Services\Storage\DriveArchiveService;
 use App\Services\Studio\AssetService;
 use Carbon\CarbonImmutable;
@@ -29,6 +34,9 @@ final class YouTubeSchedulerService
     public function __construct(
         private readonly AssetService $assetService,
         private readonly DriveArchiveService $driveArchive,
+        private readonly AlbumPlannerService $albumPlanner,
+        private readonly KeyPool $keyPool,
+        private readonly TextProvider $textProvider,
     ) {
     }
 
@@ -313,37 +321,276 @@ final class YouTubeSchedulerService
         YoutubeChannel $channel,
         array $options = [],
     ): YoutubePublishJob {
+        $bundle = $this->resolveAssetSeoBundle($user, $videoAsset, allowAi: true);
+
         $thumb = null;
         if (! empty($options['thumbnail_asset_uuid'])) {
             $thumb = Asset::query()->where('uuid', (string) $options['thumbnail_asset_uuid'])->where('user_id', $user->id)->first();
         }
+        $thumb ??= $bundle['thumbnail_asset'];
         $thumb ??= $this->resolveProjectThumbnailAsset($user, $videoAsset->project, $videoAsset);
 
-        $title = trim((string) ($options['title'] ?? ($videoAsset->project?->title ?: basename($videoAsset->path))));
-        $description = trim((string) ($options['description'] ?? 'Diproduksi menggunakan Studio Produksi AI.'));
-        $tags = ! empty($options['tags']) && is_array($options['tags']) ? $options['tags'] : ['StudioProduksi', 'KontenAI'];
+        $title = trim((string) ($options['title'] ?? '')) ?: $bundle['title'];
+        $description = trim((string) ($options['description'] ?? '')) ?: $bundle['description'];
+        $tags = ! empty($options['tags']) && is_array($options['tags']) ? $options['tags'] : $bundle['tags'];
+        $playlistTitle = ! empty($options['playlist_title']) ? trim((string) $options['playlist_title']) : $bundle['playlist_title'];
+        $categoryId = trim((string) ($options['category_id'] ?? '')) ?: $bundle['category_id'] ?: $channel->default_category_id ?: '22';
+        $language = trim((string) ($options['default_language'] ?? '')) ?: $bundle['default_language'] ?: 'id';
 
         $publishAt = $this->resolveRequestedPublishAt($options['publish_at'] ?? null, (int) ($options['jitter_minutes'] ?? 15), $channel);
 
         return YoutubePublishJob::query()->create([
             'user_id' => $user->id,
             'youtube_channel_id' => $channel->id,
-            'source_type' => 'manual_asset',
-            'source_id' => $videoAsset->project_id,
+            'source_type' => $bundle['source_type'],
+            'source_id' => $bundle['source_id'],
             'video_asset_id' => $videoAsset->id,
             'thumbnail_asset_id' => $thumb?->id,
-            'playlist_title' => $options['playlist_title'] ?? null,
+            'playlist_title' => $playlistTitle,
             'title' => Str::limit($title, 100, ''),
             'description' => Str::limit($description, 5000, ''),
             'tags' => $tags,
-            'category_id' => (string) ($options['category_id'] ?? $channel->default_category_id ?: '22'),
-            'default_language' => (string) ($options['default_language'] ?? 'id'),
+            'category_id' => $categoryId,
+            'default_language' => $language,
             'privacy_status' => (string) ($options['privacy_status'] ?? $channel->default_privacy ?: 'private'),
             'publish_at' => $publishAt,
             'upload_trigger_at' => $this->resolveUploadTriggerAt($publishAt),
             'status' => 'queued',
             'progress' => 0,
         ]);
+    }
+
+    /**
+     * Resolve rich YouTube metadata (title, description, tags, playlist, thumbnail) for ANY video asset.
+     *
+     * @return array{
+     *   source_type: string,
+     *   source_id: ?int,
+     *   title: string,
+     *   description: string,
+     *   tags: list<string>,
+     *   playlist_title: ?string,
+     *   category_id: string,
+     *   default_language: string,
+     *   thumbnail_asset: ?Asset
+     * }
+     */
+    public function resolveAssetSeoBundle(User $user, Asset $videoAsset, bool $allowAi = false): array
+    {
+        // 1. Track Single MV
+        $track = MusicAlbumTrack::query()
+            ->with(['album.thumbnailAsset', 'thumbnailAsset'])
+            ->where('rendered_clip_asset_id', $videoAsset->id)
+            ->first();
+
+        if ($track !== null && $track->album !== null) {
+            $album = $track->album;
+            if (empty($track->seo_package) && $allowAi) {
+                try {
+                    $track = $this->albumPlanner->generateTrackSeo($user, $album, $track);
+                } catch (\Throwable) {
+                    // Fallback to structured track metadata below
+                }
+            }
+
+            $seo = is_array($track->seo_package) ? $track->seo_package : [];
+            $title = $this->pickSeoTitle($seo, "{$track->title} — {$album->title}");
+            $desc = $this->buildSeoDescription($seo, '');
+
+            if ($desc === '') {
+                $parts = array_filter([
+                    "🎵 {$track->title}",
+                    "💿 Album: {$album->title} ({$album->genre})",
+                    $track->styles ? "🎼 Gaya Musik: {$track->styles}" : null,
+                    $album->theme_idea ? "✨ {$album->theme_idea}" : null,
+                    ! $track->is_instrumental && $track->lyrics ? "📝 Lirik:\n".Str::limit(trim((string) $track->lyrics), 800, '...') : null,
+                ]);
+                $hashGenre = preg_replace('/[^a-zA-Z0-9]/', '', ucwords((string) $album->genre)) ?: 'Music';
+                $desc = implode("\n\n", $parts)."\n\n#{$hashGenre} #OfficialMV #MusikAI #StudioProduksi";
+            }
+
+            $styleTags = array_values(array_filter(array_map('trim', explode(',', (string) ($track->styles ?? '')))));
+            $tags = $this->pickSeoTags($seo, array_merge([$track->title, $album->title, $album->genre, 'OfficialMV'], $styleTags));
+
+            return [
+                'source_type' => 'music_track',
+                'source_id' => $track->id,
+                'title' => $title,
+                'description' => $desc,
+                'tags' => $tags,
+                'playlist_title' => $album->title,
+                'category_id' => '10',
+                'default_language' => $album->language_code ?: 'id',
+                'thumbnail_asset' => $track->thumbnailAsset ?: $album->thumbnailAsset,
+            ];
+        }
+
+        // 2. Full Compiled Album
+        $album = MusicAlbum::query()
+            ->with('thumbnailAsset')
+            ->where('compiled_asset_id', $videoAsset->id)
+            ->first();
+
+        if ($album !== null) {
+            if (empty($album->seo_package) && $allowAi) {
+                try {
+                    $album = $this->albumPlanner->generateAlbumSeo($user, $album);
+                } catch (\Throwable) {
+                    // Fallback below
+                }
+            }
+
+            $seo = is_array($album->seo_package) ? $album->seo_package : [];
+            $chaptersText = collect($album->compiled_chapters ?? [])
+                ->map(fn (array $c): string => trim(($c['timestamp'] ?? '00:00').' '.($c['title'] ?? '')))
+                ->implode("\n");
+
+            $desc = $this->buildSeoDescription($seo, "💿 Full Album: {$album->title} ({$album->genre})\n\n{$album->theme_idea}");
+            if ($chaptersText !== '' && ! str_contains($desc, '00:00')) {
+                $desc = trim($desc."\n\n⏱ Daftar Lagu / Chapters:\n".$chaptersText);
+            }
+
+            return [
+                'source_type' => 'music_album',
+                'source_id' => $album->id,
+                'title' => $this->pickSeoTitle($seo, "{$album->title} - Full Album"),
+                'description' => $desc,
+                'tags' => $this->pickSeoTags($seo, [$album->title, $album->genre, 'FullAlbum', 'MusicCompilation']),
+                'playlist_title' => $album->title,
+                'category_id' => '10',
+                'default_language' => $album->language_code ?: 'id',
+                'thumbnail_asset' => $album->thumbnailAsset,
+            ];
+        }
+
+        // 3. Music Loop Job
+        $loopJob = MusicLoopJob::query()
+            ->where('output_asset_id', $videoAsset->id)
+            ->first();
+
+        if ($loopJob !== null) {
+            $hours = max(1, (int) round(((int) $loopJob->target_duration_minutes) / 60));
+            $cfg = is_array($loopJob->config) ? $loopJob->config : [];
+            $thumb = null;
+            if (! empty($cfg['visual_asset_uuid'])) {
+                $cand = Asset::query()->where('uuid', (string) $cfg['visual_asset_uuid'])->where('user_id', $user->id)->first();
+                if ($cand !== null && $cand->kind === AssetKind::Image) {
+                    $thumb = $cand;
+                }
+            }
+
+            return [
+                'source_type' => 'music_loop',
+                'source_id' => $loopJob->id,
+                'title' => "{$loopJob->title} ({$hours} Jam Relaksasi / Fokus)",
+                'description' => "🎧 {$loopJob->title}\nDurasi: {$hours} Jam tanpa jeda untuk tidur nyenyak, belajar fokus, relaksasi, maupun meditasi.\n\n#RelaxingMusic #SleepMusic #AmbientLoop #StudyMusic",
+                'tags' => ['RelaxingMusic', 'SleepMusic', 'AmbientMusic', 'StudyMusic', "{$hours}Hours", Str::limit($loopJob->title, 30, '')],
+                'playlist_title' => null,
+                'category_id' => '10',
+                'default_language' => 'id',
+                'thumbnail_asset' => $thumb,
+            ];
+        }
+
+        // 4. Project (Autopilot Cerita / Video AI / Motion / Visualizer / Ad)
+        $videoAsset->loadMissing('project.scenes');
+        $project = $videoAsset->project;
+        $schedItem = ContentScheduleItem::query()->with('schedule')->where('output_asset_id', $videoAsset->id)->first();
+
+        if ($project !== null) {
+            $seo = is_array($project->seo) ? $project->seo : [];
+            if (empty($seo['description']) && $allowAi) {
+                $aiSeo = $this->tryGenerateProjectSeo($user, $project);
+                if ($aiSeo !== null) {
+                    $project->forceFill(['seo' => $aiSeo])->save();
+                    $seo = $aiSeo;
+                }
+            }
+
+            $narrationPreview = trim((string) (
+                $project->render_settings['voice_script']
+                ?? $project->render_settings['motion_script']
+                ?? $project->scenes->pluck('narration_text')->filter()->implode(' ')
+            ));
+
+            $fallbackDesc = $narrationPreview !== ''
+                ? Str::limit($narrationPreview, 420, '...')."\n\n#CeritaAI #VideoAI #StudioProduksi"
+                : "🎬 {$project->title}\n\n#VideoAI #KontenKreatif #StudioProduksi";
+
+            return [
+                'source_type' => $schedItem !== null ? 'autopilot_item' : 'manual_asset',
+                'source_id' => $schedItem?->id ?? $project->id,
+                'title' => $this->pickSeoTitle($seo, $project->title ?: ($schedItem?->topic ?: 'Video Studio Produksi')),
+                'description' => $this->buildSeoDescription($seo, $fallbackDesc),
+                'tags' => $this->pickSeoTags($seo, [$project->title, 'StudioProduksi', 'KontenAI']),
+                'playlist_title' => $schedItem?->schedule?->title,
+                'category_id' => '24',
+                'default_language' => $project->language_code ?: 'id',
+                'thumbnail_asset' => null,
+            ];
+        }
+
+        // Fallback generic asset
+        $meta = is_array($videoAsset->meta) ? $videoAsset->meta : [];
+        $baseTitle = trim((string) ($meta['track_title'] ?? $meta['album_title'] ?? $meta['title'] ?? $meta['original_name'] ?? 'Video Studio Produksi'));
+
+        return [
+            'source_type' => 'manual_asset',
+            'source_id' => null,
+            'title' => $baseTitle,
+            'description' => "🎬 {$baseTitle}\n\nDiproduksi dengan Studio Produksi (https://studioproduksi.my.id)\n\n#StudioProduksi #VideoAI",
+            'tags' => ['StudioProduksi', 'KontenAI', Str::limit(preg_replace('/[^a-zA-Z0-9\s]/', '', $baseTitle) ?: 'Video', 30, '')],
+            'playlist_title' => null,
+            'category_id' => '22',
+            'default_language' => 'id',
+            'thumbnail_asset' => null,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function tryGenerateProjectSeo(User $user, Project $project): ?array
+    {
+        $snippet = trim((string) (
+            $project->render_settings['voice_script']
+            ?? $project->render_settings['motion_script']
+            ?? $project->scenes->pluck('narration_text')->filter()->take(4)->implode(' ')
+        ));
+
+        try {
+            return $this->keyPool->runWithRotation(
+                $user,
+                ApiKeyProvider::Gemini,
+                function (UserApiKey $key) use ($project, $snippet): array {
+                    $schema = [
+                        'type' => 'object',
+                        'required' => ['titles', 'description', 'tags', 'hashtags'],
+                        'properties' => [
+                            'titles' => ['type' => 'array', 'items' => ['type' => 'string']],
+                            'description' => ['type' => 'string'],
+                            'tags' => ['type' => 'array', 'items' => ['type' => 'string']],
+                            'hashtags' => ['type' => 'array', 'items' => ['type' => 'string']],
+                        ],
+                    ];
+
+                    $prompt = "Buatkan metadata SEO YouTube menarik untuk video:\n"
+                        ."Judul/Topik: {$project->title}\n"
+                        ."Bahasa: {$project->language_code}\n"
+                        .($snippet !== '' ? 'Cuplikan Naskah: '.Str::limit($snippet, 500) : '')
+                        ."\nKembalikan JSON berisi 2 judul SEO (maks 90 karakter), deskripsi 2-3 paragraf lengkap dengan CTA & 5 hashtag, serta 12-15 tag keyword YouTube.";
+
+                    return $this->textProvider->generateJson(
+                        'Anda adalah pakar SEO YouTube.',
+                        $prompt,
+                        $schema,
+                        $key,
+                    );
+                },
+            );
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     public function computeSafePublishSlot(
