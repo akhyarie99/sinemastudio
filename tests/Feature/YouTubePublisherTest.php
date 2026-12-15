@@ -356,3 +356,59 @@ it('connects a YouTube channel from another unauthenticated browser profile via 
     expect($saved->google_email)->toBe('channelb@gmail.com');
     expect($saved->category_tag)->toBe('cerita');
 });
+
+it('resolves human readable video asset titles and locks already uploaded videos from re-selection', function () {
+    $user = User::factory()->create(['credit_balance' => 10]);
+    $this->actingAs($user);
+
+    $ch = YoutubeChannel::query()->create([
+        'user_id' => $user->id,
+        'channel_id' => 'UC_LOCK_TEST',
+        'channel_title' => 'Channel Utama',
+        'category_tag' => 'cerita',
+        'refresh_token_encrypted' => Crypt::encryptString('ref-tok'),
+    ]);
+
+    /** @var AssetService $assetSvc */
+    $assetSvc = app(AssetService::class);
+    $mp4 = $assetSvc->storeBytes(
+        user: $user,
+        bytes: str_repeat('MP4', 50),
+        kind: AssetKind::Render,
+        source: AssetSource::External,
+        mime: 'video/mp4',
+        extension: 'mp4',
+        meta: ['track_title' => 'Senandung Hujan Malam'],
+    );
+
+    $this->get('/youtube')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->where('ready_sources.video_assets.0.title', 'Senandung Hujan Malam')
+            ->where('ready_sources.video_assets.0.already_uploaded', false));
+
+    // Queue asset once (title empty -> auto resolved to "Senandung Hujan Malam")
+    $res = $this->postJson('/api/youtube/queue/asset', [
+        'asset_uuid' => $mp4->uuid,
+        'channel_uuid' => $ch->uuid,
+        'publish_at' => now()->addHour()->toIso8601String(),
+        'dispatch_now' => false,
+    ]);
+    $res->assertCreated();
+    expect($res->json('jobs.0.title'))->toBe('Senandung Hujan Malam');
+    expect($res->json('ready_sources.video_assets.0.already_uploaded'))->toBeTrue();
+
+    // Attempting to queue the exact same video again is blocked (422)
+    $dup = $this->postJson('/api/youtube/queue/asset', [
+        'asset_uuid' => $mp4->uuid,
+        'channel_uuid' => $ch->uuid,
+        'dispatch_now' => false,
+    ]);
+    $dup->assertStatus(422);
+
+    // Deleting the queued job unlocks the video again
+    $jobUuid = (string) $res->json('jobs.0.uuid');
+    $del = $this->deleteJson("/api/youtube/jobs/{$jobUuid}");
+    $del->assertOk();
+    expect($del->json('ready_sources.video_assets.0.already_uploaded'))->toBeFalse();
+});

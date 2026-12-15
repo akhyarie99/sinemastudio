@@ -49,10 +49,10 @@ interface JobDto {
 }
 
 interface ReadySources {
-    autopilot_items: Array<{ uuid: string; title: string; type: string; asset_uuid: string | null; created_at: string | null }>;
-    albums: Array<{ uuid: string; title: string; genre: string; has_full_album: boolean; ready_tracks_count: number }>;
-    loop_jobs: Array<{ uuid: string; title: string; duration_minutes: number; asset_uuid: string | null }>;
-    video_assets: Array<{ uuid: string; title: string; project_type: string; duration_ms: number | null; size_mb: number; url: string | null }>;
+    autopilot_items: Array<{ uuid: string; title: string; type: string; asset_uuid: string | null; already_uploaded?: boolean; youtube_status?: string | null; created_at: string | null }>;
+    albums: Array<{ uuid: string; title: string; genre: string; has_full_album: boolean; ready_tracks_count: number; already_uploaded?: boolean }>;
+    loop_jobs: Array<{ uuid: string; title: string; duration_minutes: number; asset_uuid: string | null; already_uploaded?: boolean; youtube_status?: string | null }>;
+    video_assets: Array<{ uuid: string; title: string; project_type: string; duration_ms: number | null; size_mb: number; created_at?: string | null; already_uploaded?: boolean; youtube_status?: string | null; url: string | null }>;
 }
 
 const props = defineProps<{
@@ -76,6 +76,7 @@ const flashError = computed(() => (page.props.flash as { error?: string } | unde
 
 const channels = ref<ChannelDto[]>(props.channels);
 const jobs = ref<JobDto[]>(props.jobs);
+const readySources = ref<ReadySources>(props.ready_sources);
 const banner = ref<{ type: 'ok' | 'err'; text: string } | null>(null);
 const busy = ref<string | null>(null);
 const showSetupGuide = ref(Boolean(props.is_admin) && (channels.value.length === 0 || !props.oauth_configured));
@@ -93,7 +94,7 @@ const connectCategory = ref<'cerita' | 'musik' | 'murotal' | 'edukasi' | 'umum'>
 const sourceTab = ref<'album' | 'autopilot' | 'loop' | 'asset'>('album');
 
 // Album batch publish form
-const selectedAlbumUuid = ref<string>(props.ready_sources.albums[0]?.uuid ?? '');
+const selectedAlbumUuid = ref<string>(props.ready_sources.albums.find((x) => !x.already_uploaded)?.uuid ?? '');
 const selectedAlbumChannels = ref<string[]>(channels.value[0]?.uuid ? [channels.value[0].uuid] : []);
 const albumIncludeFull = ref(true);
 const albumIncludeTracks = ref(true);
@@ -107,9 +108,9 @@ const albumDispatchNow = ref(false);
 
 // Single item publish form (autopilot / loop / asset)
 const singleChannelUuid = ref<string>(channels.value[0]?.uuid ?? '');
-const selectedAutopilotUuid = ref<string>(props.ready_sources.autopilot_items[0]?.uuid ?? '');
-const selectedLoopUuid = ref<string>(props.ready_sources.loop_jobs[0]?.uuid ?? '');
-const selectedAssetUuid = ref<string>(props.ready_sources.video_assets[0]?.uuid ?? '');
+const selectedAutopilotUuid = ref<string>(props.ready_sources.autopilot_items.find((x) => !x.already_uploaded)?.uuid ?? '');
+const selectedLoopUuid = ref<string>(props.ready_sources.loop_jobs.find((x) => !x.already_uploaded)?.uuid ?? '');
+const selectedAssetUuid = ref<string>(props.ready_sources.video_assets.find((x) => !x.already_uploaded)?.uuid ?? '');
 const customTitle = ref('');
 const customDescription = ref('');
 const customPlaylistTitle = ref('');
@@ -117,6 +118,22 @@ const singlePrivacy = ref<'private' | 'unlisted' | 'public'>('private');
 const singlePublishAt = ref('');
 const singleJitter = ref(20);
 const singleDispatchNow = ref(true);
+
+const selectedAssetObj = computed(() => readySources.value.video_assets.find((a) => a.uuid === selectedAssetUuid.value) ?? null);
+const selectedSingleIsBlocked = computed(() => {
+    if (sourceTab.value === 'autopilot') {
+        const it = readySources.value.autopilot_items.find((x) => x.uuid === selectedAutopilotUuid.value);
+        return !it || Boolean(it.already_uploaded);
+    }
+    if (sourceTab.value === 'loop') {
+        const lp = readySources.value.loop_jobs.find((x) => x.uuid === selectedLoopUuid.value);
+        return !lp || Boolean(lp.already_uploaded);
+    }
+    if (sourceTab.value === 'asset') {
+        return !selectedAssetObj.value || Boolean(selectedAssetObj.value.already_uploaded);
+    }
+    return false;
+});
 
 const hasUploading = computed(() => jobs.value.some((j) => j.status === 'uploading'));
 let pollTimer: number | null = null;
@@ -196,10 +213,29 @@ function toggleAlbumChannel(uuid: string): void {
     }
 }
 
+function syncSourcesState(res: { jobs: Record<string, unknown>[]; ready_sources?: Record<string, unknown> }): void {
+    jobs.value = res.jobs as unknown as JobDto[];
+    if (res.ready_sources) {
+        readySources.value = res.ready_sources as unknown as ReadySources;
+        if (!readySources.value.albums.some((x) => x.uuid === selectedAlbumUuid.value && !x.already_uploaded)) {
+            selectedAlbumUuid.value = readySources.value.albums.find((x) => !x.already_uploaded)?.uuid ?? '';
+        }
+        if (!readySources.value.autopilot_items.some((x) => x.uuid === selectedAutopilotUuid.value && !x.already_uploaded)) {
+            selectedAutopilotUuid.value = readySources.value.autopilot_items.find((x) => !x.already_uploaded)?.uuid ?? '';
+        }
+        if (!readySources.value.loop_jobs.some((x) => x.uuid === selectedLoopUuid.value && !x.already_uploaded)) {
+            selectedLoopUuid.value = readySources.value.loop_jobs.find((x) => !x.already_uploaded)?.uuid ?? '';
+        }
+        if (!readySources.value.video_assets.some((x) => x.uuid === selectedAssetUuid.value && !x.already_uploaded)) {
+            selectedAssetUuid.value = readySources.value.video_assets.find((x) => !x.already_uploaded)?.uuid ?? '';
+        }
+    }
+}
+
 async function refreshJobs(): Promise<void> {
     try {
         const res = await api.youtubeJobs();
-        jobs.value = res.jobs as unknown as JobDto[];
+        syncSourcesState(res);
     } catch {
         // silent background refresh
     }
@@ -232,7 +268,7 @@ async function handleDisconnectChannel(ch: ChannelDto): Promise<void> {
     try {
         const res = await api.youtubeDisconnectChannel(ch.uuid);
         channels.value = res.channels as unknown as ChannelDto[];
-        jobs.value = res.jobs as unknown as JobDto[];
+        syncSourcesState(res);
         setBanner('ok', res.message);
     } catch (err) {
         setBanner('err', extractApiError(err).message);
@@ -260,7 +296,7 @@ async function handleQueueAlbum(): Promise<void> {
             create_playlist: albumCreatePlaylist.value,
             dispatch_now: albumDispatchNow.value || !albumStartAt.value,
         });
-        jobs.value = res.jobs as unknown as JobDto[];
+        syncSourcesState(res);
         setBanner('ok', res.message);
     } catch (err) {
         setBanner('err', extractApiError(err).message);
@@ -287,7 +323,7 @@ async function handleQueueSingle(): Promise<void> {
         if (customTitle.value.trim()) payload.title = customTitle.value.trim();
         if (customDescription.value.trim()) payload.description = customDescription.value.trim();
 
-        let res: { jobs: Record<string, unknown>[]; message: string };
+        let res: { jobs: Record<string, unknown>[]; ready_sources?: Record<string, unknown>; message: string };
         if (sourceTab.value === 'autopilot') {
             if (!selectedAutopilotUuid.value) throw new Error('Pilih item Autopilot terlebih dahulu.');
             res = await api.youtubeQueueAutopilotItem(selectedAutopilotUuid.value, payload);
@@ -296,13 +332,14 @@ async function handleQueueSingle(): Promise<void> {
             res = await api.youtubeQueueLoopJob(selectedLoopUuid.value, payload);
         } else {
             if (!selectedAssetUuid.value) throw new Error('Pilih video asset terlebih dahulu.');
-            const picked = props.ready_sources.video_assets.find((a) => a.uuid === selectedAssetUuid.value);
+            const picked = readySources.value.video_assets.find((a) => a.uuid === selectedAssetUuid.value);
             payload.asset_uuid = selectedAssetUuid.value;
             payload.title = (payload.title as string) || picked?.title || 'Video Studio Produksi';
             res = await api.youtubeQueueAsset(payload);
         }
 
-        jobs.value = res.jobs as unknown as JobDto[];
+        syncSourcesState(res);
+        customTitle.value = '';
         setBanner('ok', res.message);
     } catch (err) {
         setBanner('err', err instanceof Error ? err.message : extractApiError(err).message);
@@ -315,7 +352,7 @@ async function handleDispatchNow(): Promise<void> {
     busy.value = 'dispatch';
     try {
         const res = await api.youtubeDispatchNow();
-        jobs.value = res.jobs as unknown as JobDto[];
+        syncSourcesState(res);
         setBanner('ok', res.message);
     } catch (err) {
         setBanner('err', extractApiError(err).message);
@@ -328,7 +365,7 @@ async function handleRetry(uuid: string): Promise<void> {
     busy.value = uuid;
     try {
         const res = await api.youtubeRetryJob(uuid);
-        jobs.value = res.jobs as unknown as JobDto[];
+        syncSourcesState(res);
         setBanner('ok', res.message);
     } catch (err) {
         setBanner('err', extractApiError(err).message);
@@ -341,7 +378,7 @@ async function handleCancel(uuid: string): Promise<void> {
     busy.value = uuid;
     try {
         const res = await api.youtubeCancelJob(uuid);
-        jobs.value = res.jobs as unknown as JobDto[];
+        syncSourcesState(res);
         setBanner('ok', res.message);
     } catch (err) {
         setBanner('err', extractApiError(err).message);
@@ -354,7 +391,7 @@ async function handleDelete(uuid: string): Promise<void> {
     busy.value = uuid;
     try {
         const res = await api.youtubeDeleteJob(uuid);
-        jobs.value = res.jobs as unknown as JobDto[];
+        syncSourcesState(res);
     } catch (err) {
         setBanner('err', extractApiError(err).message);
     } finally {
@@ -764,9 +801,14 @@ onBeforeUnmount(() => {
                     <label class="block">
                         <span class="mb-1 block text-slate-400">Pilih Album Musik (Sudah ada MP4)</span>
                         <select v-model="selectedAlbumUuid" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-slate-100">
-                            <option v-if="ready_sources.albums.length === 0" value="">Belum ada Album dengan MP4 siap</option>
-                            <option v-for="alb in ready_sources.albums" :key="alb.uuid" :value="alb.uuid">
-                                {{ alb.title }} ({{ alb.has_full_album ? 'Full Album + ' : '' }}{{ alb.ready_tracks_count }} MV Siap)
+                            <option v-if="readySources.albums.length === 0" value="">Belum ada Album dengan MP4 siap</option>
+                            <option
+                                v-for="alb in readySources.albums"
+                                :key="alb.uuid"
+                                :value="alb.uuid"
+                                :disabled="alb.already_uploaded"
+                            >
+                                {{ alb.already_uploaded ? '✓ [Sudah Di-Upload] ' : '' }}{{ alb.title }} ({{ alb.has_full_album ? 'Full Album + ' : '' }}{{ alb.ready_tracks_count }} MV Siap)
                             </option>
                         </select>
                     </label>
@@ -845,9 +887,14 @@ onBeforeUnmount(() => {
                     <label v-if="sourceTab === 'autopilot'" class="block">
                         <span class="mb-1 block text-slate-400">Pilih Hasil Autopilot (Cerita / Video AI)</span>
                         <select v-model="selectedAutopilotUuid" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-slate-100">
-                            <option v-if="ready_sources.autopilot_items.length === 0" value="">Belum ada render Autopilot MP4</option>
-                            <option v-for="ap in ready_sources.autopilot_items" :key="ap.uuid" :value="ap.uuid">
-                                [{{ ap.type.toUpperCase() }}] {{ ap.title }}
+                            <option v-if="readySources.autopilot_items.length === 0" value="">Belum ada render Autopilot MP4</option>
+                            <option
+                                v-for="ap in readySources.autopilot_items"
+                                :key="ap.uuid"
+                                :value="ap.uuid"
+                                :disabled="ap.already_uploaded"
+                            >
+                                {{ ap.already_uploaded ? '✓ [Sudah Masuk YouTube] ' : '' }}[{{ ap.type.toUpperCase() }}] {{ ap.title }}{{ ap.created_at ? ` • ${ap.created_at}` : '' }}
                             </option>
                         </select>
                     </label>
@@ -855,22 +902,44 @@ onBeforeUnmount(() => {
                     <label v-else-if="sourceTab === 'loop'" class="block">
                         <span class="mb-1 block text-slate-400">Pilih Video Looping Relaksasi</span>
                         <select v-model="selectedLoopUuid" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-slate-100">
-                            <option v-if="ready_sources.loop_jobs.length === 0" value="">Belum ada Looping MP4 selesai</option>
-                            <option v-for="lp in ready_sources.loop_jobs" :key="lp.uuid" :value="lp.uuid">
-                                {{ lp.title }} ({{ Math.round(lp.duration_minutes / 60) }} Jam)
+                            <option v-if="readySources.loop_jobs.length === 0" value="">Belum ada Looping MP4 selesai</option>
+                            <option
+                                v-for="lp in readySources.loop_jobs"
+                                :key="lp.uuid"
+                                :value="lp.uuid"
+                                :disabled="lp.already_uploaded"
+                            >
+                                {{ lp.already_uploaded ? '✓ [Sudah Masuk YouTube] ' : '' }}{{ lp.title }} ({{ Math.round(lp.duration_minutes / 60) }} Jam)
                             </option>
                         </select>
                     </label>
 
-                    <label v-else class="block">
-                        <span class="mb-1 block text-slate-400">Pilih File Render MP4 Studio</span>
-                        <select v-model="selectedAssetUuid" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-slate-100">
-                            <option v-if="ready_sources.video_assets.length === 0" value="">Belum ada berkas MP4</option>
-                            <option v-for="va in ready_sources.video_assets" :key="va.uuid" :value="va.uuid">
-                                {{ va.title }} ({{ va.size_mb }} MB)
-                            </option>
-                        </select>
-                    </label>
+                    <div v-else class="space-y-2">
+                        <label class="block">
+                            <span class="mb-1 block text-slate-400">Pilih File Render MP4 Studio</span>
+                            <select v-model="selectedAssetUuid" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-2 text-slate-100">
+                                <option v-if="readySources.video_assets.length === 0" value="">Belum ada berkas MP4</option>
+                                <option
+                                    v-for="va in readySources.video_assets"
+                                    :key="va.uuid"
+                                    :value="va.uuid"
+                                    :disabled="va.already_uploaded"
+                                >
+                                    {{ va.already_uploaded ? '✓ [Sudah Masuk YouTube] ' : '' }}{{ va.title }} ({{ va.size_mb }} MB{{ va.created_at ? ` • ${va.created_at}` : '' }})
+                                </option>
+                            </select>
+                        </label>
+                        <video
+                            v-if="selectedAssetObj?.url && !selectedAssetObj.already_uploaded"
+                            :src="selectedAssetObj.url"
+                            controls
+                            class="max-h-40 w-full rounded-lg border border-slate-800 bg-black"
+                        />
+                    </div>
+
+                    <p v-if="selectedSingleIsBlocked && (sourceTab === 'autopilot' ? readySources.autopilot_items.length : sourceTab === 'loop' ? readySources.loop_jobs.length : readySources.video_assets.length) > 0" class="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] text-emerald-300">
+                        ✓ Semua video di tab ini sudah pernah di-upload atau sedang dalam antrean YouTube (terkunci agar tidak ter-upload ganda).
+                    </p>
 
                     <label class="block">
                         <span class="mb-1 block text-slate-400">Target Channel YouTube</span>
@@ -882,8 +951,14 @@ onBeforeUnmount(() => {
                     </label>
 
                     <label class="block">
-                        <span class="mb-1 block text-slate-400">Judul Video (Opsional — kosongkan untuk pakai SEO otomatis)</span>
-                        <input v-model="customTitle" type="text" maxlength="100" placeholder="Otomatis dari SEO proyek" class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100" />
+                        <span class="mb-1 block text-slate-400">Judul Video (Opsional — kosongkan untuk pakai judul otomatis)</span>
+                        <input
+                            v-model="customTitle"
+                            type="text"
+                            maxlength="100"
+                            :placeholder="sourceTab === 'asset' && selectedAssetObj ? selectedAssetObj.title : 'Otomatis dari SEO proyek'"
+                            class="w-full rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100"
+                        />
                     </label>
 
                     <label class="block">
@@ -908,7 +983,7 @@ onBeforeUnmount(() => {
 
                     <button
                         type="button"
-                        :disabled="busy === 'queue-single'"
+                        :disabled="busy === 'queue-single' || selectedSingleIsBlocked"
                         class="w-full rounded-xl bg-emerald-500 px-4 py-2.5 font-extrabold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
                         @click="handleQueueSingle"
                     >

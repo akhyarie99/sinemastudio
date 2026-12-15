@@ -1161,7 +1161,7 @@ export const api = {
         return data;
     },
 
-    async youtubeJobs(): Promise<{ jobs: Record<string, unknown>[] }> {
+    async youtubeJobs(): Promise<{ jobs: Record<string, unknown>[]; ready_sources?: Record<string, unknown> }> {
         const { data } = await http.get('/api/youtube/jobs');
         return data;
     },
@@ -1171,27 +1171,27 @@ export const api = {
         return data;
     },
 
-    async youtubeQueueAlbum(albumUuid: string, payload: Record<string, unknown>): Promise<{ created_count: number; jobs: Record<string, unknown>[]; message: string }> {
+    async youtubeQueueAlbum(albumUuid: string, payload: Record<string, unknown>): Promise<{ created_count: number; jobs: Record<string, unknown>[]; ready_sources?: Record<string, unknown>; message: string }> {
         const { data } = await http.post(`/api/youtube/queue/album/${albumUuid}`, payload);
         return data;
     },
 
-    async youtubeQueueTrack(trackUuid: string, payload: Record<string, unknown>): Promise<{ jobs: Record<string, unknown>[]; message: string }> {
+    async youtubeQueueTrack(trackUuid: string, payload: Record<string, unknown>): Promise<{ jobs: Record<string, unknown>[]; ready_sources?: Record<string, unknown>; message: string }> {
         const { data } = await http.post(`/api/youtube/queue/track/${trackUuid}`, payload);
         return data;
     },
 
-    async youtubeQueueAutopilotItem(itemUuid: string, payload: Record<string, unknown>): Promise<{ job_uuid: string; jobs: Record<string, unknown>[]; message: string }> {
+    async youtubeQueueAutopilotItem(itemUuid: string, payload: Record<string, unknown>): Promise<{ job_uuid: string; jobs: Record<string, unknown>[]; ready_sources?: Record<string, unknown>; message: string }> {
         const { data } = await http.post(`/api/youtube/queue/autopilot-item/${itemUuid}`, payload);
         return data;
     },
 
-    async youtubeQueueLoopJob(loopUuid: string, payload: Record<string, unknown>): Promise<{ jobs: Record<string, unknown>[]; message: string }> {
+    async youtubeQueueLoopJob(loopUuid: string, payload: Record<string, unknown>): Promise<{ jobs: Record<string, unknown>[]; ready_sources?: Record<string, unknown>; message: string }> {
         const { data } = await http.post(`/api/youtube/queue/loop/${loopUuid}`, payload);
         return data;
     },
 
-    async youtubeQueueAsset(payload: Record<string, unknown>): Promise<{ jobs: Record<string, unknown>[]; message: string }> {
+    async youtubeQueueAsset(payload: Record<string, unknown>): Promise<{ jobs: Record<string, unknown>[]; ready_sources?: Record<string, unknown>; message: string }> {
         const { data } = await http.post('/api/youtube/queue/asset', payload);
         return data;
     },
@@ -1201,12 +1201,12 @@ export const api = {
         return data;
     },
 
-    async youtubeCancelJob(jobUuid: string): Promise<{ jobs: Record<string, unknown>[]; message: string }> {
+    async youtubeCancelJob(jobUuid: string): Promise<{ jobs: Record<string, unknown>[]; ready_sources?: Record<string, unknown>; message: string }> {
         const { data } = await http.post(`/api/youtube/jobs/${jobUuid}/cancel`);
         return data;
     },
 
-    async youtubeDeleteJob(jobUuid: string): Promise<{ jobs: Record<string, unknown>[]; message: string }> {
+    async youtubeDeleteJob(jobUuid: string): Promise<{ jobs: Record<string, unknown>[]; ready_sources?: Record<string, unknown>; message: string }> {
         const { data } = await http.delete(`/api/youtube/jobs/${jobUuid}`);
         return data;
     },

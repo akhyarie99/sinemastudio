@@ -528,6 +528,7 @@ final class YouTubeController extends Controller
 
         return response()->json([
             'jobs' => $this->serializeJobs($user),
+            'ready_sources' => $this->gatherReadySources($user),
         ]);
     }
 
@@ -574,6 +575,7 @@ final class YouTubeController extends Controller
         return response()->json([
             'created_count' => count($jobs),
             'jobs' => $this->serializeJobs($user),
+            'ready_sources' => $this->gatherReadySources($user),
             'message' => count($jobs).' video album/track berhasil masuk jadwal upload YouTube!',
         ], 201);
     }
@@ -587,6 +589,10 @@ final class YouTubeController extends Controller
 
         if ($track->renderedClipAsset === null) {
             return response()->json(['message' => 'Single MV MP4 untuk track ini belum dirender.'], 422);
+        }
+
+        if ($this->assetAlreadyActiveInYoutube($user, $track->renderedClipAsset->id)) {
+            return response()->json(['message' => 'Video ini sudah ada di antrean atau sudah pernah di-upload ke YouTube. Hapus riwayat upload terlebih dahulu jika ingin upload ulang.'], 422);
         }
 
         $validated = $request->validate([
@@ -633,6 +639,7 @@ final class YouTubeController extends Controller
 
         return response()->json([
             'jobs' => $this->serializeJobs($user),
+            'ready_sources' => $this->gatherReadySources($user),
             'message' => "Single MV \"{$track->title}\" dijadwalkan ke {$channel->channel_title}.",
         ], 201);
     }
@@ -660,6 +667,10 @@ final class YouTubeController extends Controller
             ->where('uuid', $validated['channel_uuid'])
             ->firstOrFail();
 
+        if ($item->output_asset_id !== null && $this->assetAlreadyActiveInYoutube($user, (int) $item->output_asset_id)) {
+            return response()->json(['message' => 'Video Autopilot ini sudah masuk antrean atau sudah ter-upload ke YouTube.'], 422);
+        }
+
         $job = $this->scheduler->enqueueAutopilotItemManual($user, $item, $channel, $validated);
         if (! empty($validated['dispatch_now']) || empty($validated['publish_at'])) {
             $this->dispatcher->dispatchDue($user->id);
@@ -668,6 +679,7 @@ final class YouTubeController extends Controller
         return response()->json([
             'job_uuid' => $job->uuid,
             'jobs' => $this->serializeJobs($user),
+            'ready_sources' => $this->gatherReadySources($user),
             'message' => "Video Autopilot dijadwalkan ke channel {$channel->channel_title}.",
         ], 201);
     }
@@ -694,6 +706,10 @@ final class YouTubeController extends Controller
             ->where('uuid', $validated['channel_uuid'])
             ->firstOrFail();
 
+        if ($loopJob->output_asset_id !== null && $this->assetAlreadyActiveInYoutube($user, (int) $loopJob->output_asset_id)) {
+            return response()->json(['message' => 'Video Looping ini sudah masuk antrean atau sudah ter-upload ke YouTube.'], 422);
+        }
+
         $this->scheduler->enqueueFromLoopJob($user, $loopJob, $channel, $validated);
         if (! empty($validated['dispatch_now']) || empty($validated['publish_at'])) {
             $this->dispatcher->dispatchDue($user->id);
@@ -701,6 +717,7 @@ final class YouTubeController extends Controller
 
         return response()->json([
             'jobs' => $this->serializeJobs($user),
+            'ready_sources' => $this->gatherReadySources($user),
             'message' => "Video Looping Relaksasi dijadwalkan ke channel {$channel->channel_title}.",
         ], 201);
     }
@@ -713,7 +730,7 @@ final class YouTubeController extends Controller
         $validated = $request->validate([
             'asset_uuid' => ['required', 'uuid'],
             'channel_uuid' => ['required', 'uuid'],
-            'title' => ['required', 'string', 'min:2', 'max:100'],
+            'title' => ['nullable', 'string', 'min:2', 'max:100'],
             'description' => ['nullable', 'string', 'max:5000'],
             'tags' => ['nullable', 'array', 'max:20'],
             'tags.*' => ['string', 'max:35'],
@@ -731,10 +748,18 @@ final class YouTubeController extends Controller
             ->where('uuid', $validated['asset_uuid'])
             ->firstOrFail();
 
+        if ($this->assetAlreadyActiveInYoutube($user, $videoAsset->id)) {
+            return response()->json(['message' => 'Video ini sudah pernah di-upload atau sedang dalam antrean YouTube. Hapus riwayat upload jika ingin upload ulang.'], 422);
+        }
+
         $channel = YoutubeChannel::query()
             ->where('user_id', $user->id)
             ->where('uuid', $validated['channel_uuid'])
             ->firstOrFail();
+
+        if (empty(trim((string) ($validated['title'] ?? '')))) {
+            $validated['title'] = $this->resolveHumanAssetTitle($user, $videoAsset);
+        }
 
         $this->scheduler->enqueueManualAsset($user, $videoAsset, $channel, $validated);
         if (! empty($validated['dispatch_now']) || empty($validated['publish_at'])) {
@@ -743,6 +768,7 @@ final class YouTubeController extends Controller
 
         return response()->json([
             'jobs' => $this->serializeJobs($user),
+            'ready_sources' => $this->gatherReadySources($user),
             'message' => "Video dijadwalkan ke {$channel->channel_title}.",
         ], 201);
     }
@@ -799,6 +825,7 @@ final class YouTubeController extends Controller
 
         return response()->json([
             'jobs' => $this->serializeJobs($user),
+            'ready_sources' => $this->gatherReadySources($user),
             'message' => 'Antrean dibatalkan.',
         ]);
     }
@@ -812,6 +839,7 @@ final class YouTubeController extends Controller
 
         return response()->json([
             'jobs' => $this->serializeJobs($user),
+            'ready_sources' => $this->gatherReadySources($user),
             'message' => 'Riwayat upload dihapus.',
         ]);
     }
@@ -917,21 +945,57 @@ final class YouTubeController extends Controller
      */
     private function gatherReadySources(User $user): array
     {
+        $tz = (string) config('studio.timezone', 'Asia/Jakarta');
+
+        /** @var \Illuminate\Support\Collection<int, YoutubePublishJob> $activeJobsByAsset */
+        $activeJobsByAsset = YoutubePublishJob::query()
+            ->where('user_id', $user->id)
+            ->whereIn('status', ['queued', 'uploading', 'completed'])
+            ->latest('id')
+            ->get()
+            ->unique('video_asset_id')
+            ->keyBy('video_asset_id');
+
+        $loopByAsset = MusicLoopJob::query()
+            ->where('user_id', $user->id)
+            ->whereNotNull('output_asset_id')
+            ->get(['id', 'title', 'output_asset_id', 'target_duration_minutes'])
+            ->keyBy('output_asset_id');
+
+        $albumByAsset = MusicAlbum::query()
+            ->where('user_id', $user->id)
+            ->whereNotNull('compiled_asset_id')
+            ->get(['id', 'title', 'compiled_asset_id'])
+            ->keyBy('compiled_asset_id');
+
+        $trackByAsset = MusicAlbumTrack::query()
+            ->with('album:id,user_id,title')
+            ->whereNotNull('rendered_clip_asset_id')
+            ->whereHas('album', fn ($q) => $q->where('user_id', $user->id))
+            ->get(['id', 'music_album_id', 'title', 'rendered_clip_asset_id'])
+            ->keyBy('rendered_clip_asset_id');
+
         $autopilotItems = ContentScheduleItem::query()
             ->with(['outputAsset', 'project'])
             ->where('user_id', $user->id)
             ->whereNotNull('output_asset_id')
             ->whereHas('outputAsset', fn ($q) => $q->where('mime', 'like', 'video/%'))
             ->latest('id')
-            ->limit(20)
+            ->limit(25)
             ->get()
-            ->map(fn (ContentScheduleItem $it): array => [
-                'uuid' => $it->uuid,
-                'title' => $it->project?->title ?: $it->topic,
-                'type' => $it->project_type->value,
-                'asset_uuid' => $it->outputAsset?->uuid,
-                'created_at' => $it->completed_at?->timezone('Asia/Jakarta')->format('d M H:i'),
-            ])->values()->all();
+            ->map(function (ContentScheduleItem $it) use ($activeJobsByAsset, $tz): array {
+                $existing = $it->output_asset_id !== null ? $activeJobsByAsset->get((int) $it->output_asset_id) : null;
+
+                return [
+                    'uuid' => $it->uuid,
+                    'title' => $it->project?->title ?: $it->topic,
+                    'type' => $it->project_type->value,
+                    'asset_uuid' => $it->outputAsset?->uuid,
+                    'already_uploaded' => $existing !== null,
+                    'youtube_status' => $existing?->status,
+                    'created_at' => $it->completed_at?->timezone($tz)->format('d M H:i'),
+                ];
+            })->values()->all();
 
         $albums = MusicAlbum::query()
             ->with(['compiledAsset', 'tracks.renderedClipAsset'])
@@ -940,13 +1004,20 @@ final class YouTubeController extends Controller
             ->limit(15)
             ->get()
             ->filter(fn (MusicAlbum $a): bool => $a->compiledAsset !== null || $a->tracks->contains(fn ($t) => $t->renderedClipAsset !== null))
-            ->map(fn (MusicAlbum $a): array => [
-                'uuid' => $a->uuid,
-                'title' => $a->title,
-                'genre' => $a->genre,
-                'has_full_album' => $a->compiledAsset !== null,
-                'ready_tracks_count' => $a->tracks->filter(fn ($t) => $t->renderedClipAsset !== null)->count(),
-            ])->values()->all();
+            ->map(function (MusicAlbum $a) use ($activeJobsByAsset): array {
+                $readyTracks = $a->tracks->filter(fn ($t) => $t->renderedClipAsset !== null);
+                $remainingTracks = $readyTracks->filter(fn ($t) => ! $activeJobsByAsset->has((int) $t->rendered_clip_asset_id))->count();
+                $fullRemaining = $a->compiledAsset !== null && ! $activeJobsByAsset->has((int) $a->compiledAsset->id);
+
+                return [
+                    'uuid' => $a->uuid,
+                    'title' => $a->title,
+                    'genre' => $a->genre,
+                    'has_full_album' => $a->compiledAsset !== null,
+                    'ready_tracks_count' => $readyTracks->count(),
+                    'already_uploaded' => ! $fullRemaining && $remainingTracks === 0,
+                ];
+            })->values()->all();
 
         $loopJobs = MusicLoopJob::query()
             ->with('outputAsset')
@@ -954,30 +1025,44 @@ final class YouTubeController extends Controller
             ->where('status', 'completed')
             ->whereNotNull('output_asset_id')
             ->latest('id')
-            ->limit(15)
+            ->limit(20)
             ->get()
-            ->map(fn (MusicLoopJob $l): array => [
-                'uuid' => $l->uuid,
-                'title' => $l->title,
-                'duration_minutes' => $l->target_duration_minutes,
-                'asset_uuid' => $l->outputAsset?->uuid,
-            ])->values()->all();
+            ->map(function (MusicLoopJob $l) use ($activeJobsByAsset): array {
+                $existing = $l->output_asset_id !== null ? $activeJobsByAsset->get((int) $l->output_asset_id) : null;
+
+                return [
+                    'uuid' => $l->uuid,
+                    'title' => $l->title,
+                    'duration_minutes' => $l->target_duration_minutes,
+                    'asset_uuid' => $l->outputAsset?->uuid,
+                    'already_uploaded' => $existing !== null,
+                    'youtube_status' => $existing?->status,
+                ];
+            })->values()->all();
 
         $videoAssets = Asset::query()
             ->with('project:id,uuid,title,type')
             ->where('user_id', $user->id)
             ->where('mime', 'like', 'video/%')
             ->latest('id')
-            ->limit(25)
+            ->limit(30)
             ->get()
-            ->map(fn (Asset $a): array => [
-                'uuid' => $a->uuid,
-                'title' => $a->project?->title ?: basename($a->path),
-                'project_type' => $a->project?->type?->value ?: 'render',
-                'duration_ms' => $a->duration_ms,
-                'size_mb' => round(((int) $a->size_bytes) / 1048576, 1),
-                'url' => $this->assetService->signedUrl($a),
-            ])->values()->all();
+            ->map(function (Asset $a) use ($activeJobsByAsset, $loopByAsset, $albumByAsset, $trackByAsset, $tz): array {
+                $existing = $activeJobsByAsset->get($a->id);
+                $title = $this->resolveHumanAssetTitleFromMaps($a, $loopByAsset, $albumByAsset, $trackByAsset);
+
+                return [
+                    'uuid' => $a->uuid,
+                    'title' => $title,
+                    'project_type' => $a->project?->type?->value ?: ($a->kind->value ?? 'render'),
+                    'duration_ms' => $a->duration_ms,
+                    'size_mb' => round(((int) $a->size_bytes) / 1048576, 1),
+                    'created_at' => $a->created_at?->timezone($tz)->format('d M H:i'),
+                    'already_uploaded' => $existing !== null,
+                    'youtube_status' => $existing?->status,
+                    'url' => $this->assetService->signedUrl($a),
+                ];
+            })->values()->all();
 
         return [
             'autopilot_items' => $autopilotItems,
@@ -985,6 +1070,77 @@ final class YouTubeController extends Controller
             'loop_jobs' => $loopJobs,
             'video_assets' => $videoAssets,
         ];
+    }
+
+    private function assetAlreadyActiveInYoutube(User $user, int $videoAssetId): bool
+    {
+        return YoutubePublishJob::query()
+            ->where('user_id', $user->id)
+            ->where('video_asset_id', $videoAssetId)
+            ->whereIn('status', ['queued', 'uploading', 'completed'])
+            ->exists();
+    }
+
+    private function resolveHumanAssetTitle(User $user, Asset $asset): string
+    {
+        $loop = MusicLoopJob::query()->where('user_id', $user->id)->where('output_asset_id', $asset->id)->first();
+        if ($loop !== null) {
+            return $loop->title;
+        }
+        $album = MusicAlbum::query()->where('user_id', $user->id)->where('compiled_asset_id', $asset->id)->first();
+        if ($album !== null) {
+            return "{$album->title} (Full Album)";
+        }
+        $track = MusicAlbumTrack::query()->with('album:id,title')->where('rendered_clip_asset_id', $asset->id)->first();
+        if ($track !== null) {
+            return $track->album ? "{$track->title} — {$track->album->title}" : $track->title;
+        }
+
+        return $this->resolveHumanAssetTitleFromMaps($asset, collect(), collect(), collect());
+    }
+
+    /**
+     * @param  \Illuminate\Support\Collection<int|string, MusicLoopJob>  $loopByAsset
+     * @param  \Illuminate\Support\Collection<int|string, MusicAlbum>  $albumByAsset
+     * @param  \Illuminate\Support\Collection<int|string, MusicAlbumTrack>  $trackByAsset
+     */
+    private function resolveHumanAssetTitleFromMaps(
+        Asset $a,
+        \Illuminate\Support\Collection $loopByAsset,
+        \Illuminate\Support\Collection $albumByAsset,
+        \Illuminate\Support\Collection $trackByAsset,
+    ): string {
+        if ($a->project !== null && trim((string) $a->project->title) !== '') {
+            return trim((string) $a->project->title);
+        }
+
+        $loop = $loopByAsset->get($a->id);
+        if ($loop !== null && trim((string) $loop->title) !== '') {
+            return "{$loop->title} (Loop)";
+        }
+
+        $album = $albumByAsset->get($a->id);
+        if ($album !== null && trim((string) $album->title) !== '') {
+            return "{$album->title} (Full Album)";
+        }
+
+        $track = $trackByAsset->get($a->id);
+        if ($track !== null && trim((string) $track->title) !== '') {
+            $albTitle = $track->album?->title ? " — {$track->album->title}" : '';
+
+            return "{$track->title}{$albTitle} (MV)";
+        }
+
+        $meta = is_array($a->meta) ? $a->meta : [];
+        foreach (['track_title', 'album_title', 'title', 'original_name'] as $key) {
+            if (! empty($meta[$key]) && is_string($meta[$key])) {
+                return trim((string) pathinfo($meta[$key], PATHINFO_FILENAME) ?: $meta[$key]);
+            }
+        }
+
+        $dateLabel = $a->created_at?->timezone((string) config('studio.timezone', 'Asia/Jakarta'))->format('d M H:i');
+
+        return "Video Render #{$a->id}".($dateLabel ? " ({$dateLabel})" : '');
     }
 
     /**
