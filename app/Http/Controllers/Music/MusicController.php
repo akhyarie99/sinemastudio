@@ -450,9 +450,15 @@ final class MusicController extends Controller
      */
     private function serializeUserAlbums(User $user): array
     {
+        $tz = (string) config('studio.timezone', 'Asia/Jakarta');
+
         return MusicAlbum::query()
             ->with('compiledAsset')
-            ->withCount('tracks')
+            ->withCount([
+                'tracks',
+                'tracks as audio_ready_count' => fn ($q) => $q->whereNotNull('selected_music_file_id'),
+                'tracks as mv_ready_count' => fn ($q) => $q->whereNotNull('rendered_clip_asset_id'),
+            ])
             ->where('user_id', $user->id)
             ->latest('id')
             ->limit(30)
@@ -465,9 +471,12 @@ final class MusicController extends Controller
                 'aspect_ratio' => $a->aspect_ratio,
                 'track_count' => $a->track_count,
                 'tracks_count' => $a->tracks_count,
+                'audio_ready_count' => (int) ($a->audio_ready_count ?? 0),
+                'mv_ready_count' => (int) ($a->mv_ready_count ?? 0),
                 'status' => $a->status,
                 'compiled_url' => $a->compiledAsset ? $this->assetService->signedUrl($a->compiledAsset) : null,
                 'created_at' => $a->created_at?->toIso8601String(),
+                'created_label' => $a->created_at ? $a->created_at->timezone($tz)->format('d M Y, H:i').' WIB' : null,
             ])
             ->values()
             ->all();

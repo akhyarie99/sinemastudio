@@ -47,9 +47,12 @@ interface AlbumSummary {
     aspect_ratio: string;
     track_count: number;
     tracks_count: number;
+    audio_ready_count?: number;
+    mv_ready_count?: number;
     status: string;
     compiled_url: string | null;
     created_at: string | null;
+    created_label?: string | null;
 }
 
 interface PresetItem {
@@ -828,15 +831,33 @@ onBeforeUnmount(() => {
                 >
                     <div class="flex flex-wrap items-start justify-between gap-2">
                         <div>
-                            <div class="flex items-center gap-2">
+                            <div class="flex flex-wrap items-center gap-1.5">
                                 <Link :href="`/albums/${a.uuid}`" class="text-sm font-bold text-amber-300 hover:underline">
                                     {{ a.title }}
                                 </Link>
                                 <span class="rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-semibold uppercase text-slate-300">
                                     {{ a.status }}
                                 </span>
+                                <span
+                                    class="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                                    :class="(a.audio_ready_count ?? 0) > 0 ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'"
+                                >
+                                    🎵 Audio: {{ a.audio_ready_count ?? 0 }}/{{ a.tracks_count || a.track_count }}
+                                </span>
+                                <span
+                                    class="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                                    :class="(a.mv_ready_count ?? 0) > 0 ? 'bg-sky-500/20 text-sky-300' : 'bg-slate-800 text-slate-400'"
+                                >
+                                    🎬 MV: {{ a.mv_ready_count ?? 0 }}/{{ a.tracks_count || a.track_count }}
+                                </span>
+                                <span v-if="a.compiled_url" class="rounded-full bg-amber-400/20 px-2 py-0.5 text-[10px] font-semibold text-amber-300">
+                                    📀 Album MP4 Siap
+                                </span>
                             </div>
-                            <p class="mt-1 text-slate-400">{{ a.genre }} • {{ a.tracks_count || a.track_count }} Lagu • {{ a.aspect_ratio }}</p>
+                            <p class="mt-1 text-slate-400">
+                                {{ a.genre }} • {{ a.tracks_count || a.track_count }} Lagu • {{ a.aspect_ratio }}
+                                <span v-if="a.created_label"> • Dibuat {{ a.created_label }}</span>
+                            </p>
                             <p class="mt-1 line-clamp-2 text-slate-300">{{ a.theme_idea }}</p>
                         </div>
                         <div class="flex flex-wrap gap-2">
