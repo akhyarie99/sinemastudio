@@ -52,8 +52,17 @@ final class YouTubeApiService
 
         $clientId = trim((string) config('services.google.client_id', ''));
         $clientSecret = trim((string) config('services.google.client_secret', ''));
+
+        if ($channel->oauth_source === 'custom' && ! empty($channel->custom_client_id)) {
+            $customSecret = $channel->decryptedCustomClientSecret();
+            if ($customSecret !== null && $customSecret !== '') {
+                $clientId = trim((string) $channel->custom_client_id);
+                $clientSecret = $customSecret;
+            }
+        }
+
         if ($clientId === '' || $clientSecret === '') {
-            throw new RuntimeException('Kredensial Google OAuth server belum dikonfigurasi.');
+            throw new RuntimeException('Kredensial Google OAuth untuk channel YouTube ini belum dikonfigurasi.');
         }
 
         $res = Http::asForm()

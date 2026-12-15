@@ -153,6 +153,14 @@ class User extends Authenticatable
     }
 
     /**
+     * @return HasOne<UserYoutubeOauthConfig, $this>
+     */
+    public function youtubeOauthConfig(): HasOne
+    {
+        return $this->hasOne(UserYoutubeOauthConfig::class);
+    }
+
+    /**
      * @return HasMany<YoutubeChannel, $this>
      */
     public function youtubeChannels(): HasMany

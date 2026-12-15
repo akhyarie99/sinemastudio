@@ -227,3 +227,57 @@ it('supports multi-channel YouTube scheduling for Autopilot Cerita and Music Alb
     $dispatched = app(YouTubeDispatcherService::class)->dispatchDue($user->id);
     expect($dispatched)->toBeGreaterThanOrEqual(1);
 });
+
+it('hides admin Google Cloud guide from normal users and supports optional BYOK personal OAuth', function () {
+    config([
+        'services.google.client_id' => 'platform-client-id',
+        'services.google.client_secret' => 'platform-client-secret',
+    ]);
+
+    $user = User::factory()->create(['credit_balance' => 10]);
+    $this->actingAs($user);
+
+    $this->get('/youtube')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('YouTube/Index')
+            ->where('is_admin', false)
+            ->where('custom_oauth.configured', false));
+
+    $saveCustom = $this->postJson('/api/youtube/custom-oauth', [
+        'label' => 'Agensi Kuota Pribadi',
+        'client_id' => '999999999999-custom.apps.googleusercontent.com',
+        'client_secret' => 'GOCSPX-custom-secret-123',
+    ]);
+    $saveCustom->assertOk();
+    expect($saveCustom->json('custom_oauth.configured'))->toBeTrue();
+    expect($saveCustom->json('custom_oauth.label'))->toBe('Agensi Kuota Pribadi');
+
+    $customCh = YoutubeChannel::query()->create([
+        'user_id' => $user->id,
+        'channel_id' => 'UC_CUSTOM_BYOK',
+        'channel_title' => 'Channel BYOK Agensi',
+        'google_email' => 'agensi@gmail.com',
+        'category_tag' => 'musik',
+        'oauth_source' => 'custom',
+        'custom_client_id' => '999999999999-custom.apps.googleusercontent.com',
+        'custom_client_secret_encrypted' => Crypt::encryptString('GOCSPX-custom-secret-123'),
+        'refresh_token_encrypted' => Crypt::encryptString('ref-byok-token'),
+    ]);
+
+    Http::fake([
+        'https://oauth2.googleapis.com/token' => function ($req) {
+            expect($req['client_id'])->toBe('999999999999-custom.apps.googleusercontent.com');
+            expect($req['client_secret'])->toBe('GOCSPX-custom-secret-123');
+
+            return Http::response(['access_token' => 'byok-access-tok', 'expires_in' => 3600], 200);
+        },
+    ]);
+
+    $tok = app(\App\Services\YouTube\YouTubeApiService::class)->ensureAccessToken($customCh);
+    expect($tok)->toBe('byok-access-tok');
+
+    $this->deleteJson('/api/youtube/custom-oauth')
+        ->assertOk()
+        ->assertJsonPath('custom_oauth.configured', false);
+});

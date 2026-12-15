@@ -13,6 +13,7 @@ interface ChannelDto {
     thumbnail_url: string | null;
     google_email: string | null;
     category_tag: string;
+    oauth_source?: 'platform' | 'custom';
     default_privacy: 'private' | 'unlisted' | 'public';
     default_category_id: string;
     daily_upload_limit: number;
@@ -55,8 +56,15 @@ interface ReadySources {
 }
 
 const props = defineProps<{
+    is_admin?: boolean;
     oauth_configured: boolean;
     youtube_redirect_uri: string;
+    custom_oauth?: {
+        configured: boolean;
+        client_id: string;
+        client_secret_hint: string;
+        label: string;
+    };
     channels: ChannelDto[];
     jobs: JobDto[];
     ready_sources: ReadySources;
@@ -70,7 +78,12 @@ const channels = ref<ChannelDto[]>(props.channels);
 const jobs = ref<JobDto[]>(props.jobs);
 const banner = ref<{ type: 'ok' | 'err'; text: string } | null>(null);
 const busy = ref<string | null>(null);
-const showSetupGuide = ref(channels.value.length === 0 || !props.oauth_configured);
+const showSetupGuide = ref(Boolean(props.is_admin) && (channels.value.length === 0 || !props.oauth_configured));
+const showCustomOauthPanel = ref(Boolean(props.custom_oauth?.configured));
+const customOauth = ref(props.custom_oauth ?? { configured: false, client_id: '', client_secret_hint: '', label: '' });
+const customClientId = ref(customOauth.value.client_id || '');
+const customClientSecret = ref('');
+const customLabel = ref(customOauth.value.label || 'API Pribadi Saya');
 const copiedRedirect = ref(false);
 const connectCategory = ref<'cerita' | 'musik' | 'murotal' | 'edukasi' | 'umum'>('cerita');
 
@@ -114,6 +127,43 @@ function copyRedirect(): void {
     navigator.clipboard.writeText(props.youtube_redirect_uri);
     copiedRedirect.value = true;
     setTimeout(() => (copiedRedirect.value = false), 2000);
+}
+
+async function handleSaveCustomOauth(): Promise<void> {
+    if (!customClientId.value.trim()) {
+        setBanner('err', 'Client ID Google Cloud pribadi wajib diisi.');
+        return;
+    }
+    busy.value = 'save-custom-oauth';
+    try {
+        const res = await api.youtubeSaveCustomOauth({
+            client_id: customClientId.value.trim(),
+            client_secret: customClientSecret.value.trim() || undefined,
+            label: customLabel.value.trim() || undefined,
+        });
+        customOauth.value = res.custom_oauth as typeof customOauth.value;
+        customClientSecret.value = '';
+        setBanner('ok', res.message);
+    } catch (err) {
+        setBanner('err', extractApiError(err).message);
+    } finally {
+        busy.value = null;
+    }
+}
+
+async function handleClearCustomOauth(): Promise<void> {
+    busy.value = 'clear-custom-oauth';
+    try {
+        const res = await api.youtubeClearCustomOauth();
+        customOauth.value = res.custom_oauth as typeof customOauth.value;
+        customClientId.value = '';
+        customClientSecret.value = '';
+        setBanner('ok', res.message);
+    } catch (err) {
+        setBanner('err', extractApiError(err).message);
+    } finally {
+        busy.value = null;
+    }
 }
 
 function toggleAlbumChannel(uuid: string): void {
@@ -331,11 +381,12 @@ onBeforeUnmount(() => {
                 </p>
             </div>
             <button
+                v-if="is_admin"
                 type="button"
                 class="rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-xs font-semibold text-sky-300 hover:bg-slate-800"
                 @click="showSetupGuide = !showSetupGuide"
             >
-                {{ showSetupGuide ? 'Tutup Panduan API YouTube' : '📖 Cara Aktifkan YouTube Data API v3' }}
+                {{ showSetupGuide ? 'Tutup Panduan Admin API' : '📖 Panduan Google Cloud (Admin)' }}
             </button>
         </div>
 
@@ -353,8 +404,8 @@ onBeforeUnmount(() => {
             {{ banner.text }}
         </div>
 
-        <!-- Panduan Aktifkan YouTube Data API v3 -->
-        <section v-if="showSetupGuide" class="mb-6 rounded-2xl border border-sky-500/30 bg-slate-900/90 p-5 text-xs">
+        <!-- Panduan Aktifkan YouTube Data API v3 (Khusus Admin) -->
+        <section v-if="is_admin && showSetupGuide" class="mb-6 rounded-2xl border border-sky-500/30 bg-slate-900/90 p-5 text-xs">
             <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <h2 class="text-sm font-bold text-sky-300">📖 Cara Mengaktifkan YouTube Data API v3 di Google Cloud Console</h2>
                 <span class="rounded-full bg-amber-400/15 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
@@ -436,7 +487,7 @@ onBeforeUnmount(() => {
             <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
                 <div>
                     <h2 class="text-sm font-bold text-slate-100">1. Channel YouTube Terhubung ({{ channels.length }})</h2>
-                    <p class="text-[11px] text-slate-400">Beri label kategori tiap channel (Cerita, Musik, Murotal) agar tidak tertukar saat menjadwalkan konten.</p>
+                    <p class="text-[11px] text-slate-400">Tidak perlu API key — cukup klik Hubungkan Channel YouTube &amp; izinkan akses Google. Beri label kategori agar Cerita &amp; Musik tidak tertukar.</p>
                 </div>
 
                 <div class="flex flex-wrap items-center gap-2">
@@ -479,6 +530,12 @@ onBeforeUnmount(() => {
                                     <h3 class="text-sm font-bold text-slate-100">{{ ch.channel_title }}</h3>
                                     <span class="rounded-full bg-amber-400/15 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-300">
                                         {{ ch.category_tag }}
+                                    </span>
+                                    <span
+                                        class="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                                        :class="ch.oauth_source === 'custom' ? 'bg-violet-500/20 text-violet-200' : 'bg-slate-800 text-slate-300'"
+                                    >
+                                        {{ ch.oauth_source === 'custom' ? 'API Pribadi' : 'OAuth Platform' }}
                                     </span>
                                 </div>
                                 <p class="text-[11px] text-slate-400">
@@ -539,6 +596,77 @@ onBeforeUnmount(() => {
                             @click="handleSaveChannel(ch)"
                         >
                             Simpan Aturan Channel
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Opsional: Mode Lanjutan BYOK (Kuota Google Cloud Pribadi per User) -->
+            <div class="mt-4 rounded-xl border border-slate-800 bg-slate-950/70 p-3.5">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                        type="button"
+                        class="text-left font-semibold text-violet-300 hover:underline"
+                        @click="showCustomOauthPanel = !showCustomOauthPanel"
+                    >
+                        ⚙️ {{ showCustomOauthPanel ? 'Tutup' : 'Buka' }} Mode Lanjutan (Opsional): Pakai Kuota Google Cloud Pribadi
+                    </button>
+                    <span class="text-[11px] text-slate-400">
+                        {{ customOauth.configured ? `Aktif: ${customOauth.label}` : 'Standar memakai OAuth Platform' }}
+                    </span>
+                </div>
+
+                <div v-if="showCustomOauthPanel" class="mt-3 space-y-3 border-t border-slate-800 pt-3">
+                    <p class="text-[11px] leading-relaxed text-slate-400">
+                        <strong>Opsional khusus agensi / upload massal:</strong> user biasa cukup pakai tombol <em>+ Hubungkan Channel YouTube Baru</em> di atas tanpa perlu API sendiri. Namun jika Anda ingin kuota upload mandiri <strong>10.000 unit/hari</strong> terpisah dari user lain, masukkan Client ID &amp; Secret project Google Cloud Anda di sini (aktifkan <em>YouTube Data API v3</em> dan tempel Redirect URI: <code class="text-amber-300">{{ youtube_redirect_uri }}</code>).
+                    </p>
+
+                    <div class="grid gap-2.5 sm:grid-cols-3">
+                        <label>
+                            <span class="mb-1 block text-[11px] text-slate-400">Label OAuth Pribadi</span>
+                            <input v-model="customLabel" type="text" placeholder="Project Agensi Saya" class="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-100" />
+                        </label>
+                        <label>
+                            <span class="mb-1 block text-[11px] text-slate-400">Client ID Pribadi</span>
+                            <input v-model="customClientId" type="text" placeholder="xxx.apps.googleusercontent.com" class="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-[11px] text-slate-100" />
+                        </label>
+                        <label>
+                            <span class="mb-1 block text-[11px] text-slate-400">Client Secret {{ customOauth.configured ? `(${customOauth.client_secret_hint})` : '' }}</span>
+                            <input v-model="customClientSecret" type="password" placeholder="GOCSPX-..." class="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-[11px] text-slate-100" />
+                        </label>
+                    </div>
+
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button
+                            type="button"
+                            :disabled="busy === 'save-custom-oauth'"
+                            class="rounded-lg bg-violet-500 px-3.5 py-1.5 font-bold text-white hover:bg-violet-400 disabled:opacity-50"
+                            @click="handleSaveCustomOauth"
+                        >
+                            💾 Simpan API Pribadi
+                        </button>
+                        <a
+                            v-if="customOauth.configured"
+                            :href="`/auth/youtube/redirect?mode=custom&category=${connectCategory}`"
+                            class="rounded-lg bg-rose-500 px-3.5 py-1.5 font-bold text-white hover:bg-rose-400"
+                        >
+                            + Hubungkan Channel via API Pribadi
+                        </a>
+                        <button
+                            type="button"
+                            class="rounded-lg border border-slate-700 px-3 py-1.5 text-slate-300 hover:bg-slate-800"
+                            @click="copyRedirect"
+                        >
+                            {{ copiedRedirect ? 'Redirect URI Disalin ✓' : '📋 Copy Redirect URI' }}
+                        </button>
+                        <button
+                            v-if="customOauth.configured"
+                            type="button"
+                            :disabled="busy === 'clear-custom-oauth'"
+                            class="rounded-lg border border-rose-500/40 px-3 py-1.5 text-rose-300 hover:bg-rose-500/10"
+                            @click="handleClearCustomOauth"
+                        >
+                            Hapus API Pribadi
                         </button>
                     </div>
                 </div>

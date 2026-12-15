@@ -12,6 +12,7 @@ use App\Models\MusicAlbum;
 use App\Models\MusicAlbumTrack;
 use App\Models\MusicLoopJob;
 use App\Models\User;
+use App\Models\UserYoutubeOauthConfig;
 use App\Models\YoutubeChannel;
 use App\Models\YoutubePublishJob;
 use App\Services\Storage\GoogleOAuthSettingsService;
@@ -51,9 +52,11 @@ final class YouTubeController extends Controller
         $redirectUri = $this->resolveRedirectUri($request);
 
         return Inertia::render('YouTube/Index', [
+            'is_admin' => $user->isAdmin(),
             'oauth_configured' => trim((string) config('services.google.client_id', '')) !== ''
                 && trim((string) config('services.google.client_secret', '')) !== '',
             'youtube_redirect_uri' => $redirectUri,
+            'custom_oauth' => $this->serializeCustomOauth($user),
             'channels' => $this->serializeChannels($user),
             'jobs' => $this->serializeJobs($user),
             'ready_sources' => $this->gatherReadySources($user),
@@ -64,23 +67,42 @@ final class YouTubeController extends Controller
     {
         GoogleOAuthSettingsService::applyConfig();
 
-        $clientId = trim((string) config('services.google.client_id', ''));
-        if ($clientId === '') {
-            return redirect('/youtube')->with('error', 'Kredensial Google OAuth belum diatur Admin.');
+        /** @var User $user */
+        $user = $request->user();
+        $mode = trim((string) $request->query('mode', 'platform')) === 'custom' ? 'custom' : 'platform';
+        $customCfg = $mode === 'custom' ? $user->youtubeOauthConfig : null;
+
+        if ($mode === 'custom' && $customCfg === null) {
+            return redirect('/youtube')->with('error', 'Simpan Client ID & Secret Google Cloud pribadi Anda terlebih dahulu.');
+        }
+
+        $clientId = $mode === 'custom' && $customCfg !== null
+            ? trim($customCfg->client_id)
+            : trim((string) config('services.google.client_id', ''));
+        $clientSecret = $mode === 'custom' && $customCfg !== null
+            ? $customCfg->decryptedClientSecret()
+            : trim((string) config('services.google.client_secret', ''));
+
+        if ($clientId === '' || $clientSecret === '') {
+            return redirect('/youtube')->with('error', 'Kredensial Google OAuth belum diatur.');
         }
 
         $categoryHint = trim((string) $request->query('category', 'umum'));
         if (in_array($categoryHint, ['cerita', 'musik', 'murotal', 'edukasi', 'iklan', 'umum'], true)) {
             $request->session()->put('youtube_connect_category', $categoryHint);
         }
+        $request->session()->put('youtube_oauth_mode', $mode);
 
         $redirectUri = $this->resolveRedirectUri($request);
 
         /** @var SocialiteGoogleProvider $driver */
-        $driver = Socialite::driver('google');
+        $driver = Socialite::buildProvider(SocialiteGoogleProvider::class, [
+            'client_id' => $clientId,
+            'client_secret' => $clientSecret,
+            'redirect' => $redirectUri,
+        ]);
 
         return $driver
-            ->redirectUrl($redirectUri)
             ->scopes(YouTubeApiService::oauthScopes())
             ->with([
                 'access_type' => 'offline',
@@ -98,12 +120,25 @@ final class YouTubeController extends Controller
         $user = $request->user();
         $redirectUri = $this->resolveRedirectUri($request);
         $categoryHint = (string) $request->session()->pull('youtube_connect_category', 'umum');
+        $mode = (string) $request->session()->pull('youtube_oauth_mode', 'platform');
+        $customCfg = $mode === 'custom' ? $user->youtubeOauthConfig : null;
+
+        $clientId = $mode === 'custom' && $customCfg !== null
+            ? trim($customCfg->client_id)
+            : trim((string) config('services.google.client_id', ''));
+        $clientSecret = $mode === 'custom' && $customCfg !== null
+            ? $customCfg->decryptedClientSecret()
+            : trim((string) config('services.google.client_secret', ''));
 
         try {
             /** @var SocialiteGoogleProvider $driver */
-            $driver = Socialite::driver('google');
+            $driver = Socialite::buildProvider(SocialiteGoogleProvider::class, [
+                'client_id' => $clientId,
+                'client_secret' => $clientSecret,
+                'redirect' => $redirectUri,
+            ]);
             /** @var SocialiteUser $googleUser */
-            $googleUser = $driver->redirectUrl($redirectUri)->user();
+            $googleUser = $driver->user();
         } catch (Throwable $e) {
             Log::warning('YouTube OAuth callback failed: '.$e->getMessage());
 
@@ -157,6 +192,9 @@ final class YouTubeController extends Controller
                     'thumbnail_url' => $ch['thumbnail_url'],
                     'google_email' => $email,
                     'category_tag' => $existing ? $existing->category_tag : $categoryHint,
+                    'oauth_source' => $mode === 'custom' && $customCfg !== null ? 'custom' : 'platform',
+                    'custom_client_id' => $mode === 'custom' && $customCfg !== null ? $customCfg->client_id : null,
+                    'custom_client_secret_encrypted' => $mode === 'custom' && $customCfg !== null ? $customCfg->client_secret_encrypted : null,
                     'default_category_id' => $existing ? $existing->default_category_id : $defaultCatId,
                     'refresh_token_encrypted' => Crypt::encryptString($effectiveRefresh),
                     'access_token_encrypted' => Crypt::encryptString($accessToken),
@@ -172,6 +210,57 @@ final class YouTubeController extends Controller
         }
 
         return redirect('/youtube')->with('success', "Berhasil menghubungkan {$countSaved} channel YouTube dari {$email}!");
+    }
+
+    public function saveCustomOauth(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+
+        $validated = $request->validate([
+            'client_id' => ['required', 'string', 'min:12', 'max:255'],
+            'client_secret' => ['nullable', 'string', 'max:255'],
+            'label' => ['nullable', 'string', 'max:100'],
+        ]);
+
+        $existing = $user->youtubeOauthConfig;
+        $plainSecret = trim((string) ($validated['client_secret'] ?? ''));
+
+        if ($plainSecret === '' && $existing === null) {
+            return response()->json([
+                'message' => 'Client Secret Google wajib diisi saat pengaturan awal.',
+            ], 422);
+        }
+
+        $encSecret = $plainSecret !== ''
+            ? Crypt::encryptString($plainSecret)
+            : $existing->client_secret_encrypted;
+
+        UserYoutubeOauthConfig::query()->updateOrCreate(
+            ['user_id' => $user->id],
+            [
+                'client_id' => trim($validated['client_id']),
+                'client_secret_encrypted' => $encSecret,
+                'label' => trim((string) ($validated['label'] ?? '')) ?: 'API Pribadi Saya',
+            ],
+        );
+
+        return response()->json([
+            'custom_oauth' => $this->serializeCustomOauth($user->fresh()),
+            'message' => 'Kredensial Google Cloud pribadi tersimpan! Sekarang klik Hubungkan via API Pribadi.',
+        ]);
+    }
+
+    public function clearCustomOauth(Request $request): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        UserYoutubeOauthConfig::query()->where('user_id', $user->id)->delete();
+
+        return response()->json([
+            'custom_oauth' => $this->serializeCustomOauth($user->fresh()),
+            'message' => 'OAuth pribadi dihapus. Koneksi baru otomatis memakai OAuth bawaan platform.',
+        ]);
     }
 
     public function listChannels(Request $request): JsonResponse
@@ -576,6 +665,7 @@ final class YouTubeController extends Controller
                 'thumbnail_url' => $ch->thumbnail_url,
                 'google_email' => $ch->google_email,
                 'category_tag' => $ch->category_tag,
+                'oauth_source' => $ch->oauth_source ?: 'platform',
                 'default_privacy' => $ch->default_privacy,
                 'default_category_id' => $ch->default_category_id,
                 'daily_upload_limit' => $ch->daily_upload_limit,
@@ -698,6 +788,35 @@ final class YouTubeController extends Controller
             'albums' => $albums,
             'loop_jobs' => $loopJobs,
             'video_assets' => $videoAssets,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function serializeCustomOauth(?User $user): array
+    {
+        $cfg = $user?->youtubeOauthConfig;
+        if ($cfg === null) {
+            return [
+                'configured' => false,
+                'client_id' => '',
+                'client_secret_hint' => '',
+                'label' => '',
+            ];
+        }
+
+        $plain = $cfg->decryptedClientSecret();
+        $len = strlen($plain);
+        $hint = $len > 8
+            ? substr($plain, 0, 4).str_repeat('•', 8).substr($plain, -4)
+            : str_repeat('•', $len);
+
+        return [
+            'configured' => true,
+            'client_id' => $cfg->client_id,
+            'client_secret_hint' => $hint,
+            'label' => $cfg->label ?: 'API Pribadi Saya',
         ];
     }
 }

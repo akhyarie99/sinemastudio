@@ -20,6 +20,9 @@ use Illuminate\Support\Str;
  * @property string|null $thumbnail_url
  * @property string|null $google_email
  * @property string $category_tag
+ * @property string $oauth_source
+ * @property string|null $custom_client_id
+ * @property string|null $custom_client_secret_encrypted
  * @property string $refresh_token_encrypted
  * @property string|null $access_token_encrypted
  * @property \Illuminate\Support\Carbon|null $token_expires_at
@@ -41,6 +44,9 @@ class YoutubeChannel extends Model
         'thumbnail_url',
         'google_email',
         'category_tag',
+        'oauth_source',
+        'custom_client_id',
+        'custom_client_secret_encrypted',
         'refresh_token_encrypted',
         'access_token_encrypted',
         'token_expires_at',
@@ -53,6 +59,7 @@ class YoutubeChannel extends Model
     ];
 
     protected $hidden = [
+        'custom_client_secret_encrypted',
         'refresh_token_encrypted',
         'access_token_encrypted',
     ];
@@ -112,5 +119,14 @@ class YoutubeChannel extends Model
         }
 
         return trim(Crypt::decryptString($this->access_token_encrypted));
+    }
+
+    public function decryptedCustomClientSecret(): ?string
+    {
+        if (empty($this->custom_client_secret_encrypted)) {
+            return null;
+        }
+
+        return trim(Crypt::decryptString($this->custom_client_secret_encrypted));
     }
 }

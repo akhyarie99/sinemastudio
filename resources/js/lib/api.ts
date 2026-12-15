@@ -1131,6 +1131,16 @@ export const api = {
     },
 
     // YouTube Multi-Channel Auto-Publisher
+    async youtubeSaveCustomOauth(payload: { client_id: string; client_secret?: string; label?: string }): Promise<{ custom_oauth: Record<string, unknown>; message: string }> {
+        const { data } = await http.post('/api/youtube/custom-oauth', payload);
+        return data;
+    },
+
+    async youtubeClearCustomOauth(): Promise<{ custom_oauth: Record<string, unknown>; message: string }> {
+        const { data } = await http.delete('/api/youtube/custom-oauth');
+        return data;
+    },
+
     async youtubeChannels(): Promise<{ channels: Record<string, unknown>[] }> {
         const { data } = await http.get('/api/youtube/channels');
         return data;

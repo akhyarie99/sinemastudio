@@ -422,6 +422,8 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
         Route::delete('/music/loop/{loopJob}', [MusicLoopController::class, 'destroy'])->name('api.music.loop.destroy');
 
         // YouTube Multi-Channel Auto-Publisher
+        Route::post('/youtube/custom-oauth', [YouTubeController::class, 'saveCustomOauth'])->name('api.youtube.custom_oauth.save');
+        Route::delete('/youtube/custom-oauth', [YouTubeController::class, 'clearCustomOauth'])->name('api.youtube.custom_oauth.clear');
         Route::get('/youtube/channels', [YouTubeController::class, 'listChannels'])->name('api.youtube.channels');
         Route::patch('/youtube/channels/{channel}', [YouTubeController::class, 'updateChannel'])->name('api.youtube.channels.update');
         Route::delete('/youtube/channels/{channel}', [YouTubeController::class, 'disconnectChannel'])->name('api.youtube.channels.destroy');
