@@ -1131,6 +1131,11 @@ export const api = {
     },
 
     // YouTube Multi-Channel Auto-Publisher
+    async youtubeCreateConnectLink(payload: { category?: string; mode?: 'platform' | 'custom' }): Promise<{ url: string; expires_in_minutes: number; message: string }> {
+        const { data } = await http.post('/api/youtube/connect-link', payload);
+        return data;
+    },
+
     async youtubeSaveCustomOauth(payload: { client_id: string; client_secret?: string; label?: string }): Promise<{ custom_oauth: Record<string, unknown>; message: string }> {
         const { data } = await http.post('/api/youtube/custom-oauth', payload);
         return data;

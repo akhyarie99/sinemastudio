@@ -22,8 +22,10 @@ use App\Services\YouTube\YouTubeDispatcherService;
 use App\Services\YouTube\YouTubeSchedulerService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -112,13 +114,190 @@ final class YouTubeController extends Controller
             ->redirect();
     }
 
-    public function callback(Request $request): SymfonyRedirectResponse
+    public function createConnectLink(Request $request): JsonResponse
     {
         GoogleOAuthSettingsService::applyConfig();
 
         /** @var User $user */
         $user = $request->user();
+
+        $validated = $request->validate([
+            'category' => ['nullable', Rule::in(['cerita', 'musik', 'murotal', 'edukasi', 'iklan', 'umum'])],
+            'mode' => ['nullable', Rule::in(['platform', 'custom'])],
+        ]);
+
+        $category = (string) ($validated['category'] ?? 'umum');
+        $mode = (string) ($validated['mode'] ?? 'platform');
+
+        if ($mode === 'custom' && $user->youtubeOauthConfig === null) {
+            return response()->json(['message' => 'Simpan API Pribadi terlebih dahulu sebelum membuat link mode custom.'], 422);
+        }
+
+        $token = Str::random(48);
+        Cache::put("yt_link:{$token}", [
+            'user_id' => $user->id,
+            'category' => $category,
+            'mode' => $mode,
+        ], now()->addMinutes(20));
+
+        return response()->json([
+            'url' => url("/youtube/link-connect/{$token}"),
+            'expires_in_minutes' => 20,
+            'message' => 'Link otorisasi berhasil dibuat (berlaku 20 menit). Buka atau paste link ini di profil/browser yang login ke channel YouTube tujuan.',
+        ]);
+    }
+
+    public function linkConnect(Request $request, string $token): SymfonyRedirectResponse|Response
+    {
+        GoogleOAuthSettingsService::applyConfig();
+
+        $linkData = Cache::get("yt_link:{$token}");
+        if (! is_array($linkData) || empty($linkData['user_id'])) {
+            return Inertia::render('YouTube/LinkResult', [
+                'ok' => false,
+                'title' => 'Link Otorisasi Kedaluwarsa',
+                'message' => 'Link otorisasi sudah kedaluwarsa atau sudah digunakan. Buat link baru dari halaman YouTube di browser utama Anda.',
+            ]);
+        }
+
+        $targetUser = User::query()->find((int) $linkData['user_id']);
+        if ($targetUser === null) {
+            return Inertia::render('YouTube/LinkResult', [
+                'ok' => false,
+                'title' => 'Akun Tidak Ditemukan',
+                'message' => 'Akun target tidak valid.',
+            ]);
+        }
+
+        $mode = (string) ($linkData['mode'] ?? 'platform') === 'custom' ? 'custom' : 'platform';
+        $category = (string) ($linkData['category'] ?? 'umum');
+        $customCfg = $mode === 'custom' ? $targetUser->youtubeOauthConfig : null;
+
+        $clientId = $mode === 'custom' && $customCfg !== null
+            ? trim($customCfg->client_id)
+            : trim((string) config('services.google.client_id', ''));
+        $clientSecret = $mode === 'custom' && $customCfg !== null
+            ? $customCfg->decryptedClientSecret()
+            : trim((string) config('services.google.client_secret', ''));
+
+        if ($clientId === '' || $clientSecret === '') {
+            return Inertia::render('YouTube/LinkResult', [
+                'ok' => false,
+                'title' => 'Google OAuth Belum Dikonfigurasi',
+                'message' => 'Kredensial Google OAuth belum tersedia.',
+            ]);
+        }
+
+        $crossState = 'ytx_'.Str::random(48);
+        Cache::put("yt_cross_state:{$crossState}", [
+            'user_id' => $targetUser->id,
+            'category' => $category,
+            'mode' => $mode,
+            'link_token' => $token,
+        ], now()->addMinutes(20));
+
         $redirectUri = $this->resolveRedirectUri($request);
+
+        /** @var SocialiteGoogleProvider $driver */
+        $driver = Socialite::buildProvider(SocialiteGoogleProvider::class, [
+            'client_id' => $clientId,
+            'client_secret' => $clientSecret,
+            'redirect' => $redirectUri,
+        ]);
+
+        return $driver
+            ->stateless()
+            ->scopes(YouTubeApiService::oauthScopes())
+            ->with([
+                'state' => $crossState,
+                'access_type' => 'offline',
+                'prompt' => 'consent select_account',
+                'include_granted_scopes' => 'true',
+            ])
+            ->redirect();
+    }
+
+    public function callback(Request $request): SymfonyRedirectResponse|Response
+    {
+        GoogleOAuthSettingsService::applyConfig();
+
+        $stateParam = trim((string) $request->query('state', ''));
+        $isCrossBrowser = str_starts_with($stateParam, 'ytx_');
+        $redirectUri = $this->resolveRedirectUri($request);
+
+        if ($isCrossBrowser) {
+            $crossData = Cache::pull("yt_cross_state:{$stateParam}");
+            $targetUser = is_array($crossData) && ! empty($crossData['user_id'])
+                ? User::query()->find((int) $crossData['user_id'])
+                : null;
+
+            if ($targetUser === null || ! is_array($crossData)) {
+                return Inertia::render('YouTube/LinkResult', [
+                    'ok' => false,
+                    'title' => 'Sesi Otorisasi Tidak Valid',
+                    'message' => 'State otorisasi sudah kedaluwarsa atau sudah terpakai. Silakan salin link baru dari halaman YouTube di browser utama.',
+                ]);
+            }
+
+            $categoryHint = (string) ($crossData['category'] ?? 'umum');
+            $mode = (string) ($crossData['mode'] ?? 'platform');
+            $linkToken = (string) ($crossData['link_token'] ?? '');
+            $customCfg = $mode === 'custom' ? $targetUser->youtubeOauthConfig : null;
+
+            $clientId = $mode === 'custom' && $customCfg !== null
+                ? trim($customCfg->client_id)
+                : trim((string) config('services.google.client_id', ''));
+            $clientSecret = $mode === 'custom' && $customCfg !== null
+                ? $customCfg->decryptedClientSecret()
+                : trim((string) config('services.google.client_secret', ''));
+
+            try {
+                /** @var SocialiteGoogleProvider $driver */
+                $driver = Socialite::buildProvider(SocialiteGoogleProvider::class, [
+                    'client_id' => $clientId,
+                    'client_secret' => $clientSecret,
+                    'redirect' => $redirectUri,
+                ]);
+                /** @var SocialiteUser $googleUser */
+                $googleUser = $driver->stateless()->user();
+            } catch (Throwable $e) {
+                Log::warning('YouTube cross-browser OAuth callback failed: '.$e->getMessage());
+
+                return Inertia::render('YouTube/LinkResult', [
+                    'ok' => false,
+                    'title' => 'Gagal Menghubungkan Google YouTube',
+                    'message' => $e->getMessage(),
+                ]);
+            }
+
+            $res = $this->persistConnectedGoogleUser($targetUser, $googleUser, $categoryHint, $mode, $customCfg);
+            if (! $res['ok']) {
+                return Inertia::render('YouTube/LinkResult', [
+                    'ok' => false,
+                    'title' => 'Gagal Menambahkan Channel',
+                    'message' => $res['message'],
+                ]);
+            }
+
+            if ($linkToken !== '') {
+                Cache::forget("yt_link:{$linkToken}");
+            }
+
+            return Inertia::render('YouTube/LinkResult', [
+                'ok' => true,
+                'title' => 'Channel YouTube Berhasil Terhubung!',
+                'message' => $res['message'],
+                'target_email' => $targetUser->email,
+                'channels' => $res['titles'],
+            ]);
+        }
+
+        /** @var User|null $user */
+        $user = $request->user();
+        if ($user === null) {
+            return redirect('/')->with('error', 'Silakan login terlebih dahulu sebelum menghubungkan channel YouTube.');
+        }
+
         $categoryHint = (string) $request->session()->pull('youtube_connect_category', 'umum');
         $mode = (string) $request->session()->pull('youtube_oauth_mode', 'platform');
         $customCfg = $mode === 'custom' ? $user->youtubeOauthConfig : null;
@@ -145,25 +324,41 @@ final class YouTubeController extends Controller
             return redirect('/youtube')->with('error', 'Gagal menghubungkan akun Google YouTube: '.$e->getMessage());
         }
 
+        $res = $this->persistConnectedGoogleUser($user, $googleUser, $categoryHint, $mode, $customCfg);
+
+        return redirect('/youtube')->with($res['ok'] ? 'success' : 'error', $res['message']);
+    }
+
+    /**
+     * @return array{ok: bool, message: string, titles: list<string>}
+     */
+    private function persistConnectedGoogleUser(
+        User $user,
+        SocialiteUser $googleUser,
+        string $categoryHint,
+        string $mode,
+        ?UserYoutubeOauthConfig $customCfg,
+    ): array {
         $refreshToken = trim((string) ($googleUser->refreshToken ?? ''));
         $accessToken = trim((string) ($googleUser->token ?? ''));
         $email = trim((string) ($googleUser->getEmail() ?: $user->email));
 
         if ($accessToken === '') {
-            return redirect('/youtube')->with('error', 'Google tidak memberikan access token. Coba hubungkan ulang.');
+            return ['ok' => false, 'message' => 'Google tidak memberikan access token. Coba hubungkan ulang.', 'titles' => []];
         }
 
         try {
             $fetchedChannels = $this->ytApi->fetchMyChannels($accessToken);
         } catch (Throwable $e) {
-            return redirect('/youtube')->with('error', $e->getMessage());
+            return ['ok' => false, 'message' => $e->getMessage(), 'titles' => []];
         }
 
         if ($fetchedChannels === []) {
-            return redirect('/youtube')->with('error', "Akun {$email} belum memiliki Channel YouTube. Buat channel YouTube terlebih dahulu di YouTube Studio, lalu hubungkan kembali.");
+            return ['ok' => false, 'message' => "Akun {$email} belum memiliki Channel YouTube. Buat channel YouTube terlebih dahulu di YouTube Studio, lalu hubungkan kembali.", 'titles' => []];
         }
 
         $countSaved = 0;
+        $titles = [];
         foreach ($fetchedChannels as $ch) {
             $existing = YoutubeChannel::query()
                 ->where('user_id', $user->id)
@@ -203,13 +398,14 @@ final class YouTubeController extends Controller
                 ],
             );
             $countSaved++;
+            $titles[] = $ch['title'];
         }
 
         if ($countSaved === 0) {
-            return redirect('/youtube')->with('error', 'Google tidak mengirim refresh token. Centang semua izin akses YouTube saat konfirmasi OAuth.');
+            return ['ok' => false, 'message' => 'Google tidak mengirim refresh token. Centang semua izin akses YouTube saat konfirmasi OAuth.', 'titles' => []];
         }
 
-        return redirect('/youtube')->with('success', "Berhasil menghubungkan {$countSaved} channel YouTube dari {$email}!");
+        return ['ok' => true, 'message' => "Berhasil menghubungkan {$countSaved} channel YouTube dari {$email}!", 'titles' => $titles];
     }
 
     public function saveCustomOauth(Request $request): JsonResponse

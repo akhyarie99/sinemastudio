@@ -85,6 +85,8 @@ const customClientId = ref(customOauth.value.client_id || '');
 const customClientSecret = ref('');
 const customLabel = ref(customOauth.value.label || 'API Pribadi Saya');
 const copiedRedirect = ref(false);
+const connectLinkUrl = ref<string>('');
+const copiedConnectLink = ref(false);
 const connectCategory = ref<'cerita' | 'musik' | 'murotal' | 'edukasi' | 'umum'>('cerita');
 
 // Publish form tabs
@@ -127,6 +129,25 @@ function copyRedirect(): void {
     navigator.clipboard.writeText(props.youtube_redirect_uri);
     copiedRedirect.value = true;
     setTimeout(() => (copiedRedirect.value = false), 2000);
+}
+
+async function handleCreateConnectLink(mode: 'platform' | 'custom' = 'platform'): Promise<void> {
+    busy.value = 'connect-link';
+    try {
+        const res = await api.youtubeCreateConnectLink({
+            category: connectCategory.value,
+            mode,
+        });
+        connectLinkUrl.value = res.url;
+        await navigator.clipboard.writeText(res.url).catch(() => {});
+        copiedConnectLink.value = true;
+        setTimeout(() => (copiedConnectLink.value = false), 2500);
+        setBanner('ok', res.message);
+    } catch (err) {
+        setBanner('err', extractApiError(err).message);
+    } finally {
+        busy.value = null;
+    }
 }
 
 async function handleSaveCustomOauth(): Promise<void> {
@@ -504,7 +525,27 @@ onBeforeUnmount(() => {
                     >
                         + Hubungkan Channel YouTube Baru
                     </a>
+                    <button
+                        type="button"
+                        :disabled="busy === 'connect-link'"
+                        class="rounded-xl border border-sky-500/40 bg-sky-500/15 px-3 py-2 font-semibold text-sky-200 hover:bg-sky-500/25 disabled:opacity-50"
+                        @click="handleCreateConnectLink('platform')"
+                    >
+                        {{ copiedConnectLink ? '✓ Link Tersalin (Buka di Browser Lain)' : '🔗 Salin Link untuk Profil/Browser Lain' }}
+                    </button>
                 </div>
+            </div>
+
+            <div v-if="connectLinkUrl" class="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-sky-500/35 bg-sky-950/25 p-3">
+                <span class="font-semibold text-sky-200">Link Otorisasi Lintas Browser/Profil (berlaku 20 menit):</span>
+                <input :value="connectLinkUrl" readonly class="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1 font-mono text-[11px] text-amber-300" />
+                <button
+                    type="button"
+                    class="rounded-lg bg-sky-400 px-3 py-1 font-bold text-slate-950 hover:bg-sky-300"
+                    @click="navigator.clipboard.writeText(connectLinkUrl)"
+                >
+                    📋 Copy
+                </button>
             </div>
 
             <div v-if="channels.length === 0" class="rounded-xl border border-dashed border-slate-700 p-6 text-center text-slate-400">

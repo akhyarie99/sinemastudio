@@ -117,6 +117,10 @@ Route::post('/webhooks/midtrans', [MidtransWebhookController::class, 'handle'])
 Route::get('/legal/terms', [PrivacyController::class, 'terms'])->name('legal.terms');
 Route::get('/legal/privacy', [PrivacyController::class, 'privacy'])->name('legal.privacy');
 
+// Cross-browser / cross-profile YouTube OAuth connect (uses single-use cache state instead of session cookie)
+Route::get('/youtube/link-connect/{token}', [YouTubeController::class, 'linkConnect'])->name('youtube.link_connect');
+Route::get('/auth/youtube/callback', [YouTubeController::class, 'callback'])->name('auth.youtube.callback');
+
 Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void {
     Route::get('/dashboard', function () {
         return Inertia::render('Dashboard');
@@ -134,7 +138,6 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
     Route::get('/auth/google-drive/callback', [GoogleDriveController::class, 'callback'])->name('auth.google_drive.callback');
     Route::get('/youtube', [YouTubeController::class, 'index'])->name('youtube.index');
     Route::get('/auth/youtube/redirect', [YouTubeController::class, 'redirect'])->name('auth.youtube.redirect');
-    Route::get('/auth/youtube/callback', [YouTubeController::class, 'callback'])->name('auth.youtube.callback');
     Route::get('/projects', [ProjectController::class, 'page'])->name('projects.page');
     Route::get('/series', [SeriesController::class, 'index'])->name('series.index');
     Route::get('/series/{series}', [SeriesController::class, 'show'])->name('series.show');
@@ -422,6 +425,7 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
         Route::delete('/music/loop/{loopJob}', [MusicLoopController::class, 'destroy'])->name('api.music.loop.destroy');
 
         // YouTube Multi-Channel Auto-Publisher
+        Route::post('/youtube/connect-link', [YouTubeController::class, 'createConnectLink'])->name('api.youtube.connect_link');
         Route::post('/youtube/custom-oauth', [YouTubeController::class, 'saveCustomOauth'])->name('api.youtube.custom_oauth.save');
         Route::delete('/youtube/custom-oauth', [YouTubeController::class, 'clearCustomOauth'])->name('api.youtube.custom_oauth.clear');
         Route::get('/youtube/channels', [YouTubeController::class, 'listChannels'])->name('api.youtube.channels');

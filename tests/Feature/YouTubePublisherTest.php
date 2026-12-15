@@ -281,3 +281,78 @@ it('hides admin Google Cloud guide from normal users and supports optional BYOK 
         ->assertOk()
         ->assertJsonPath('custom_oauth.configured', false);
 });
+
+it('connects a YouTube channel from another unauthenticated browser profile via signed connect link', function () {
+    config([
+        'services.google.client_id' => 'platform-client-id',
+        'services.google.client_secret' => 'platform-client-secret',
+    ]);
+
+    $owner = User::factory()->create(['credit_balance' => 10]);
+    $this->actingAs($owner);
+
+    // 1. Browser Profile A generates cross-profile signed connect link
+    $linkRes = $this->postJson('/api/youtube/connect-link', [
+        'category' => 'cerita',
+        'mode' => 'platform',
+    ]);
+    $linkRes->assertOk();
+    $connectUrl = (string) $linkRes->json('url');
+    expect($connectUrl)->toContain('/youtube/link-connect/');
+
+    // 2. Simulate Browser Profile B (NOT logged in to Studio Produksi!)
+    auth()->logout();
+    session()->invalidate();
+
+    $path = parse_url($connectUrl, PHP_URL_PATH);
+    $redir = $this->get((string) $path);
+    $redir->assertRedirect();
+    $googleUrl = (string) $redir->headers->get('Location');
+    expect($googleUrl)->toContain('accounts.google.com');
+
+    parse_str((string) parse_url($googleUrl, PHP_URL_QUERY), $query);
+    $state = (string) ($query['state'] ?? '');
+    expect($state)->toStartWith('ytx_');
+
+    // 3. Mock Socialite token exchange + YouTube channels.list callback arriving on Profile B as guest
+    $socialiteUser = new \Laravel\Socialite\Two\User();
+    $socialiteUser->id = 'goog-sub-999';
+    $socialiteUser->email = 'channelb@gmail.com';
+    $socialiteUser->name = 'Channel B Owner';
+    $socialiteUser->token = 'cross-access-tok';
+    $socialiteUser->refreshToken = 'cross-refresh-tok';
+    $socialiteUser->expiresIn = 3600;
+
+    \Laravel\Socialite\Facades\Socialite::shouldReceive('buildProvider')
+        ->once()
+        ->andReturn(new class($socialiteUser) {
+            public function __construct(private readonly \Laravel\Socialite\Two\User $u) {}
+            public function stateless(): static { return $this; }
+            public function user(): \Laravel\Socialite\Two\User { return $this->u; }
+        });
+
+    Http::fake([
+        'https://www.googleapis.com/youtube/v3/channels*' => Http::response([
+            'items' => [[
+                'id' => 'UC_CROSS_BROWSER_01',
+                'snippet' => [
+                    'title' => 'Channel Lintas Profil',
+                    'customUrl' => '@lintasprofil',
+                ],
+            ]],
+        ], 200),
+    ]);
+
+    $cb = $this->get('/auth/youtube/callback?code=auth_code_123&state='.urlencode($state));
+    $cb->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('YouTube/LinkResult')
+            ->where('ok', true)
+            ->where('target_email', $owner->email));
+
+    $saved = YoutubeChannel::query()->where('channel_id', 'UC_CROSS_BROWSER_01')->first();
+    expect($saved)->not->toBeNull();
+    expect($saved->user_id)->toBe($owner->id);
+    expect($saved->google_email)->toBe('channelb@gmail.com');
+    expect($saved->category_tag)->toBe('cerita');
+});
