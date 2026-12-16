@@ -11,14 +11,17 @@ use App\Http\Controllers\Controller;
 use App\Jobs\RunMusicLoopJob;
 use App\Models\Asset;
 use App\Models\MusicAlbum;
+use App\Models\MusicAlbumTrack;
 use App\Models\MusicFile;
 use App\Models\MusicLoopJob;
+use App\Models\Shot;
 use App\Models\User;
 use App\Services\Studio\AssetService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 final class MusicLoopController extends Controller
@@ -43,6 +46,53 @@ final class MusicLoopController extends Controller
             ->values()
             ->all();
 
+        // Map human-readable labels from Album tracks / Storyboard shots so dropdown avoids cryptic UUIDs
+        $assetLabels = [];
+        MusicAlbumTrack::query()
+            ->whereHas('album', fn ($q) => $q->where('user_id', $user->id))
+            ->with('album:id,title')
+            ->latest('id')
+            ->limit(80)
+            ->get()
+            ->each(function (MusicAlbumTrack $track) use (&$assetLabels): void {
+                $albTitle = trim((string) ($track->album?->title ?? 'Album'));
+                $trkTitle = trim((string) ($track->title ?: "Track {$track->position}"));
+                if (! empty($track->rendered_clip_asset_id)) {
+                    $assetLabels[(int) $track->rendered_clip_asset_id] ??= "MV: {$trkTitle} ({$albTitle})";
+                }
+                if (! empty($track->thumbnail_asset_id)) {
+                    $assetLabels[(int) $track->thumbnail_asset_id] ??= "Cover: {$trkTitle} ({$albTitle})";
+                }
+                if (is_array($track->video_clips)) {
+                    foreach ($track->video_clips as $cIdx => $clip) {
+                        $shotNum = ((int) $cIdx) + 1;
+                        if (! empty($clip['image_asset_id'])) {
+                            $assetLabels[(int) $clip['image_asset_id']] ??= "{$trkTitle} — Shot {$shotNum} ({$albTitle})";
+                        }
+                        if (! empty($clip['video_asset_id'])) {
+                            $assetLabels[(int) $clip['video_asset_id']] ??= "I2V {$trkTitle} — Shot {$shotNum} ({$albTitle})";
+                        }
+                    }
+                }
+            });
+
+        Shot::query()
+            ->whereHas('scene.project', fn ($q) => $q->where('user_id', $user->id))
+            ->with('scene.project:id,title')
+            ->latest('id')
+            ->limit(100)
+            ->get()
+            ->each(function (Shot $shot) use (&$assetLabels): void {
+                $projTitle = Str::limit(trim((string) ($shot->scene?->project?->title ?? 'Proyek Studio')), 40);
+                $shotTitle = Str::limit(trim((string) ($shot->title ?: "Shot {$shot->position}")), 35);
+                if (! empty($shot->image_asset_id)) {
+                    $assetLabels[(int) $shot->image_asset_id] ??= "{$projTitle} — {$shotTitle}";
+                }
+                if (! empty($shot->video_asset_id)) {
+                    $assetLabels[(int) $shot->video_asset_id] ??= "Video {$projTitle} — {$shotTitle}";
+                }
+            });
+
         // Available visuals (Image-to-Video & uploaded videos / images)
         $visualAssets = Asset::query()
             ->where('user_id', $user->id)
@@ -51,16 +101,40 @@ final class MusicLoopController extends Controller
             ->latest('id')
             ->limit(40)
             ->get()
-            ->map(fn (Asset $a): array => [
-                'uuid' => $a->uuid,
-                'kind' => $a->kind->value,
-                'mime' => $a->mime,
-                'name' => (string) ($a->meta['title'] ?? $a->meta['track_title'] ?? basename($a->path)),
-                'duration_ms' => $a->duration_ms,
-                'width' => $a->width,
-                'height' => $a->height,
-                'url' => $this->assetService->signedUrl($a),
-            ])
+            ->map(function (Asset $a) use ($assetLabels): array {
+                $meta = is_array($a->meta) ? $a->meta : [];
+                $tz = (string) config('studio.timezone', 'Asia/Jakarta');
+                $dateLabel = $a->created_at?->timezone($tz)->format('d M H:i');
+
+                $name = null;
+                foreach (['original_name', 'title', 'track_title', 'shot_title'] as $k) {
+                    if (! empty($meta[$k]) && is_string($meta[$k])) {
+                        $name = trim($meta[$k]);
+                        break;
+                    }
+                }
+                if (! $name && isset($assetLabels[$a->id])) {
+                    $name = $assetLabels[$a->id];
+                }
+                if (! $name && ! empty($meta['prompt']) && is_string($meta['prompt'])) {
+                    $name = Str::limit(trim($meta['prompt']), 55);
+                }
+                if (! $name) {
+                    $prefix = $a->kind === AssetKind::Video ? 'Video Studio' : 'Gambar Studio';
+                    $name = "{$prefix} #{$a->id}".($dateLabel ? " ({$dateLabel} WIB)" : '');
+                }
+
+                return [
+                    'uuid' => $a->uuid,
+                    'kind' => $a->kind->value,
+                    'mime' => $a->mime,
+                    'name' => $name,
+                    'duration_ms' => $a->duration_ms,
+                    'width' => $a->width,
+                    'height' => $a->height,
+                    'url' => $this->assetService->signedUrl($a),
+                ];
+            })
             ->values()
             ->all();
 

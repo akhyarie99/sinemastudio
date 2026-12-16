@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { api, extractApiError } from '@/lib/api';
 import { downloadFileFromUrl, safeFilename } from '@/lib/download';
 
@@ -125,6 +125,14 @@ const durationPresets = [
 ];
 
 const selectedVisual = computed(() => visuals.value.find((v) => v.uuid === selectedVisualUuid.value) || null);
+const selectedCustomOverlay = computed(() => overlays.value.find((o) => o.uuid === customOverlayUuid.value) || null);
+const selectedLogo = computed(() => overlays.value.find((o) => o.uuid === logoAssetUuid.value) || null);
+const selectedAudios = computed(() =>
+    selectedAudioUuids.value
+        .map((uuid) => audios.value.find((a) => a.asset_uuid === uuid))
+        .filter((a): a is AudioOption => Boolean(a)),
+);
+
 const hasModifiers = computed(() =>
     builtInOverlays.value.length > 0
     || Boolean(customOverlayUuid.value)
@@ -139,6 +147,449 @@ const estimatedSizeMb = computed(() => {
     const perHour = renderProfile.value === 'sharp_1080p' ? 320 : 185;
     return Math.round(hours * perHour);
 });
+
+// ---------------- Live Composite Preview State ----------------
+const previewParticleCanvas = ref<HTMLCanvasElement | null>(null);
+const previewVisualizerCanvas = ref<HTMLCanvasElement | null>(null);
+const previewAudioEl = ref<HTMLAudioElement | null>(null);
+const previewTrackIndex = ref<number>(0);
+const previewPlaying = ref<boolean>(false);
+const previewCurrentSec = ref<number>(0);
+const previewDurationSec = ref<number>(0);
+const previewAmbienceEnabled = ref<boolean>(true);
+const expandedJobPreviewUuid = ref<string | null>(null);
+
+const currentPreviewAudio = computed<AudioOption | null>(() => {
+    if (selectedAudios.value.length === 0) return null;
+    const idx = Math.min(previewTrackIndex.value, selectedAudios.value.length - 1);
+    return selectedAudios.value[Math.max(0, idx)] || null;
+});
+
+const previewStageClass = computed(() => {
+    if (aspectRatio.value === '9:16') return 'mx-auto w-full max-w-[230px] aspect-[9/16]';
+    if (aspectRatio.value === '1:1') return 'mx-auto w-full max-w-[340px] aspect-square';
+    return 'w-full aspect-video';
+});
+
+function positionClassFor(pos: string, isFullAllowed = false): string {
+    if (isFullAllowed && pos === 'full') return 'inset-0 h-full w-full';
+    switch (pos) {
+        case 'tl': return 'top-[3.5%] left-[3.5%]';
+        case 'tr': return 'top-[3.5%] right-[3.5%]';
+        case 'bl': return 'bottom-[3.5%] left-[3.5%]';
+        case 'br': return 'bottom-[3.5%] right-[3.5%]';
+        case 'tc': return 'top-[3.5%] left-1/2 -translate-x-1/2';
+        case 'bc': return 'bottom-[3.5%] left-1/2 -translate-x-1/2';
+        case 'c':
+        default:
+            return 'top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2';
+    }
+}
+
+const visualizerBoxClass = computed(() => {
+    if (visualizerPosition.value === 'tc') return 'top-[5%] left-[14%] w-[72%] h-[16%]';
+    if (visualizerPosition.value === 'c') return 'top-[42%] left-[14%] w-[72%] h-[16%]';
+    return 'bottom-[5%] left-[14%] w-[72%] h-[16%]';
+});
+
+function formatTimeSec(sec: number): string {
+    const s = Math.max(0, Math.floor(sec || 0));
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+}
+
+// Web Audio API (Analyser + Optional Ambience Synthesis)
+let audioCtx: AudioContext | null = null;
+let analyserNode: AnalyserNode | null = null;
+let mediaSourceConnected = false;
+let freqData: Uint8Array<ArrayBuffer> | null = null;
+let timeData: Uint8Array<ArrayBuffer> | null = null;
+let ambienceGainNode: GainNode | null = null;
+let ambienceFilterNode: BiquadFilterNode | null = null;
+let ambienceNoiseNode: AudioBufferSourceNode | null = null;
+
+function ensureAudioGraph(): void {
+    if (typeof window === 'undefined' || !previewAudioEl.value) return;
+    if (!audioCtx) {
+        const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (!Ctx) return;
+        audioCtx = new Ctx();
+        analyserNode = audioCtx.createAnalyser();
+        analyserNode.fftSize = 256;
+        analyserNode.smoothingTimeConstant = 0.78;
+        freqData = new Uint8Array(new ArrayBuffer(analyserNode.frequencyBinCount));
+        timeData = new Uint8Array(new ArrayBuffer(analyserNode.frequencyBinCount));
+    }
+    if (audioCtx && analyserNode && !mediaSourceConnected) {
+        try {
+            const src = audioCtx.createMediaElementSource(previewAudioEl.value);
+            src.connect(analyserNode);
+            analyserNode.connect(audioCtx.destination);
+            mediaSourceConnected = true;
+        } catch {
+            // Audio element plays directly even if MediaElementSource cannot attach
+        }
+    }
+    syncAmbienceAudio();
+}
+
+function stopAmbienceAudio(): void {
+    if (ambienceNoiseNode) {
+        try {
+            ambienceNoiseNode.stop();
+            ambienceNoiseNode.disconnect();
+        } catch {
+            // ignore
+        }
+        ambienceNoiseNode = null;
+    }
+    if (ambienceGainNode) {
+        ambienceGainNode.disconnect();
+        ambienceGainNode = null;
+    }
+    if (ambienceFilterNode) {
+        ambienceFilterNode.disconnect();
+        ambienceFilterNode = null;
+    }
+}
+
+function syncAmbienceAudio(): void {
+    if (!audioCtx || !previewPlaying.value || !previewAmbienceEnabled.value || ambience.value === 'none') {
+        stopAmbienceAudio();
+        return;
+    }
+
+    if (!ambienceNoiseNode) {
+        const bufferSize = audioCtx.sampleRate * 2;
+        const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+        const data = buffer.getChannelData(0);
+        let b0 = 0, b1 = 0, b2 = 0;
+        for (let i = 0; i < bufferSize; i++) {
+            const white = Math.random() * 2 - 1;
+            b0 = 0.997 * b0 + white * 0.029;
+            b1 = 0.985 * b1 + white * 0.032;
+            b2 = 0.950 * b2 + white * 0.048;
+            data[i] = (b0 + b1 + b2 + white * 0.08) * 0.32;
+        }
+        ambienceNoiseNode = audioCtx.createBufferSource();
+        ambienceNoiseNode.buffer = buffer;
+        ambienceNoiseNode.loop = true;
+
+        ambienceFilterNode = audioCtx.createBiquadFilter();
+        ambienceGainNode = audioCtx.createGain();
+        ambienceNoiseNode.connect(ambienceFilterNode);
+        ambienceFilterNode.connect(ambienceGainNode);
+        ambienceGainNode.connect(audioCtx.destination);
+        ambienceNoiseNode.start();
+    }
+
+    if (ambienceFilterNode && ambienceGainNode) {
+        const filterCfg = {
+            rain: { type: 'bandpass' as BiquadFilterType, freq: 1850, gain: 0.45 },
+            ocean: { type: 'lowpass' as BiquadFilterType, freq: 420, gain: 0.7 },
+            fireplace: { type: 'lowpass' as BiquadFilterType, freq: 680, gain: 0.5 },
+            night: { type: 'bandpass' as BiquadFilterType, freq: 3400, gain: 0.25 },
+        }[ambience.value] || { type: 'lowpass' as BiquadFilterType, freq: 1000, gain: 0.4 };
+
+        ambienceFilterNode.type = filterCfg.type;
+        ambienceFilterNode.frequency.setValueAtTime(filterCfg.freq, audioCtx.currentTime);
+        ambienceGainNode.gain.setValueAtTime((ambienceVolume.value / 100) * filterCfg.gain, audioCtx.currentTime);
+    }
+}
+
+async function togglePreviewPlayback(): Promise<void> {
+    const el = previewAudioEl.value;
+    if (!el || !currentPreviewAudio.value) return;
+
+    ensureAudioGraph();
+    if (audioCtx && audioCtx.state === 'suspended') {
+        await audioCtx.resume().catch(() => {});
+    }
+
+    if (previewPlaying.value) {
+        el.pause();
+        previewPlaying.value = false;
+        stopAmbienceAudio();
+    } else {
+        try {
+            el.playbackRate = antiClaim.value ? 1.02 : 1.0;
+            await el.play();
+            previewPlaying.value = true;
+            syncAmbienceAudio();
+        } catch {
+            previewPlaying.value = false;
+        }
+    }
+}
+
+function stepPreviewTrack(delta: number): void {
+    const len = selectedAudios.value.length;
+    if (len === 0) return;
+    previewTrackIndex.value = (previewTrackIndex.value + delta + len) % len;
+}
+
+function onPreviewTimeUpdate(): void {
+    if (!previewAudioEl.value) return;
+    previewCurrentSec.value = previewAudioEl.value.currentTime || 0;
+    previewDurationSec.value = Number.isFinite(previewAudioEl.value.duration) ? previewAudioEl.value.duration : 0;
+}
+
+function seekPreviewAudio(e: Event): void {
+    const val = Number((e.target as HTMLInputElement).value);
+    if (previewAudioEl.value && Number.isFinite(val)) {
+        previewAudioEl.value.currentTime = val;
+        previewCurrentSec.value = val;
+    }
+}
+
+watch(selectedAudios, (list) => {
+    if (previewTrackIndex.value >= list.length) {
+        previewTrackIndex.value = Math.max(0, list.length - 1);
+    }
+    if (list.length === 0 && previewPlaying.value && previewAudioEl.value) {
+        previewAudioEl.value.pause();
+        previewPlaying.value = false;
+        stopAmbienceAudio();
+    }
+});
+
+watch(currentPreviewAudio, async (next) => {
+    previewCurrentSec.value = 0;
+    previewDurationSec.value = next?.duration_seconds || 0;
+    if (previewPlaying.value && previewAudioEl.value && next) {
+        previewAudioEl.value.load();
+        try {
+            previewAudioEl.value.playbackRate = antiClaim.value ? 1.02 : 1.0;
+            await previewAudioEl.value.play();
+        } catch {
+            previewPlaying.value = false;
+        }
+    }
+});
+
+watch([ambience, ambienceVolume, previewAmbienceEnabled], () => {
+    syncAmbienceAudio();
+});
+
+watch(antiClaim, (val) => {
+    if (previewAudioEl.value) {
+        previewAudioEl.value.playbackRate = val ? 1.02 : 1.0;
+    }
+});
+
+// Deterministic Particle & Visualizer Animation Loop
+let rafId: number | null = null;
+const rainDrops = Array.from({ length: 70 }, (_, i) => ({
+    x: ((i * 73) % 100) / 100,
+    y: ((i * 41) % 100) / 100,
+    len: 0.03 + (i % 5) * 0.012,
+    speed: 0.9 + (i % 7) * 0.18,
+}));
+const mistPuffs = Array.from({ length: 18 }, (_, i) => ({
+    x: ((i * 59) % 100) / 100,
+    y: ((i * 83) % 100) / 100,
+    r: 0.1 + (i % 4) * 0.05,
+    speed: 0.02 + (i % 3) * 0.012,
+}));
+const starSeeds = Array.from({ length: 55 }, (_, i) => ({
+    x: ((i * 97) % 100) / 100,
+    y: ((i * 61) % 100) / 100,
+    r: 0.8 + (i % 3) * 0.7,
+    phase: i * 0.7,
+}));
+const fireflySeeds = Array.from({ length: 24 }, (_, i) => ({
+    x: ((i * 47) % 100) / 100,
+    y: ((i * 89) % 100) / 100,
+    phase: i * 1.1,
+    speed: 0.04 + (i % 4) * 0.015,
+}));
+
+function startPreviewAnimationLoop(): void {
+    if (typeof window === 'undefined' || rafId !== null) return;
+    let lastTs = performance.now();
+
+    const tick = (now: number): void => {
+        const dt = Math.min(0.08, Math.max(0.008, (now - lastTs) / 1000));
+        lastTs = now;
+        const t = now / 1000;
+
+        // 1) Draw built-in particle overlays
+        const pCanvas = previewParticleCanvas.value;
+        if (pCanvas) {
+            const rect = pCanvas.getBoundingClientRect();
+            const targetW = Math.max(320, Math.round(rect.width || 480));
+            const targetH = Math.max(180, Math.round(rect.height || 270));
+            if (pCanvas.width !== targetW || pCanvas.height !== targetH) {
+                pCanvas.width = targetW;
+                pCanvas.height = targetH;
+            }
+            const ctx = pCanvas.getContext('2d');
+            if (ctx) {
+                ctx.clearRect(0, 0, targetW, targetH);
+                const alpha = Math.max(0.2, Math.min(1, builtinOpacity.value / 100));
+
+                if (builtInOverlays.value.includes('rain')) {
+                    ctx.save();
+                    ctx.strokeStyle = `rgba(205, 228, 255, ${(0.55 * alpha).toFixed(2)})`;
+                    ctx.lineWidth = 1.25;
+                    ctx.beginPath();
+                    for (const d of rainDrops) {
+                        d.y = (d.y + dt * d.speed) % 1;
+                        d.x = (d.x - dt * d.speed * 0.14 + 1) % 1;
+                        const px = d.x * targetW;
+                        const py = d.y * targetH;
+                        const lenPx = d.len * targetH;
+                        ctx.moveTo(px, py);
+                        ctx.lineTo(px - lenPx * 0.16, py + lenPx);
+                    }
+                    ctx.stroke();
+                    ctx.restore();
+                }
+
+                if (builtInOverlays.value.includes('clouds')) {
+                    ctx.save();
+                    for (let i = 0; i < 6; i++) {
+                        const cx = (((t * (0.025 + i * 0.004) + i * 0.22) % 1.4) - 0.2) * targetW;
+                        const cy = (0.14 + (i % 3) * 0.16) * targetH;
+                        const rx = targetW * (0.2 + (i % 2) * 0.08);
+                        const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, rx);
+                        grad.addColorStop(0, `rgba(235, 242, 255, ${(0.22 * alpha).toFixed(2)})`);
+                        grad.addColorStop(1, 'rgba(235, 242, 255, 0)');
+                        ctx.fillStyle = grad;
+                        ctx.beginPath();
+                        ctx.ellipse(cx, cy, rx, rx * 0.42, 0, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                    ctx.restore();
+                }
+
+                if (builtInOverlays.value.includes('smoke')) {
+                    ctx.save();
+                    for (const m of mistPuffs) {
+                        m.y = (m.y - dt * m.speed + 1) % 1;
+                        const mx = (m.x + Math.sin(t * 0.4 + m.r * 20) * 0.03) * targetW;
+                        const my = m.y * targetH;
+                        const rad = m.r * targetW;
+                        const grad = ctx.createRadialGradient(mx, my, 2, mx, my, rad);
+                        grad.addColorStop(0, `rgba(226, 232, 240, ${(0.18 * alpha).toFixed(2)})`);
+                        grad.addColorStop(1, 'rgba(226, 232, 240, 0)');
+                        ctx.fillStyle = grad;
+                        ctx.beginPath();
+                        ctx.arc(mx, my, rad, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                    ctx.restore();
+                }
+
+                if (builtInOverlays.value.includes('stars')) {
+                    ctx.save();
+                    for (const st of starSeeds) {
+                        const twinkle = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * 2.2 + st.phase));
+                        ctx.fillStyle = `rgba(255, 250, 220, ${(twinkle * alpha).toFixed(2)})`;
+                        ctx.beginPath();
+                        ctx.arc(st.x * targetW, st.y * targetH, st.r, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                    ctx.restore();
+                }
+
+                if (builtInOverlays.value.includes('fireflies')) {
+                    ctx.save();
+                    for (const ff of fireflySeeds) {
+                        ff.y = (ff.y - dt * ff.speed + 1) % 1;
+                        const fx = ((ff.x + Math.sin(t * 1.1 + ff.phase) * 0.03 + 1) % 1) * targetW;
+                        const fy = ff.y * targetH;
+                        const pulse = 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(t * 3 + ff.phase));
+                        const glow = ctx.createRadialGradient(fx, fy, 1, fx, fy, 10);
+                        glow.addColorStop(0, `rgba(253, 224, 71, ${(0.95 * pulse * alpha).toFixed(2)})`);
+                        glow.addColorStop(1, 'rgba(251, 191, 36, 0)');
+                        ctx.fillStyle = glow;
+                        ctx.beginPath();
+                        ctx.arc(fx, fy, 10, 0, Math.PI * 2);
+                        ctx.fill();
+                    }
+                    ctx.restore();
+                }
+            }
+        }
+
+        // 2) Draw Audio Spectrum Visualizer
+        const vCanvas = previewVisualizerCanvas.value;
+        if (vCanvas && visualizerStyle.value !== 'none') {
+            const rect = vCanvas.getBoundingClientRect();
+            const vw = Math.max(240, Math.round(rect.width || 340));
+            const vh = Math.max(48, Math.round(rect.height || 64));
+            if (vCanvas.width !== vw || vCanvas.height !== vh) {
+                vCanvas.width = vw;
+                vCanvas.height = vh;
+            }
+            const ctx = vCanvas.getContext('2d');
+            if (ctx) {
+                ctx.clearRect(0, 0, vw, vh);
+                ctx.globalAlpha = Math.max(0.25, Math.min(1, visualizerOpacity.value / 100));
+                ctx.fillStyle = visualizerColor.value;
+                ctx.strokeStyle = visualizerColor.value;
+
+                let hasLiveAudioData = false;
+                if (previewPlaying.value && analyserNode && freqData && timeData) {
+                    analyserNode.getByteFrequencyData(freqData);
+                    analyserNode.getByteTimeDomainData(timeData);
+                    for (let i = 0; i < 24; i++) {
+                        if (freqData[i] > 2) {
+                            hasLiveAudioData = true;
+                            break;
+                        }
+                    }
+                }
+
+                if (visualizerStyle.value === 'bars') {
+                    const count = 40;
+                    const stepW = vw / count;
+                    const barW = Math.max(2, stepW * 0.62);
+                    for (let i = 0; i < count; i++) {
+                        const val = hasLiveAudioData && freqData
+                            ? freqData[Math.min(freqData.length - 1, i * 2)] / 255
+                            : (0.22 + 0.55 * (0.5 + 0.5 * Math.sin(t * 3.4 + i * 0.42)) * (0.6 + 0.4 * Math.cos(t * 1.9 - i * 0.2)));
+                        const barH = Math.max(3, val * (vh * 0.92));
+                        ctx.fillRect(i * stepW + (stepW - barW) / 2, vh - barH, barW, barH);
+                    }
+                } else if (visualizerStyle.value === 'cline') {
+                    const count = 48;
+                    const stepW = vw / count;
+                    const barW = Math.max(2, stepW * 0.55);
+                    for (let i = 0; i < count; i++) {
+                        const raw = hasLiveAudioData && timeData
+                            ? Math.abs((timeData[Math.min(timeData.length - 1, i * 2)] - 128) / 128) * 1.9
+                            : (0.18 + 0.65 * Math.abs(Math.sin(t * 3.1 + i * 0.35) * Math.cos(t * 1.6 + i * 0.15)));
+                        const amp = Math.min(1, raw);
+                        const h = Math.max(3, amp * (vh * 0.9));
+                        ctx.fillRect(i * stepW + (stepW - barW) / 2, (vh - h) / 2, barW, h);
+                    }
+                } else {
+                    ctx.lineWidth = 2.2;
+                    ctx.beginPath();
+                    const pts = 72;
+                    for (let i = 0; i < pts; i++) {
+                        const x = (i / (pts - 1)) * vw;
+                        const yNorm = hasLiveAudioData && timeData
+                            ? (timeData[Math.min(timeData.length - 1, Math.floor((i / pts) * timeData.length))] - 128) / 128
+                            : Math.sin(t * 4.5 + i * 0.25) * 0.42 * Math.sin((i / pts) * Math.PI);
+                        const y = vh / 2 + yNorm * (vh * 0.45);
+                        if (i === 0) ctx.moveTo(x, y);
+                        else ctx.lineTo(x, y);
+                    }
+                    ctx.stroke();
+                }
+                ctx.globalAlpha = 1;
+            }
+        }
+
+        rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+}
 
 let pollTimer: number | null = null;
 
@@ -340,6 +791,7 @@ onMounted(async () => {
         // optional
     }
     startPollingIfNeeded();
+    startPreviewAnimationLoop();
 });
 
 async function handleSendLoopToYoutube(job: LoopJobItem): Promise<void> {
@@ -367,6 +819,15 @@ onBeforeUnmount(() => {
     if (pollTimer !== null) {
         clearInterval(pollTimer);
         pollTimer = null;
+    }
+    if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+    }
+    stopAmbienceAudio();
+    if (audioCtx) {
+        audioCtx.close().catch(() => {});
+        audioCtx = null;
     }
 });
 </script>
@@ -416,6 +877,32 @@ onBeforeUnmount(() => {
                         {{ v.kind === 'video' ? '🎬 [Video I2V]' : '🖼️ [Gambar]' }} {{ v.name }}
                     </option>
                 </select>
+
+                <!-- Quick visual thumbnail strip so user picks visually -->
+                <div v-if="visuals.length > 0" class="flex gap-2 overflow-x-auto pb-1">
+                    <button
+                        v-for="v in visuals.slice(0, 14)"
+                        :key="v.uuid"
+                        type="button"
+                        class="group relative w-20 shrink-0 overflow-hidden rounded-lg border text-left transition"
+                        :class="selectedVisualUuid === v.uuid ? 'border-sky-400 ring-1 ring-sky-400' : 'border-slate-800 hover:border-slate-600'"
+                        :title="v.name"
+                        @click="selectedVisualUuid = v.uuid"
+                    >
+                        <video
+                            v-if="v.kind === 'video'"
+                            :src="v.url"
+                            muted
+                            playsinline
+                            preload="metadata"
+                            class="h-12 w-full object-cover"
+                        />
+                        <img v-else :src="v.url" :alt="v.name" class="h-12 w-full object-cover" loading="lazy" />
+                        <span class="block truncate bg-slate-950/90 px-1 py-0.5 text-[9px] text-slate-300">
+                            {{ v.kind === 'video' ? '🎬' : '🖼️' }} {{ v.name }}
+                        </span>
+                    </button>
+                </div>
 
                 <div v-if="selectedVisual" class="flex items-center gap-3 rounded-lg border border-slate-800 bg-slate-900/70 p-2">
                     <video
@@ -559,7 +1046,7 @@ onBeforeUnmount(() => {
                             {{ o.kind === 'video' ? '🎞️ [Video]' : '🖼️ [Gambar]' }} {{ o.name }}
                         </option>
                     </select>
-                    <div v-if="customOverlayUuid" class="grid grid-cols-3 gap-2 text-[11px]">
+                    <div v-if="customOverlayUuid" class="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-3">
                         <select v-model="customOverlayBlend" class="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-slate-200">
                             <option value="screen">Blend Screen (Hapus Hitam)</option>
                             <option value="normal">Normal (PNG Transparan)</option>
@@ -575,6 +1062,10 @@ onBeforeUnmount(() => {
                         <label class="flex items-center gap-1 text-slate-300">
                             Op:{{ customOverlayOpacity }}%
                             <input v-model.number="customOverlayOpacity" type="range" min="15" max="100" class="w-full accent-purple-400" />
+                        </label>
+                        <label v-if="customOverlayPos !== 'full'" class="col-span-2 flex items-center gap-2 text-slate-300 sm:col-span-3">
+                            <span>Ukuran Overlay: {{ customOverlayScalePct }}%</span>
+                            <input v-model.number="customOverlayScalePct" type="range" min="15" max="100" class="flex-1 accent-purple-400" />
                         </label>
                     </div>
                 </div>
@@ -593,15 +1084,21 @@ onBeforeUnmount(() => {
                             <option value="">-- Tanpa Logo --</option>
                             <option v-for="o in overlays" :key="o.uuid" :value="o.uuid">{{ o.name }}</option>
                         </select>
-                        <div v-if="logoAssetUuid" class="grid grid-cols-2 gap-1 text-[10px]">
-                            <select v-model="logoPosition" class="rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-slate-200">
-                                <option value="tr">Kanan Atas</option>
-                                <option value="tl">Kiri Atas</option>
-                                <option value="br">Kanan Bawah</option>
-                                <option value="bl">Kiri Bawah</option>
-                                <option value="tc">Tengah Atas</option>
-                            </select>
-                            <input v-model.number="logoScalePct" type="number" min="5" max="35" class="rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-slate-200" title="Ukuran (%)" />
+                        <div v-if="logoAssetUuid" class="space-y-1 text-[10px]">
+                            <div class="grid grid-cols-2 gap-1">
+                                <select v-model="logoPosition" class="rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-slate-200">
+                                    <option value="tr">Kanan Atas</option>
+                                    <option value="tl">Kiri Atas</option>
+                                    <option value="br">Kanan Bawah</option>
+                                    <option value="bl">Kiri Bawah</option>
+                                    <option value="tc">Tengah Atas</option>
+                                </select>
+                                <input v-model.number="logoScalePct" type="number" min="5" max="35" class="rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-slate-200" title="Ukuran (%)" />
+                            </div>
+                            <label class="flex items-center gap-1.5 text-slate-400">
+                                <span>Opasitas {{ logoOpacity }}%</span>
+                                <input v-model.number="logoOpacity" type="range" min="15" max="100" class="w-full accent-amber-400" />
+                            </label>
                         </div>
                     </div>
 
@@ -613,13 +1110,19 @@ onBeforeUnmount(() => {
                             <option value="cline">🌊 Gelombang Simetris</option>
                             <option value="wave">〰️ Gelombang Garis</option>
                         </select>
-                        <div v-if="visualizerStyle !== 'none'" class="flex items-center gap-2 text-[10px]">
-                            <input v-model="visualizerColor" type="color" class="h-6 w-9 cursor-pointer rounded border border-slate-700 bg-slate-900" />
-                            <select v-model="visualizerPosition" class="flex-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-slate-200">
-                                <option value="bc">Bawah Tengah</option>
-                                <option value="c">Tengah Layar</option>
-                                <option value="tc">Atas Tengah</option>
-                            </select>
+                        <div v-if="visualizerStyle !== 'none'" class="space-y-1 text-[10px]">
+                            <div class="flex items-center gap-2">
+                                <input v-model="visualizerColor" type="color" class="h-6 w-9 cursor-pointer rounded border border-slate-700 bg-slate-900" />
+                                <select v-model="visualizerPosition" class="flex-1 rounded border border-slate-700 bg-slate-900 px-1.5 py-1 text-slate-200">
+                                    <option value="bc">Bawah Tengah</option>
+                                    <option value="c">Tengah Layar</option>
+                                    <option value="tc">Atas Tengah</option>
+                                </select>
+                            </div>
+                            <label class="flex items-center gap-1.5 text-slate-400">
+                                <span>Opasitas {{ visualizerOpacity }}%</span>
+                                <input v-model.number="visualizerOpacity" type="range" min="25" max="100" class="w-full accent-amber-400" />
+                            </label>
                         </div>
                     </div>
                 </div>
@@ -716,8 +1219,222 @@ onBeforeUnmount(() => {
             </button>
         </section>
 
-        <!-- RIGHT JOB QUEUE & RESULTS -->
+        <!-- RIGHT LIVE PREVIEW + JOB QUEUE & RESULTS -->
         <section class="space-y-4 lg:col-span-6">
+            <!-- LIVE INTERACTIVE COMPOSITE PREVIEW -->
+            <div class="space-y-3 rounded-2xl border border-sky-500/30 bg-slate-900/80 p-4 text-xs shadow-lg">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                        <h2 class="text-sm font-bold text-sky-300">👁️ Preview Live Kombinasi Looping (Sebelum Render)</h2>
+                        <p class="text-[11px] text-slate-400">
+                            Cek visual, rasio layar, overlay efek, posisi logo, visualizer &amp; suara sebelum memproses render 1–10 jam.
+                        </p>
+                    </div>
+                    <span class="rounded-full border border-slate-700 bg-slate-950 px-2.5 py-0.5 text-[10px] font-semibold text-amber-300">
+                        {{ aspectRatio }} · {{ formatMinutesLabel(targetMinutes) }}
+                    </span>
+                </div>
+
+                <!-- Stage Viewport -->
+                <div class="rounded-xl border border-slate-800 bg-slate-950 p-3">
+                    <div
+                        class="relative overflow-hidden rounded-lg border border-slate-800 bg-black shadow-inner"
+                        :class="previewStageClass"
+                    >
+                        <!-- 1) Visual Background -->
+                        <template v-if="selectedVisual">
+                            <video
+                                v-if="selectedVisual.kind === 'video'"
+                                :key="`vid-${selectedVisual.uuid}`"
+                                :src="selectedVisual.url"
+                                muted
+                                loop
+                                autoplay
+                                playsinline
+                                class="h-full w-full object-cover"
+                            />
+                            <img
+                                v-else
+                                :key="`img-${selectedVisual.uuid}`"
+                                :src="selectedVisual.url"
+                                :alt="selectedVisual.name"
+                                class="h-full w-full object-cover"
+                                :class="visualLoopMode === 'boomerang' ? 'loop-preview-kenburns-boomerang' : 'loop-preview-kenburns'"
+                            />
+                        </template>
+                        <div v-else class="flex h-full w-full items-center justify-center p-6 text-center text-[11px] text-slate-500">
+                            Pilih atau upload Sumber Visual di panel kiri untuk melihat preview live.
+                        </div>
+
+                        <!-- 2) Built-in Particle Overlay Canvas -->
+                        <canvas
+                            v-show="builtInOverlays.length > 0"
+                            ref="previewParticleCanvas"
+                            class="pointer-events-none absolute inset-0 h-full w-full"
+                        />
+
+                        <!-- 3) Custom Uploaded Overlay -->
+                        <template v-if="selectedCustomOverlay">
+                            <video
+                                v-if="selectedCustomOverlay.kind === 'video'"
+                                :key="`ovv-${selectedCustomOverlay.uuid}`"
+                                :src="selectedCustomOverlay.url"
+                                muted
+                                loop
+                                autoplay
+                                playsinline
+                                class="pointer-events-none absolute object-cover"
+                                :class="[
+                                    positionClassFor(customOverlayPos, true),
+                                    customOverlayBlend === 'screen' ? 'mix-blend-screen' : '',
+                                ]"
+                                :style="{
+                                    opacity: customOverlayOpacity / 100,
+                                    width: customOverlayPos === 'full' ? '100%' : `${customOverlayScalePct}%`,
+                                }"
+                            />
+                            <img
+                                v-else
+                                :key="`ovi-${selectedCustomOverlay.uuid}`"
+                                :src="selectedCustomOverlay.url"
+                                alt="Overlay"
+                                class="pointer-events-none absolute"
+                                :class="[
+                                    customOverlayPos === 'full' ? 'inset-0 h-full w-full object-cover' : positionClassFor(customOverlayPos, false),
+                                    customOverlayBlend === 'screen' ? 'mix-blend-screen' : '',
+                                ]"
+                                :style="{
+                                    opacity: customOverlayOpacity / 100,
+                                    width: customOverlayPos === 'full' ? '100%' : `${customOverlayScalePct}%`,
+                                }"
+                            />
+                        </template>
+
+                        <!-- 4) Logo Channel Overlay -->
+                        <img
+                            v-if="selectedLogo"
+                            :key="`lg-${selectedLogo.uuid}`"
+                            :src="selectedLogo.url"
+                            alt="Logo Channel"
+                            class="pointer-events-none absolute h-auto object-contain"
+                            :class="positionClassFor(logoPosition, false)"
+                            :style="{
+                                width: `${logoScalePct}%`,
+                                opacity: logoOpacity / 100,
+                            }"
+                        />
+
+                        <!-- 5) Audio Spectrum Visualizer Canvas -->
+                        <canvas
+                            v-if="visualizerStyle !== 'none'"
+                            ref="previewVisualizerCanvas"
+                            class="pointer-events-none absolute"
+                            :class="visualizerBoxClass"
+                        />
+
+                        <!-- Top-left preview status badge -->
+                        <div class="pointer-events-none absolute left-2 top-2 flex flex-wrap items-center gap-1">
+                            <span class="rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-semibold text-slate-200 backdrop-blur-sm">
+                                {{ visualLoopMode === 'boomerang' ? '🔄 Boomerang' : '⏩ Loop Lurus' }}
+                            </span>
+                            <span
+                                v-if="visualizerStyle !== 'none'"
+                                class="rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-semibold text-amber-300 backdrop-blur-sm"
+                            >
+                                {{ previewPlaying ? '🔊 Audio Reactive' : '〰️ Simulasi Visualizer' }}
+                            </span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Audio + Ambience Live Tester Bar -->
+                <div class="space-y-2 rounded-xl border border-slate-800 bg-slate-950/70 p-3">
+                    <audio
+                        ref="previewAudioEl"
+                        :src="currentPreviewAudio?.url || ''"
+                        preload="metadata"
+                        crossorigin="anonymous"
+                        @timeupdate="onPreviewTimeUpdate"
+                        @loadedmetadata="onPreviewTimeUpdate"
+                        @ended="selectedAudios.length > 1 ? stepPreviewTrack(1) : (previewPlaying = false)"
+                    />
+
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex items-center gap-2">
+                            <button
+                                type="button"
+                                :disabled="!currentPreviewAudio"
+                                class="rounded-lg bg-sky-400 px-3 py-1.5 text-[11px] font-bold text-slate-950 transition hover:bg-sky-300 disabled:opacity-40"
+                                @click="togglePreviewPlayback"
+                            >
+                                {{ previewPlaying ? '⏸ Jeda Preview' : '▶ Putar Audio + Efek' }}
+                            </button>
+                            <template v-if="selectedAudios.length > 1">
+                                <button
+                                    type="button"
+                                    class="rounded border border-slate-700 px-2 py-1 text-[10px] text-slate-300 hover:bg-slate-800"
+                                    title="Lagu Sebelumnya"
+                                    @click="stepPreviewTrack(-1)"
+                                >
+                                    ◀
+                                </button>
+                                <button
+                                    type="button"
+                                    class="rounded border border-slate-700 px-2 py-1 text-[10px] text-slate-300 hover:bg-slate-800"
+                                    title="Lagu Berikutnya"
+                                    @click="stepPreviewTrack(1)"
+                                >
+                                    ▶
+                                </button>
+                            </template>
+                        </div>
+
+                        <label v-if="ambience !== 'none'" class="flex cursor-pointer items-center gap-1.5 text-[10px] text-slate-300">
+                            <input v-model="previewAmbienceEnabled" type="checkbox" class="accent-sky-400" />
+                            <span>Uji suara ambience ({{ ambience }}, {{ ambienceVolume }}%)</span>
+                        </label>
+                    </div>
+
+                    <div v-if="currentPreviewAudio" class="space-y-1">
+                        <div class="flex items-center justify-between gap-2 text-[10px]">
+                            <span class="truncate font-semibold text-slate-200">
+                                🎵 Lagu {{ previewTrackIndex + 1 }}/{{ selectedAudios.length }}: {{ currentPreviewAudio.title }}
+                            </span>
+                            <span class="shrink-0 tabular-nums text-slate-400">
+                                {{ formatTimeSec(previewCurrentSec) }} / {{ formatTimeSec(previewDurationSec || currentPreviewAudio.duration_seconds || 0) }}
+                            </span>
+                        </div>
+                        <input
+                            type="range"
+                            min="0"
+                            :max="Math.max(1, Math.floor(previewDurationSec || currentPreviewAudio.duration_seconds || 60))"
+                            :value="Math.floor(previewCurrentSec)"
+                            class="h-1.5 w-full cursor-pointer accent-sky-400"
+                            @input="seekPreviewAudio"
+                        />
+                    </div>
+                    <p v-else class="text-[11px] text-amber-300/80">
+                        ⚠️ Pilih minimal 1 lagu di panel kiri (bagian 2) agar preview audio &amp; visualizer bisa diputar.
+                    </p>
+
+                    <!-- Checklist Summary Pills -->
+                    <div class="flex flex-wrap gap-1.5 pt-1 text-[10px]">
+                        <span class="rounded bg-slate-900 px-2 py-0.5 text-slate-300">
+                            Visual: <strong :class="selectedVisual ? 'text-sky-300' : 'text-rose-300'">{{ selectedVisual ? (selectedVisual.kind === 'video' ? 'Video I2V' : 'Gambar') : 'Belum dipilih' }}</strong>
+                        </span>
+                        <span class="rounded bg-slate-900 px-2 py-0.5 text-slate-300">
+                            Playlist: <strong :class="selectedAudios.length ? 'text-amber-300' : 'text-rose-300'">{{ selectedAudios.length }} lagu</strong>
+                        </span>
+                        <span class="rounded bg-slate-900 px-2 py-0.5 text-slate-300">
+                            Overlay: <strong class="text-purple-300">{{ builtInOverlays.length > 0 ? builtInOverlays.join(', ') : 'Tidak ada' }}</strong>
+                        </span>
+                        <span class="rounded bg-slate-900 px-2 py-0.5 text-slate-300">
+                            Logo: <strong class="text-slate-200">{{ selectedLogo ? 'Aktif' : 'Tanpa Logo' }}</strong>
+                        </span>
+                    </div>
+                </div>
+            </div>
+
             <div class="flex items-center justify-between">
                 <div>
                     <h2 class="text-sm font-bold text-slate-100">📜 Antrean &amp; Hasil Video Looping ({{ jobs.length }})</h2>
@@ -793,15 +1510,24 @@ onBeforeUnmount(() => {
                     {{ job.error_message }}
                 </p>
 
-                <div v-if="job.status === 'completed'" class="flex flex-wrap items-center gap-2">
-                    <button
-                        v-if="job.download_url"
-                        type="button"
-                        class="rounded-lg bg-amber-400 px-3 py-1.5 text-[11px] font-bold text-slate-950 hover:bg-amber-300"
-                        @click="downloadFileFromUrl(job.download_url, safeFilename(job.title, 'mp4'))"
-                    >
-                        ⬇️ Unduh MP4 ({{ formatBytes(job.output_size_bytes) }})
-                    </button>
+                <div v-if="job.status === 'completed'" class="space-y-2.5">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button
+                            v-if="job.download_url"
+                            type="button"
+                            class="rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-[11px] font-bold text-sky-300 hover:bg-sky-500/20"
+                            @click="expandedJobPreviewUuid = expandedJobPreviewUuid === job.uuid ? null : job.uuid"
+                        >
+                            {{ expandedJobPreviewUuid === job.uuid ? '🔼 Tutup Video' : '🎬 Putar Hasil MP4' }}
+                        </button>
+                        <button
+                            v-if="job.download_url"
+                            type="button"
+                            class="rounded-lg bg-amber-400 px-3 py-1.5 text-[11px] font-bold text-slate-950 hover:bg-amber-300"
+                            @click="downloadFileFromUrl(job.download_url, safeFilename(job.title, 'mp4'))"
+                        >
+                            ⬇️ Unduh MP4 ({{ formatBytes(job.output_size_bytes) }})
+                        </button>
                     <a
                         v-if="job.drive_web_url"
                         :href="job.drive_web_url"
@@ -832,8 +1558,42 @@ onBeforeUnmount(() => {
                     <span v-if="job.auto_purged_from_vps" class="text-[10px] text-emerald-300">
                         ✓ File sementara di VPS sudah dibersihkan otomatis (tersimpan aman di Drive).
                     </span>
+                    </div>
+                    <video
+                        v-if="expandedJobPreviewUuid === job.uuid && job.download_url"
+                        :src="job.download_url"
+                        controls
+                        playsinline
+                        preload="metadata"
+                        class="w-full rounded-xl border border-slate-800 bg-black"
+                    />
                 </div>
             </div>
         </section>
     </div>
 </template>
+
+<style scoped>
+@keyframes kenBurnsLinear {
+    0% {
+        transform: scale(1) translate3d(0, 0, 0);
+    }
+    100% {
+        transform: scale(1.06) translate3d(-0.8%, -0.5%, 0);
+    }
+}
+@keyframes kenBurnsBoomerang {
+    0%, 100% {
+        transform: scale(1) translate3d(0, 0, 0);
+    }
+    50% {
+        transform: scale(1.06) translate3d(-0.8%, -0.4%, 0);
+    }
+}
+.loop-preview-kenburns {
+    animation: kenBurnsLinear 12s ease-in-out infinite;
+}
+.loop-preview-kenburns-boomerang {
+    animation: kenBurnsBoomerang 12s ease-in-out infinite;
+}
+</style>

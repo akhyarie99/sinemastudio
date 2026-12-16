@@ -239,3 +239,48 @@ it('extends a 1-cycle Visualizer Studio MP4 via stream-copy without re-encoding'
         ->assertJsonPath('job.status', 'completed')
         ->assertJsonPath('job.output_duration_seconds', 600);
 });
+
+it('returns human-readable visual asset labels instead of cryptic UUID filenames', function () {
+    $this->seed(DatabaseSeeder::class);
+
+    $user = User::factory()->create();
+    $assetService = app(AssetService::class);
+    $png = makeTinyPngBytes(64, 64);
+
+    // 1) Asset attached to a Storyboard Project Shot without meta title
+    $shotAsset = $assetService->storeBytes($user, $png, AssetKind::Image, AssetSource::Cloudflare, 'image/png', 'png');
+    $project = App\Models\Project::query()->create([
+        'user_id' => $user->id,
+        'type' => App\Enums\ProjectType::Video,
+        'title' => 'Senja di Tepi Danau',
+        'aspect_ratio' => '16:9',
+        'language_code' => 'id',
+        'duration_minutes' => 1.0,
+    ]);
+    $scene = App\Models\Scene::query()->create([
+        'project_id' => $project->id,
+        'position' => 1,
+        'title' => 'Adegan 1',
+        'narration' => 'Suasana tenang tepi danau.',
+    ]);
+    App\Models\Shot::query()->create([
+        'scene_id' => $scene->id,
+        'position' => 1,
+        'title' => 'Dermaga Kayu',
+        'image_prompt' => 'Quiet wooden pier at dusk',
+        'image_asset_id' => $shotAsset->id,
+    ]);
+
+    // 2) Standalone asset without meta title or relation
+    $standaloneAsset = $assetService->storeBytes($user, $png, AssetKind::Image, AssetSource::External, 'image/png', 'png');
+
+    $res = $this->actingAs($user)->getJson('/api/music/loop')->assertOk();
+    $visuals = collect($res->json('library.visuals'));
+
+    $foundShot = $visuals->firstWhere('uuid', $shotAsset->uuid);
+    $foundStandalone = $visuals->firstWhere('uuid', $standaloneAsset->uuid);
+
+    expect($foundShot['name'] ?? '')->toBe('Senja di Tepi Danau — Dermaga Kayu')
+        ->and($foundStandalone['name'] ?? '')->toStartWith("Gambar Studio #{$standaloneAsset->id}")
+        ->and($foundStandalone['name'] ?? '')->not->toContain($standaloneAsset->uuid);
+});
