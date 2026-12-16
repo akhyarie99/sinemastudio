@@ -153,6 +153,7 @@ const visualLoopModes: Array<{ value: VisualLoopModeType; label: string; short: 
 const ambience = ref<'none' | 'rain' | 'ocean' | 'fireplace' | 'night'>('rain');
 const ambienceVolume = ref<number>(18);
 const antiClaim = ref<boolean>(false);
+const seamlessAudioLoop = ref<boolean>(true);
 
 const builtInOverlays = ref<string[]>(['rain']);
 const builtinOpacity = ref<number>(75);
@@ -1189,6 +1190,7 @@ async function handleSubmitLoop(): Promise<void> {
             ambience: ambience.value,
             ambience_volume: ambienceVolume.value,
             anti_claim: antiClaim.value,
+            seamless_audio_loop: seamlessAudioLoop.value,
             built_in_overlays: builtInOverlays.value,
             builtin_overlay_opacity: builtinOpacity.value,
             custom_overlay_asset_uuid: customOverlayUuid.value || null,
@@ -1548,6 +1550,13 @@ onBeforeUnmount(() => {
                         <input v-model.number="ambienceVolume" type="range" min="5" max="50" class="w-full accent-amber-400" />
                     </label>
                 </div>
+
+                <label class="flex items-center gap-2 text-[11px] text-slate-300">
+                    <input v-model="seamlessAudioLoop" type="checkbox" class="accent-sky-400" />
+                    <span>
+                        <strong class="text-sky-300">🔀 Potong Intro/Outro Hening &amp; Crossfade Mulus</strong> (transisi antar lagu &amp; ulang loop tanpa jeda)
+                    </span>
+                </label>
 
                 <label class="flex items-center gap-2 text-[11px] text-slate-300">
                     <input v-model="antiClaim" type="checkbox" class="accent-emerald-400" />

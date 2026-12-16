@@ -92,6 +92,16 @@ final class AssetService
         );
     }
 
+    private function effectiveMaxStorageBytes(User $user): int
+    {
+        $maxStorage = (int) config('studio.storage.max_bytes_per_user', 2 * 1024 * 1024 * 1024);
+        if ($user->isAdmin()) {
+            return max($maxStorage, 50 * 1024 * 1024 * 1024);
+        }
+
+        return $maxStorage;
+    }
+
     /**
      * @param  array<string, mixed>|null  $meta
      */
@@ -107,16 +117,18 @@ final class AssetService
         ?int $height = null,
         ?int $durationMs = null,
         ?array $meta = null,
+        bool $bypassQuota = false,
     ): Asset {
         $sizeBytes = strlen($bytes);
-        $maxStorage = (int) config('studio.storage.max_bytes_per_user', 2 * 1024 * 1024 * 1024);
+        $maxStorage = $this->effectiveMaxStorageBytes($user);
 
-        $asset = DB::transaction(function () use ($user, $bytes, $sizeBytes, $maxStorage, $kind, $source, $mime, $extension, $project, $width, $height, $durationMs, $meta): Asset {
+        $asset = DB::transaction(function () use ($user, $bytes, $sizeBytes, $maxStorage, $kind, $source, $mime, $extension, $project, $width, $height, $durationMs, $meta, $bypassQuota): Asset {
             /** @var User $lockedUser */
             $lockedUser = User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
 
-            if (($lockedUser->storage_used_bytes + $sizeBytes) > $maxStorage) {
-                throw new InvalidArgumentException('Kapasitas penyimpanan akun Anda (2 GB) sudah penuh.');
+            if (! $bypassQuota && ($lockedUser->storage_used_bytes + $sizeBytes) > $maxStorage) {
+                $gb = max(1, (int) round($maxStorage / (1024 * 1024 * 1024)));
+                throw new InvalidArgumentException("Kapasitas penyimpanan akun Anda ({$gb} GB) sudah penuh. Hubungkan Google Drive untuk auto-arsip.");
             }
 
             $disk = (string) config('filesystems.default', 'local');
@@ -183,7 +195,7 @@ final class AssetService
         }
 
         $sizeBytes = (int) (filesize($localFilePath) ?: 0);
-        $maxStorage = (int) config('studio.storage.max_bytes_per_user', 2 * 1024 * 1024 * 1024);
+        $maxStorage = $this->effectiveMaxStorageBytes($user);
 
         $asset = DB::transaction(function () use (
             $user,
@@ -205,7 +217,8 @@ final class AssetService
             $lockedUser = User::query()->whereKey($user->id)->lockForUpdate()->firstOrFail();
 
             if (! $bypassQuota && ($lockedUser->storage_used_bytes + $sizeBytes) > $maxStorage) {
-                throw new InvalidArgumentException('Kapasitas penyimpanan akun Anda (2 GB) sudah penuh. Hubungkan Google Drive untuk auto-arsip.');
+                $gb = max(1, (int) round($maxStorage / (1024 * 1024 * 1024)));
+                throw new InvalidArgumentException("Kapasitas penyimpanan akun Anda ({$gb} GB) sudah penuh. Hubungkan Google Drive untuk auto-arsip.");
             }
 
             $disk = (string) config('filesystems.default', 'local');

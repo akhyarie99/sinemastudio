@@ -888,3 +888,79 @@ it('creates audio-only playlist albums with shots_per_track=0 and up to 30 track
         ->and($res->json('album.tracks'))->toHaveCount(25)
         ->and($res->json('album.tracks.0.video_clips'))->toBe([]);
 });
+
+it('exempts admins from 2GB asset storage failure and keeps MuGen queue moving if a non-admin hits storage limit', function () {
+    $this->seed(DatabaseSeeder::class);
+
+    $settings = app(MusicSettingsService::class);
+    $settings->save([
+        'api_key' => 'mgkey_resilient_queue',
+        'base_url' => 'https://mugen.dinogreen.id',
+        'enabled' => true,
+        'paused' => false,
+        'max_parallel' => 2,
+        'credit_cost' => 1,
+        'mugen_cost_per_generate_idr' => 1500,
+        'free_trial' => false,
+    ]);
+
+    $fakeMp3 = str_repeat('ID3_FAKE_MP3_PAYLOAD_', 60);
+    Http::fake([
+        'https://mugen.dinogreen.id/api/v1/tasks/task_full_user' => Http::response([
+            'status' => 'ready',
+            'progress' => 100,
+            'files' => [['file_id' => 'file_full_1', 'duration_seconds' => 60]],
+        ], 200),
+        'https://mugen.dinogreen.id/api/v1/download/*' => Http::response($fakeMp3, 200, ['Content-Type' => 'audio/mpeg']),
+        'https://mugen.dinogreen.id/api/v1/generate' => Http::response(['task_id' => 'task_next_ok'], 200),
+    ]);
+
+    // 1) Admin past 2 GB can still store bytes without throwing InvalidArgumentException
+    $admin = User::factory()->create([
+        'role' => App\Enums\UserRole::Admin,
+        'storage_used_bytes' => 2 * 1024 * 1024 * 1024 + 1000,
+    ]);
+    $asset = app(App\Services\Studio\AssetService::class)->storeBytes(
+        $admin,
+        'ADMIN_AUDIO_DATA',
+        App\Enums\AssetKind::Audio,
+        App\Enums\AssetSource::Mugen,
+        'audio/mpeg',
+        'mp3',
+    );
+    expect($asset->id)->toBeGreaterThan(0);
+
+    // 2) Regular user at 2 GB storage cap fails ONLY that generation gracefully and still submits the next queued job
+    $regular = User::factory()->create([
+        'credit_balance' => 5,
+        'storage_used_bytes' => 2 * 1024 * 1024 * 1024,
+    ]);
+
+    $genFull = MusicGeneration::query()->create([
+        'uuid' => (string) \Illuminate\Support\Str::uuid(),
+        'user_id' => $regular->id,
+        'mode' => 'prompt',
+        'title' => 'Blocked Track',
+        'prompt' => 'Calm jazz',
+        'status' => 'processing',
+        'mugen_task_id' => 'task_full_user',
+        'credit_cost' => 1,
+        'submitted_at' => now(),
+    ]);
+    $genQueued = MusicGeneration::query()->create([
+        'uuid' => (string) \Illuminate\Support\Str::uuid(),
+        'user_id' => $regular->id,
+        'mode' => 'prompt',
+        'title' => 'Next Track In Queue',
+        'prompt' => 'Soft piano',
+        'status' => 'queued',
+        'credit_cost' => 1,
+    ]);
+
+    $stats = app(MusicDispatcher::class)->tick();
+    expect($stats['failed'])->toBe(1)
+        ->and($stats['submitted'])->toBe(1)
+        ->and($genFull->fresh()->status)->toBe('failed')
+        ->and($genFull->fresh()->refunded_at)->not->toBeNull()
+        ->and($genQueued->fresh()->status)->toBe('pending');
+});

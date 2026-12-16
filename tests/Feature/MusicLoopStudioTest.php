@@ -470,3 +470,48 @@ it('supports static no-effect mode, pulse_glow, pan_lr, and random visual loop m
             ->and($fresh?->progress)->toBe(100);
     }
 });
+
+it('builds gapless crossfaded seamless audio cycles across 8 tracks with intro/outro silence trimming', function () {
+    $this->seed(DatabaseSeeder::class);
+    Queue::fake();
+
+    $user = User::factory()->create();
+    $assetService = app(AssetService::class);
+    $bgAsset = $assetService->storeBytes($user, makeTinyPngBytes(320, 180), AssetKind::Image, AssetSource::External, 'image/png', 'png', width: 320, height: 180);
+
+    // 8 tracks (exceeds old 6-track crossfade cap!) with 0.5s leading + 0.5s trailing silence
+    $silence = str_repeat("\x00\x00", 8000); // 0.5s at 16kHz
+    $toneWav = makeTinyLoopWavBytes(4000, 16000);
+    $pcmTone = substr($toneWav, 44);
+    $fullPcm = $silence.$pcmTone.$silence;
+    $paddedWav = substr($toneWav, 0, 4).pack('V', 36 + strlen($fullPcm)).substr($toneWav, 8, 32).pack('V', strlen($fullPcm)).$fullPcm;
+
+    $audioUuids = [];
+    for ($i = 0; $i < 8; $i++) {
+        $a = $assetService->storeBytes($user, $paddedWav, AssetKind::Audio, AssetSource::Mugen, 'audio/wav', 'wav', durationMs: 5000);
+        $audioUuids[] = $a->uuid;
+    }
+
+    $res = $this->actingAs($user)->postJson('/api/music/loop', [
+        'title' => 'Gapless 8-Track Jazz Loop',
+        'visual_asset_uuid' => $bgAsset->uuid,
+        'audio_asset_uuids' => $audioUuids,
+        'target_duration_minutes' => 10,
+        'aspect_ratio' => '16:9',
+        'render_profile' => 'compact_720p',
+        'visual_loop_mode' => 'static',
+        'seamless_audio_loop' => true,
+        'ambience' => 'none',
+        'built_in_overlays' => [],
+        'visualizer_style' => 'none',
+        'auto_drive_cleanup' => false,
+    ])->assertCreated();
+
+    $loopJob = MusicLoopJob::query()->where('uuid', (string) $res->json('job.uuid'))->firstOrFail();
+    (new RunMusicLoopJob($loopJob->id))->handle(app(MusicLoopRenderer::class));
+
+    $fresh = $loopJob->fresh(['outputAsset']);
+    expect($fresh?->status)->toBe('completed', (string) $fresh?->error_message)
+        ->and($fresh?->progress)->toBe(100)
+        ->and($fresh?->output_duration_seconds)->toBe(600);
+});

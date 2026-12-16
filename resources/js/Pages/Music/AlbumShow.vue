@@ -120,7 +120,7 @@ const errorMsg = ref<string | null>(null);
 const busyAction = ref<string | null>(null);
 const copiedChapters = ref(false);
 const copiedKey = ref<string | null>(null);
-const selectedShotsPerTrack = ref<number>(props.album.shots_per_track || 4);
+const selectedShotsPerTrack = ref<number>(props.album.shots_per_track ?? 4);
 
 const hasActiveTasks = computed(() =>
     album.value.tracks.some((t) =>
@@ -130,6 +130,28 @@ const hasActiveTasks = computed(() =>
 );
 
 const readyAudioCount = computed(() => album.value.tracks.filter((t) => Boolean(t.selected_audio_url)).length);
+const activeAudioCount = computed(() =>
+    album.value.tracks.filter((t) =>
+        ['music_queued', 'music_generating'].includes(t.status) ||
+        t.generations.some((g) => ['queued', 'submitting', 'pending', 'processing', 'downloading'].includes(g.status)),
+    ).length,
+);
+const incompleteAudioCount = computed(() =>
+    album.value.tracks.filter(
+        (t) =>
+            !t.selected_audio_url &&
+            !['music_queued', 'music_generating'].includes(t.status) &&
+            !t.generations.some((g) => ['queued', 'submitting', 'pending', 'processing', 'downloading'].includes(g.status)),
+    ).length,
+);
+const failedAudioCount = computed(() =>
+    album.value.tracks.filter(
+        (t) =>
+            !t.selected_audio_url &&
+            !['music_queued', 'music_generating'].includes(t.status) &&
+            t.generations.some((g) => g.status === 'failed'),
+    ).length,
+);
 
 const youtubeChaptersText = computed(() =>
     (album.value.compiled_chapters ?? []).map((c) => `${c.timestamp} ${c.title}`).join('\n'),
@@ -574,11 +596,21 @@ onBeforeUnmount(() => {
                 </button>
                 <button
                     type="button"
-                    :disabled="busyAction === 'all_music'"
+                    :disabled="busyAction === 'all_music' || incompleteAudioCount === 0"
                     class="rounded-xl bg-sky-400 px-3.5 py-2 font-bold text-slate-950 hover:bg-sky-300 disabled:opacity-50"
                     @click="handleGenerateAllMusic"
                 >
-                    {{ busyAction === 'all_music' ? 'Mengantrekan...' : '🎵 Generate Semua Lagu (MuGen)' }}
+                    {{
+                        busyAction === 'all_music'
+                            ? 'Mengantrekan...'
+                            : incompleteAudioCount > 0 && readyAudioCount > 0
+                              ? `▶ Lanjutkan Sisa Lagu (${incompleteAudioCount} Belum Jadi)`
+                              : incompleteAudioCount > 0
+                                ? `🎵 Generate Semua Lagu (${incompleteAudioCount} Track)`
+                                : activeAudioCount > 0
+                                  ? `⏳ Memproses Antrean (${activeAudioCount} Track)...`
+                                  : '✓ Semua Lagu Siap'
+                    }}
                 </button>
                 <Link
                     v-if="readyAudioCount > 0"
@@ -611,6 +643,30 @@ onBeforeUnmount(() => {
         </div>
         <div v-if="errorMsg || album.error_message" class="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
             {{ errorMsg || album.error_message }}
+        </div>
+
+        <div
+            v-if="failedAudioCount > 0 || (readyAudioCount > 0 && incompleteAudioCount > 0)"
+            class="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/35 bg-amber-950/25 p-4 text-xs"
+        >
+            <div class="space-y-0.5">
+                <p class="font-bold text-amber-300">
+                    🔄 Progres Lagu Album: {{ readyAudioCount }}/{{ album.tracks.length }} Selesai
+                    <span v-if="activeAudioCount > 0" class="text-sky-300"> · {{ activeAudioCount }} Sedang Diproses</span>
+                    <span v-if="failedAudioCount > 0" class="text-rose-300"> · {{ failedAudioCount }} Gagal/Timeout (Kredit Dikembalikan)</span>
+                </p>
+                <p class="text-[11px] text-slate-300">
+                    Lagu yang sudah berhasil tidak akan diulang. Klik tombol di kanan untuk melanjutkan khusus {{ incompleteAudioCount }} track yang belum selesai.
+                </p>
+            </div>
+            <button
+                type="button"
+                :disabled="busyAction === 'all_music' || incompleteAudioCount === 0"
+                class="rounded-xl bg-amber-400 px-4 py-2 font-extrabold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                @click="handleGenerateAllMusic"
+            >
+                ▶ Lanjutkan {{ incompleteAudioCount }} Track Belum Jadi
+            </button>
         </div>
 
         <!-- HASIL KOMPILASI ALBUM UTUH MP4 -->

@@ -41,8 +41,6 @@ final class MusicDispatcher
             'paused' => $this->settings->isPaused(),
         ];
 
-        $stats['timed_out'] = $this->expireTimedOutTasks();
-
         $activeTasks = MusicGeneration::query()
             ->whereIn('status', MusicGeneration::ACTIVE_MUGEN_STATUSES)
             ->whereNotNull('mugen_task_id')
@@ -58,6 +56,9 @@ final class MusicDispatcher
                 $stats['failed']++;
             }
         }
+
+        // Check timeouts AFTER polling active tasks so completed/downloadable tracks aren't unfairly expired
+        $stats['timed_out'] = $this->expireTimedOutTasks();
 
         if (! $dispatchNew || $this->settings->isPaused() || ! $this->settings->hasApiKey() || ! $this->settings->isEnabled()) {
             $stats['paused'] = $this->settings->isPaused();
@@ -204,6 +205,20 @@ final class MusicDispatcher
                 }
 
                 return 'active';
+            } catch (Throwable $e) {
+                $msg = trim($e->getMessage()) ?: 'Gagal menyimpan berkas audio MuGen.';
+                Log::error('MuGen download/save failed for generation', [
+                    'gen_id' => $gen->id,
+                    'error' => $msg,
+                ]);
+                $gen->forceFill([
+                    'status' => 'failed',
+                    'error_message' => $msg,
+                ])->save();
+                $this->markAlbumTrackFailed($gen);
+                $this->refundAction->handle($gen, $msg);
+
+                return 'failed';
             }
         }
 

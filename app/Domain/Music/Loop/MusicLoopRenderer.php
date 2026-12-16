@@ -374,8 +374,129 @@ final class MusicLoopRenderer
     private function buildBaseAudioCycle(string $ffmpeg, array $audioPaths, array $cfg, string $workDir): string
     {
         $joinedAudio = "{$workDir}/audio_joined.wav";
+        $seamlessLoop = (bool) ($cfg['seamless_audio_loop'] ?? true);
 
-        if (count($audioPaths) === 1) {
+        if ($seamlessLoop) {
+            // 1) Normalize every track to stereo 44.1kHz WAV and strip dead silence / intro-outro fade tails
+            $normPaths = [];
+            $minDur = 9999.0;
+            foreach ($audioPaths as $idx => $p) {
+                $wav = "{$workDir}/norm_{$idx}.wav";
+                $origDur = $this->probeDurationSeconds($ffmpeg, $p, 10.0);
+
+                $trimProc = new Process([
+                    $ffmpeg, '-y', '-i', $p,
+                    '-af', 'silenceremove=start_periods=1:start_duration=0.04:start_threshold=-42dB,areverse,silenceremove=start_periods=1:start_duration=0.04:start_threshold=-42dB,areverse,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo',
+                    '-ar', '44100', '-ac', '2', '-c:a', 'pcm_s16le',
+                    $wav,
+                ]);
+                $trimProc->setTimeout(120);
+                $trimProc->run();
+
+                $trimmedDur = ($trimProc->isSuccessful() && is_file($wav))
+                    ? $this->probeDurationSeconds($ffmpeg, $wav, 0.0)
+                    : 0.0;
+
+                // Keep fallback if track is ultra-quiet or very short (< 1.2s after trim)
+                if (! $trimProc->isSuccessful() || $trimmedDur < min(1.2, $origDur * 0.5)) {
+                    $fallbackNorm = new Process([
+                        $ffmpeg, '-y', '-i', $p,
+                        '-ar', '44100', '-ac', '2', '-c:a', 'pcm_s16le',
+                        $wav,
+                    ]);
+                    $fallbackNorm->setTimeout(120);
+                    $fallbackNorm->run();
+                    if (! $fallbackNorm->isSuccessful() || ! is_file($wav)) {
+                        throw new RuntimeException('Gagal menyiapkan salah satu track audio album.');
+                    }
+                    $trimmedDur = $this->probeDurationSeconds($ffmpeg, $wav, $origDur);
+                }
+
+                $minDur = min($minDur, max(0.5, $trimmedDur));
+                $normPaths[] = $wav;
+            }
+
+            // 2) Crossfade ALL tracks sequentially in batches of <= 5 so even 30 tracks blend smoothly without silent gaps
+            $crossfadeSec = min(2.5, max(0.15, round($minDur * 0.25, 2)));
+            $stageIdx = 0;
+            $currentBatch = $normPaths;
+
+            while (count($currentBatch) > 1) {
+                $nextBatch = [];
+                foreach (array_chunk($currentBatch, 5) as $chunkIdx => $chunk) {
+                    if (count($chunk) === 1) {
+                        $nextBatch[] = $chunk[0];
+                        continue;
+                    }
+
+                    $chunkOut = "{$workDir}/cf_s{$stageIdx}_c{$chunkIdx}.wav";
+                    $inputs = [];
+                    $filters = [];
+                    foreach ($chunk as $i => $cp) {
+                        $inputs[] = '-i';
+                        $inputs[] = $cp;
+                        $filters[] = "[{$i}:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a{$i}]";
+                    }
+                    $prev = '[a0]';
+                    for ($i = 1; $i < count($chunk); $i++) {
+                        $out = $i === count($chunk) - 1 ? '[aout]' : "[am{$i}]";
+                        $filters[] = sprintf('%s[a%d]acrossfade=d=%.2f:c1=qsin:c2=qsin%s', $prev, $i, $crossfadeSec, $out);
+                        $prev = $out;
+                    }
+                    $proc = new Process(array_merge(
+                        [$ffmpeg, '-y'],
+                        $inputs,
+                        ['-filter_complex', implode(';', $filters), '-map', '[aout]', '-ar', '44100', '-ac', '2', '-c:a', 'pcm_s16le', $chunkOut],
+                    ));
+                    $proc->setTimeout(360);
+                    $proc->run();
+                    if (! $proc->isSuccessful() || ! is_file($chunkOut)) {
+                        throw new RuntimeException('Gagal menggabungkan playlist audio dengan crossfade: '.trim($proc->getErrorOutput()));
+                    }
+                    $nextBatch[] = $chunkOut;
+                }
+                $currentBatch = $nextBatch;
+                $stageIdx++;
+            }
+
+            $mergedWav = $currentBatch[0];
+            $mergedDur = $this->probeDurationSeconds($ffmpeg, $mergedWav, 10.0);
+
+            // 3) Wrap-around Loop Seam: crossfade the end tail directly into the opening head so looping back to 0 has zero dip/outro
+            $seamDur = $mergedDur >= 14.0 ? 2.5 : ($mergedDur >= 3.5 ? 0.6 : 0.0);
+            if ($seamDur > 0.0 && $mergedDur > ($seamDur * 2.5)) {
+                $bodyEnd = $mergedDur - $seamDur;
+                $seamGraph = sprintf(
+                    '[0:a]asplit=3[a1][a2][a3];'
+                    .'[a1]atrim=start=0:duration=%.3f,asetpts=PTS-STARTPTS,afade=t=in:st=0:d=%.3f:curve=qsin[h_in];'
+                    .'[a2]atrim=start=%.3f:end=%.3f,asetpts=PTS-STARTPTS[body];'
+                    .'[a3]atrim=start=%.3f:duration=%.3f,asetpts=PTS-STARTPTS,afade=t=out:st=0:d=%.3f:curve=qsin[t_out];'
+                    .'[t_out][h_in]amix=inputs=2:duration=first:normalize=0[seam];'
+                    .'[body][seam]concat=n=2:v=0:a=1[aout]',
+                    $seamDur,
+                    $seamDur,
+                    $seamDur,
+                    $bodyEnd,
+                    $bodyEnd,
+                    $seamDur,
+                    $seamDur,
+                );
+                $seamProc = new Process([
+                    $ffmpeg, '-y', '-i', $mergedWav,
+                    '-filter_complex', $seamGraph,
+                    '-map', '[aout]',
+                    '-ar', '44100', '-ac', '2', '-c:a', 'pcm_s16le',
+                    $joinedAudio,
+                ]);
+                $seamProc->setTimeout(240);
+                $seamProc->run();
+                if (! $seamProc->isSuccessful() || ! is_file($joinedAudio)) {
+                    @copy($mergedWav, $joinedAudio);
+                }
+            } else {
+                @copy($mergedWav, $joinedAudio);
+            }
+        } elseif (count($audioPaths) === 1) {
             $dur = max(3.0, $this->probeDurationSeconds($ffmpeg, $audioPaths[0], 30.0));
             $fadeOutStart = max(0.5, $dur - 1.5);
             $proc = new Process([
@@ -390,44 +511,22 @@ final class MusicLoopRenderer
                 throw new RuntimeException('Gagal memproses audio utama: '.trim($proc->getErrorOutput()));
             }
         } else {
-            // Merge multiple tracks sequentially with 2s crossfade (or straight concat if > 6 tracks)
-            $useCrossfade = count($audioPaths) <= 6;
-            if ($useCrossfade) {
-                $inputs = [];
-                $filters = [];
-                foreach ($audioPaths as $i => $p) {
-                    $inputs[] = '-i';
-                    $inputs[] = $p;
-                    $filters[] = "[{$i}:a]aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo[a{$i}]";
+            // Standard playlist mode with intro/outro preserved
+            $listFile = "{$workDir}/audio_concat.txt";
+            $lines = '';
+            foreach ($audioPaths as $idx => $p) {
+                $wav = "{$workDir}/part_{$idx}.wav";
+                $normP = new Process([$ffmpeg, '-y', '-i', $p, '-ar', '44100', '-ac', '2', '-c:a', 'pcm_s16le', $wav]);
+                $normP->setTimeout(120);
+                $normP->run();
+                if (! $normP->isSuccessful()) {
+                    throw new RuntimeException('Gagal menyiapkan salah satu track audio album.');
                 }
-                $prev = '[a0]';
-                for ($i = 1; $i < count($audioPaths); $i++) {
-                    $out = $i === count($audioPaths) - 1 ? '[aout]' : "[am{$i}]";
-                    $filters[] = "{$prev}[a{$i}]acrossfade=d=1.8:c1=tri:c2=tri{$out}";
-                    $prev = $out;
-                }
-                $proc = new Process(array_merge(
-                    [$ffmpeg, '-y'],
-                    $inputs,
-                    ['-filter_complex', implode(';', $filters), '-map', '[aout]', '-ar', '44100', '-ac', '2', '-c:a', 'pcm_s16le', $joinedAudio],
-                ));
-            } else {
-                $listFile = "{$workDir}/audio_concat.txt";
-                $lines = '';
-                foreach ($audioPaths as $idx => $p) {
-                    $wav = "{$workDir}/part_{$idx}.wav";
-                    $normP = new Process([$ffmpeg, '-y', '-i', $p, '-ar', '44100', '-ac', '2', '-c:a', 'pcm_s16le', $wav]);
-                    $normP->setTimeout(120);
-                    $normP->run();
-                    if (! $normP->isSuccessful()) {
-                        throw new RuntimeException('Gagal menyiapkan salah satu track audio album.');
-                    }
-                    $esc = str_replace("'", "'\\''", str_replace('\\', '/', $wav));
-                    $lines .= "file '{$esc}'\n";
-                }
-                file_put_contents($listFile, $lines);
-                $proc = new Process([$ffmpeg, '-y', '-f', 'concat', '-safe', '0', '-i', $listFile, '-c', 'copy', $joinedAudio]);
+                $esc = str_replace("'", "'\\''", str_replace('\\', '/', $wav));
+                $lines .= "file '{$esc}'\n";
             }
+            file_put_contents($listFile, $lines);
+            $proc = new Process([$ffmpeg, '-y', '-f', 'concat', '-safe', '0', '-i', $listFile, '-c', 'copy', $joinedAudio]);
             $proc->setTimeout(360);
             $proc->run();
             if (! $proc->isSuccessful() || ! is_file($joinedAudio)) {

@@ -109,6 +109,7 @@ final class DownloadMusicFiles
                     'variant' => $variant,
                     'title' => $generation->title,
                 ],
+                bypassQuota: $user->isAdmin(),
             );
 
             $musicFile = MusicFile::query()->updateOrCreate(
