@@ -345,6 +345,7 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
             ->name('api.autopilot.topics');
         Route::post('/autopilot/schedules', [AutopilotController::class, 'store'])->name('api.autopilot.store');
         Route::post('/autopilot/schedules/{schedule}/run-now', [AutopilotController::class, 'runNow'])->name('api.autopilot.run_now');
+        Route::post('/autopilot/schedules/{schedule}/retry-failed', [AutopilotController::class, 'retryAllFailed'])->name('api.autopilot.retry_failed');
         Route::post('/autopilot/schedules/{schedule}/toggle', [AutopilotController::class, 'toggle'])->name('api.autopilot.toggle');
         Route::delete('/autopilot/schedules/{schedule}', [AutopilotController::class, 'destroy'])->name('api.autopilot.destroy');
         Route::post('/autopilot/items/{item}/approve-render', [AutopilotController::class, 'approveRender'])->name('api.autopilot.items.approve');

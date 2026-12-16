@@ -43,6 +43,7 @@ use App\Services\YouTube\YouTubeSchedulerService;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -397,6 +398,16 @@ final class AutopilotRunnerService
 
     private function produceVoiceProject(ContentScheduleItem $item, User $user, Project $project): void
     {
+        $existingSettings = $project->render_settings ?? [];
+        $existingUuid = trim((string) ($existingSettings['voice_audio_asset_uuid'] ?? ''));
+        $existingAsset = $existingUuid !== '' ? Asset::query()->where('uuid', $existingUuid)->first() : null;
+        if ($existingAsset !== null && Storage::disk($existingAsset->disk)->exists($existingAsset->path) && (int) $existingAsset->size_bytes > 500) {
+            $this->updateStep($item, 'Audio .WAV sudah ada — melanjutkan ke QA...');
+            $item->forceFill(['output_asset_id' => $existingAsset->id])->save();
+
+            return;
+        }
+
         $minutes = max(0.5, (float) $item->duration_minutes);
         $targetWords = max(80, (int) round($minutes * 130));
         $tone = trim((string) ($item->tone ?? ''));
@@ -469,157 +480,180 @@ final class AutopilotRunnerService
     {
         $this->moderation->assertSafe($item->topic, $user, 'autopilot_video');
 
-        // 1. Angles
-        $this->updateStep($item, 'Menyusun sudut pandang cerita (Angles)...');
-        $anglesSchema = [
-            'type' => 'object',
-            'required' => ['angles'],
-            'properties' => [
-                'angles' => [
-                    'type' => 'array',
-                    'items' => [
-                        'type' => 'object',
-                        'required' => ['title', 'perspective', 'hook'],
-                        'properties' => [
-                            'title' => ['type' => 'string'],
-                            'perspective' => ['type' => 'string'],
-                            'hook' => ['type' => 'string'],
+        $project->load(['scenes.voiceAsset', 'scenes.shots.imageAsset', 'scenes.shots.userAsset', 'visualStyle', 'niche']);
+
+        if ($project->scenes->isEmpty()) {
+            // 1. Angles
+            $this->updateStep($item, 'Menyusun sudut pandang cerita (Angles)...');
+            $anglesSchema = [
+                'type' => 'object',
+                'required' => ['angles'],
+                'properties' => [
+                    'angles' => [
+                        'type' => 'array',
+                        'items' => [
+                            'type' => 'object',
+                            'required' => ['title', 'perspective', 'hook'],
+                            'properties' => [
+                                'title' => ['type' => 'string'],
+                                'perspective' => ['type' => 'string'],
+                                'hook' => ['type' => 'string'],
+                            ],
                         ],
                     ],
                 ],
-            ],
-        ];
-        $anglesRes = $this->keyPool->runWithRotation(
-            $user,
-            ApiKeyProvider::Gemini,
-            fn (UserApiKey $key): array => $this->textProvider->generateJson(
-                "Sutradara konten video. Buat 3 sudut pandang cerita berbahasa {$project->language_code}.",
-                "Topik: {$item->topic}",
-                $anglesSchema,
-                $key,
-            ),
-        );
-        /** @var list<array<string, mixed>> $angles */
-        $angles = is_array($anglesRes['angles'] ?? null) ? $anglesRes['angles'] : [];
-        $chosen = $angles[0] ?? ['title' => $item->topic, 'perspective' => 'Naratif Sinematik', 'hook' => $item->topic];
-        $project->forceFill([
-            'angles' => $angles,
-            'chosen_angle' => $chosen,
-            'title' => trim((string) ($chosen['title'] ?? $item->topic)) ?: $project->title,
-        ])->save();
+            ];
+            $anglesRes = $this->keyPool->runWithRotation(
+                $user,
+                ApiKeyProvider::Gemini,
+                fn (UserApiKey $key): array => $this->textProvider->generateJson(
+                    "Sutradara konten video. Buat 3 sudut pandang cerita berbahasa {$project->language_code}.",
+                    "Topik: {$item->topic}",
+                    $anglesSchema,
+                    $key,
+                ),
+            );
+            /** @var list<array<string, mixed>> $angles */
+            $angles = is_array($anglesRes['angles'] ?? null) ? $anglesRes['angles'] : [];
+            $chosen = $angles[0] ?? ['title' => $item->topic, 'perspective' => 'Naratif Sinematik', 'hook' => $item->topic];
+            $project->forceFill([
+                'angles' => $angles,
+                'chosen_angle' => $chosen,
+                'title' => trim((string) ($chosen['title'] ?? $item->topic)) ?: $project->title,
+            ])->save();
 
-        // 2. Scenes + Shots script
-        $this->updateStep($item, 'Menulis naskah & prompt visual per adegan...');
-        $minutes = max(0.5, (float) $item->duration_minutes);
-        $totalScenes = max(2, min(20, $this->studioScriptService->calculateSceneCount($minutes)));
-        $wordsPerScene = max(30, (int) round(($minutes * 130) / $totalScenes));
-        $scriptSchema = [
-            'type' => 'object',
-            'required' => ['scenes'],
-            'properties' => [
-                'scenes' => [
-                    'type' => 'array',
-                    'items' => [
-                        'type' => 'object',
-                        'required' => ['title', 'narration', 'shots'],
-                        'properties' => [
-                            'title' => ['type' => 'string'],
-                            'narration' => ['type' => 'string'],
-                            'emotion_note' => ['type' => 'string'],
-                            'shots' => [
-                                'type' => 'array',
-                                'items' => [
-                                    'type' => 'object',
-                                    'required' => ['title', 'image_prompt'],
-                                    'properties' => [
-                                        'title' => ['type' => 'string'],
-                                        'image_prompt' => ['type' => 'string'],
+            // 2. Scenes + Shots script
+            $this->updateStep($item, 'Menulis naskah & prompt visual per adegan...');
+            $minutes = max(0.5, (float) $item->duration_minutes);
+            $totalScenes = max(2, min(20, $this->studioScriptService->calculateSceneCount($minutes)));
+            $wordsPerScene = max(30, (int) round(($minutes * 130) / $totalScenes));
+            $scriptSchema = [
+                'type' => 'object',
+                'required' => ['scenes'],
+                'properties' => [
+                    'scenes' => [
+                        'type' => 'array',
+                        'items' => [
+                            'type' => 'object',
+                            'required' => ['title', 'narration', 'shots'],
+                            'properties' => [
+                                'title' => ['type' => 'string'],
+                                'narration' => ['type' => 'string'],
+                                'emotion_note' => ['type' => 'string'],
+                                'shots' => [
+                                    'type' => 'array',
+                                    'items' => [
+                                        'type' => 'object',
+                                        'required' => ['title', 'image_prompt'],
+                                        'properties' => [
+                                            'title' => ['type' => 'string'],
+                                            'image_prompt' => ['type' => 'string'],
+                                        ],
                                     ],
                                 ],
                             ],
                         ],
                     ],
+                    'seo_description' => ['type' => 'string'],
+                    'seo_tags' => ['type' => 'array', 'items' => ['type' => 'string']],
                 ],
-                'seo_description' => ['type' => 'string'],
-                'seo_tags' => ['type' => 'array', 'items' => ['type' => 'string']],
-            ],
-        ];
-        $nicheName = $project->niche !== null ? $project->niche->name : 'Umum';
-        $styleName = $project->visualStyle !== null ? $project->visualStyle->name : 'Sinematik Realistis';
-        $arabicRule = ArabicTashkeelService::promptInstruction($project->language_code, $nicheName.' '.$item->topic);
-        $scriptRes = $this->keyPool->runWithRotation(
-            $user,
-            ApiKeyProvider::Gemini,
-            fn (UserApiKey $key): array => $this->textProvider->generateJson(
-                "Penulis naskah video pendek/dokumenter. Niche: {$nicheName}. Gaya visual: {$styleName}. "
-                .$arabicRule
-                ."Judul: {$project->title}. Buat tepat {$totalScenes} adegan (±{$wordsPerScene} kata/adegan) bahasa {$project->language_code}, "
-                .'setiap adegan WAJIB punya 4 shot dengan prompt gambar deskriptif.',
-                "Topik: {$item->topic}",
-                $scriptSchema,
-                $key,
-            ),
-        );
+            ];
+            $nicheName = $project->niche !== null ? $project->niche->name : 'Umum';
+            $styleName = $project->visualStyle !== null ? $project->visualStyle->name : 'Sinematik Realistis';
+            $arabicRule = ArabicTashkeelService::promptInstruction($project->language_code, $nicheName.' '.$item->topic);
+            $scriptRes = $this->keyPool->runWithRotation(
+                $user,
+                ApiKeyProvider::Gemini,
+                fn (UserApiKey $key): array => $this->textProvider->generateJson(
+                    "Penulis naskah video pendek/dokumenter. Niche: {$nicheName}. Gaya visual: {$styleName}. "
+                    .$arabicRule
+                    ."Judul: {$project->title}. Buat tepat {$totalScenes} adegan (±{$wordsPerScene} kata/adegan) bahasa {$project->language_code}, "
+                    .'setiap adegan WAJIB punya 4 shot dengan prompt gambar deskriptif.',
+                    "Topik: {$item->topic}",
+                    $scriptSchema,
+                    $key,
+                ),
+            );
 
-        /** @var list<array<string, mixed>> $rawScenes */
-        $rawScenes = is_array($scriptRes['scenes'] ?? null) ? $scriptRes['scenes'] : [];
-        $uniqueScenes = $this->studioScriptService->ensureUniqueSceneTitles($rawScenes);
+            /** @var list<array<string, mixed>> $rawScenes */
+            $rawScenes = is_array($scriptRes['scenes'] ?? null) ? $scriptRes['scenes'] : [];
+            $uniqueScenes = $this->studioScriptService->ensureUniqueSceneTitles($rawScenes);
 
-        DB::transaction(function () use ($project, $uniqueScenes, $scriptRes): void {
-            $project->scenes()->delete();
-            foreach ($uniqueScenes as $idx => $sData) {
-                $scene = Scene::query()->create([
-                    'project_id' => $project->id,
-                    'position' => $idx + 1,
-                    'title' => (string) ($sData['title'] ?? 'Adegan '.($idx + 1)),
-                    'narration' => ArabicTashkeelService::formatMultilingualLines((string) ($sData['narration'] ?? '')),
-                    'emotion_note' => (string) ($sData['emotion_note'] ?? ''),
-                    'voice_status' => 'pending',
-                ]);
-                $shots = is_array($sData['shots'] ?? null) ? array_slice($sData['shots'], 0, 4) : [];
-                if ($shots === []) {
-                    $shots = [['title' => 'Shot 1', 'image_prompt' => $scene->narration]];
-                }
-                foreach ($shots as $sIdx => $shData) {
-                    Shot::query()->create([
-                        'scene_id' => $scene->id,
-                        'position' => $sIdx + 1,
-                        'title' => (string) ($shData['title'] ?? 'Shot '.($sIdx + 1)),
-                        'image_prompt' => (string) ($shData['image_prompt'] ?? $scene->narration),
-                        'image_status' => 'pending',
-                        'camera_effect' => $sIdx % 2 === 0 ? 'zoom_in' : 'pan_right',
+            DB::transaction(function () use ($project, $uniqueScenes, $scriptRes): void {
+                $project->scenes()->delete();
+                foreach ($uniqueScenes as $idx => $sData) {
+                    $scene = Scene::query()->create([
+                        'project_id' => $project->id,
+                        'position' => $idx + 1,
+                        'title' => (string) ($sData['title'] ?? 'Adegan '.($idx + 1)),
+                        'narration' => ArabicTashkeelService::formatMultilingualLines((string) ($sData['narration'] ?? '')),
+                        'emotion_note' => (string) ($sData['emotion_note'] ?? ''),
+                        'voice_status' => 'pending',
                     ]);
+                    $shots = is_array($sData['shots'] ?? null) ? array_slice($sData['shots'], 0, 4) : [];
+                    if ($shots === []) {
+                        $shots = [['title' => 'Shot 1', 'image_prompt' => $scene->narration]];
+                    }
+                    foreach ($shots as $sIdx => $shData) {
+                        Shot::query()->create([
+                            'scene_id' => $scene->id,
+                            'position' => $sIdx + 1,
+                            'title' => (string) ($shData['title'] ?? 'Shot '.($sIdx + 1)),
+                            'image_prompt' => (string) ($shData['image_prompt'] ?? $scene->narration),
+                            'image_status' => 'pending',
+                            'camera_effect' => $sIdx % 2 === 0 ? 'zoom_in' : 'pan_right',
+                        ]);
+                    }
                 }
-            }
-            $project->forceFill([
-                'status' => ProjectStatus::Scripted,
-                'progress_pct' => 40,
-                'seo' => [
-                    'title' => $project->title,
-                    'description' => (string) ($scriptRes['seo_description'] ?? $project->title),
-                    'tags' => is_array($scriptRes['seo_tags'] ?? null) ? $scriptRes['seo_tags'] : ['StudioProduksi', 'VideoAI'],
-                ],
-            ])->save();
-        });
+                $project->forceFill([
+                    'status' => ProjectStatus::Scripted,
+                    'progress_pct' => 40,
+                    'seo' => [
+                        'title' => $project->title,
+                        'description' => (string) ($scriptRes['seo_description'] ?? $project->title),
+                        'tags' => is_array($scriptRes['seo_tags'] ?? null) ? $scriptRes['seo_tags'] : ['StudioProduksi', 'VideoAI'],
+                    ],
+                ])->save();
+            });
 
-        // Apply lightweight character DNA consistency if absent
-        if (empty($project->character_dna)) {
-            $this->characterDnaService->applyToProject($project, [
-                'name' => 'Tokoh Utama',
-                'details' => $styleName,
-            ]);
+            // Apply lightweight character DNA consistency if absent
+            if (empty($project->character_dna)) {
+                $this->characterDnaService->applyToProject($project, [
+                    'name' => 'Tokoh Utama',
+                    'details' => $styleName,
+                ]);
+            }
+
+            $project->load(['scenes.voiceAsset', 'scenes.shots.imageAsset', 'scenes.shots.userAsset', 'visualStyle']);
+        } else {
+            $this->updateStep($item, "Melanjutkan proyek yang sudah ada ({$project->scenes->count()} adegan)...");
         }
 
-        // 3. Generate Scene VO + Shot Images sequentially
+        // 3. Generate ONLY missing Scene VO + missing Shot Images (Smart Resume)
         $voice = Voice::query()->findOrFail((int) ($project->voice_id ?? Voice::query()->value('id')));
-        $project->load(['scenes.shots', 'visualStyle']);
 
         $totalScenesCount = $project->scenes->count();
         foreach ($project->scenes as $idx => $scene) {
             $num = $idx + 1;
-            $this->updateStep($item, "Membuat VO & gambar adegan {$num}/{$totalScenesCount}...");
-            $this->generateSceneVoice($user, $project, $scene, $voice);
+
+            $voiceExists = $scene->voiceAsset !== null
+                && Storage::disk($scene->voiceAsset->disk)->exists($scene->voiceAsset->path)
+                && (int) $scene->voiceAsset->size_bytes > 500;
+
+            if (! $voiceExists) {
+                $this->updateStep($item, "Membuat VO adegan {$num}/{$totalScenesCount}...");
+                $this->generateSceneVoice($user, $project, $scene, $voice);
+            }
+
             foreach ($scene->shots as $shot) {
+                $shotImageOk = ($shot->imageAsset !== null && Storage::disk($shot->imageAsset->disk)->exists($shot->imageAsset->path))
+                    || ($shot->userAsset !== null && Storage::disk($shot->userAsset->disk)->exists($shot->userAsset->path));
+
+                if ($shotImageOk) {
+                    continue;
+                }
+
+                $this->updateStep($item, "Melanjutkan gambar adegan {$num}/{$totalScenesCount} shot #{$shot->position}...");
                 if (! app()->runningUnitTests()) {
                     usleep(1_000_000);
                 }

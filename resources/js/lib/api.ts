@@ -702,8 +702,13 @@ export const api = {
         return data;
     },
 
-    async retryAutopilotItem(itemUuid: string): Promise<{ schedules: Record<string, unknown>[] }> {
+    async retryAutopilotItem(itemUuid: string): Promise<{ schedules: Record<string, unknown>[]; message?: string }> {
         const { data } = await http.post(`/api/autopilot/items/${itemUuid}/retry`);
+        return data;
+    },
+
+    async retryFailedAutopilotSchedule(scheduleUuid: string): Promise<{ resumed_count: number; dispatched: number; schedules: Record<string, unknown>[]; message: string }> {
+        const { data } = await http.post(`/api/autopilot/schedules/${scheduleUuid}/retry-failed`);
         return data;
     },
 

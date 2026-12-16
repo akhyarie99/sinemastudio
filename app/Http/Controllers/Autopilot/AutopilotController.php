@@ -315,6 +315,48 @@ final class AutopilotController extends Controller
 
         return response()->json([
             'schedules' => $this->serializeSchedules($user),
+            'message' => 'Item dilanjutkan dari tahap yang belum lengkap.',
+        ]);
+    }
+
+    public function retryAllFailed(Request $request, ContentSchedule $schedule): JsonResponse
+    {
+        /** @var User $user */
+        $user = $request->user();
+        $this->authorizeScheduleOwner($user, $schedule);
+
+        $failedItems = ContentScheduleItem::query()
+            ->where('schedule_id', $schedule->id)
+            ->where('status', ScheduleItemStatus::Failed)
+            ->orderBy('position')
+            ->get();
+
+        if ($failedItems->isEmpty()) {
+            return response()->json([
+                'message' => 'Tidak ada item gagal pada jadwal ini.',
+            ], 422);
+        }
+
+        foreach ($failedItems as $failed) {
+            $failed->forceFill([
+                'status' => ScheduleItemStatus::Pending,
+                'current_step' => 'Menunggu antrean lanjutan (Smart Resume)...',
+                'error_message' => null,
+                'retry_count' => $failed->retry_count + 1,
+            ])->save();
+        }
+
+        if ($schedule->status !== ScheduleStatus::Active) {
+            $schedule->forceFill(['status' => ScheduleStatus::Active])->save();
+        }
+
+        $dispatched = $this->runner->dispatchDueItems($user->id, true);
+
+        return response()->json([
+            'resumed_count' => $failedItems->count(),
+            'dispatched' => $dispatched,
+            'schedules' => $this->serializeSchedules($user),
+            'message' => "{$failedItems->count()} item yang gagal masuk antrean lanjutan berurutan (aset yang sudah jadi tidak diulang).",
         ]);
     }
 

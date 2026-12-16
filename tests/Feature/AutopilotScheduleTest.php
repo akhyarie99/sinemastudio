@@ -281,3 +281,178 @@ it('flags silent WAV files during QA inspection instead of falsely passing', fun
     expect($qa['passed'])->toBeFalse()
         ->and($qa['score'])->toBe(50);
 });
+
+it('resumes failed video item in-place without regenerating completed VO or shot images via retry-failed', function () {
+    $this->seed(DatabaseSeeder::class);
+
+    $pcm = makeNonSilentPcm(24000);
+    $wav = 'RIFF'.pack('V', 36 + strlen($pcm)).'WAVEfmt '.pack('V', 16).pack('v', 1).pack('v', 1)
+        .pack('V', 24000).pack('V', 48000).pack('v', 2).pack('v', 16).'data'.pack('V', strlen($pcm)).$pcm;
+    $png = makeTinyPngBytes();
+
+    fakeAutopilotProviders($pcm, $png);
+
+    $owner = User::factory()->create(['credit_balance' => 10]);
+    $otherUser = User::factory()->create(['credit_balance' => 10]);
+
+    app(ApiKeyService::class)->store($owner, ApiKeyProvider::Gemini, ['api_key' => 'AIzaResumeGeminiKey01']);
+    app(ApiKeyService::class)->store($owner, ApiKeyProvider::Cloudflare, [
+        'account_id' => 'cf-resume-acc-01',
+        'api_token' => 'cf-resume-token-01',
+    ]);
+
+    $voice = Voice::query()->firstOrFail();
+    $niche = Niche::query()->firstOrFail();
+    $style = VisualStyle::query()->firstOrFail();
+    $assetService = app(App\Services\Studio\AssetService::class);
+
+    $vo1 = $assetService->storeBytes($owner, $wav, App\Enums\AssetKind::Audio, App\Enums\AssetSource::Tts, 'audio/wav', 'wav', null, null, 1000);
+    $vo2 = $assetService->storeBytes($owner, $wav, App\Enums\AssetKind::Audio, App\Enums\AssetSource::Tts, 'audio/wav', 'wav', null, null, 1000);
+
+    $img1 = $assetService->storeBytes($owner, $png, App\Enums\AssetKind::Image, App\Enums\AssetSource::Cloudflare, 'image/png', 'png');
+    $img2 = $assetService->storeBytes($owner, $png, App\Enums\AssetKind::Image, App\Enums\AssetSource::Cloudflare, 'image/png', 'png');
+    $img3 = $assetService->storeBytes($owner, $png, App\Enums\AssetKind::Image, App\Enums\AssetSource::Cloudflare, 'image/png', 'png');
+
+    $project = App\Models\Project::query()->create([
+        'user_id' => $owner->id,
+        'type' => App\Enums\ProjectType::Video,
+        'title' => 'Kisah Malam Penuh Hikmah',
+        'aspect_ratio' => '9:16',
+        'language_code' => 'id',
+        'duration_minutes' => 1.0,
+        'niche_id' => $niche->id,
+        'visual_style_id' => $style->id,
+        'voice_id' => $voice->id,
+        'status' => App\Enums\ProjectStatus::Assets,
+    ]);
+
+    $scene1 = App\Models\Scene::query()->create([
+        'project_id' => $project->id,
+        'position' => 1,
+        'title' => 'Adegan 1',
+        'narration' => str_repeat('Kisah penuh ketenangan jiwa di sepertiga malam. ', 3),
+        'voice_asset_id' => $vo1->id,
+        'voice_duration_ms' => 1000,
+        'voice_status' => 'ready',
+    ]);
+    $scene2 = App\Models\Scene::query()->create([
+        'project_id' => $project->id,
+        'position' => 2,
+        'title' => 'Adegan 2',
+        'narration' => str_repeat('Doa tulus yang menenangkan hati dan pikiran. ', 3),
+        'voice_asset_id' => $vo2->id,
+        'voice_duration_ms' => 1000,
+        'voice_status' => 'ready',
+    ]);
+
+    $shot1 = App\Models\Shot::query()->create([
+        'scene_id' => $scene1->id,
+        'position' => 1,
+        'title' => 'Shot 1',
+        'image_prompt' => 'Quiet night sky with stars',
+        'image_prompt_en' => 'Quiet night sky with stars, cinematic',
+        'image_asset_id' => $img1->id,
+        'image_status' => 'ready',
+    ]);
+    $shot2 = App\Models\Shot::query()->create([
+        'scene_id' => $scene1->id,
+        'position' => 2,
+        'title' => 'Shot 2',
+        'image_prompt' => 'Lantern glowing softly inside wooden house',
+        'image_prompt_en' => 'Lantern glowing softly inside wooden house, cinematic',
+        'image_asset_id' => $img2->id,
+        'image_status' => 'ready',
+    ]);
+    $shot3 = App\Models\Shot::query()->create([
+        'scene_id' => $scene2->id,
+        'position' => 1,
+        'title' => 'Shot 3',
+        'image_prompt' => 'Peaceful prayer rug near window at dawn',
+        'image_prompt_en' => 'Peaceful prayer rug near window at dawn, cinematic',
+        'image_asset_id' => $img3->id,
+        'image_status' => 'ready',
+    ]);
+    $shot4Missing = App\Models\Shot::query()->create([
+        'scene_id' => $scene2->id,
+        'position' => 2,
+        'title' => 'Shot 4',
+        'image_prompt' => 'Warm sunrise light over calm village',
+        'image_prompt_en' => 'Warm sunrise light over calm village, cinematic',
+        'image_asset_id' => null,
+        'image_status' => 'failed',
+        'last_error' => 'Cloudflare exhausted earlier',
+    ]);
+
+    $schedule = ContentSchedule::query()->create([
+        'user_id' => $owner->id,
+        'title' => 'Jadwal Uji Smart Resume',
+        'status' => App\Enums\ScheduleStatus::Active,
+        'window_days' => 2,
+        'auto_render' => false,
+        'use_credit_if_quota_empty' => false,
+        'aspect_ratio' => '9:16',
+        'language_code' => 'id',
+        'timezone' => 'Asia/Jakarta',
+    ]);
+
+    $failedItem = ContentScheduleItem::query()->create([
+        'schedule_id' => $schedule->id,
+        'user_id' => $owner->id,
+        'position' => 1,
+        'scheduled_for' => now('Asia/Jakarta')->subMinute(),
+        'project_type' => App\Enums\ProjectType::Video,
+        'topic' => 'Ketenangan Jiwa di Sepertiga Malam',
+        'duration_minutes' => 1.0,
+        'aspect_ratio' => '9:16',
+        'language_code' => 'id',
+        'niche_id' => $niche->id,
+        'visual_style_id' => $style->id,
+        'voice_id' => $voice->id,
+        'auto_render' => false,
+        'use_credit_if_quota_empty' => false,
+        'project_id' => $project->id,
+        'status' => ScheduleItemStatus::Failed,
+        'current_step' => 'qa_failed',
+        'error_message' => 'Gambar belum lengkap',
+    ]);
+
+    // Cross-user isolation
+    $this->actingAs($otherUser)
+        ->postJson("/api/autopilot/schedules/{$schedule->uuid}/retry-failed")
+        ->assertForbidden();
+
+    $recordedBeforeResume = count(Http::recorded());
+
+    // Resume failed items cleanly via endpoint
+    $this->actingAs($owner)
+        ->postJson("/api/autopilot/schedules/{$schedule->uuid}/retry-failed")
+        ->assertOk()
+        ->assertJsonPath('resumed_count', 1);
+
+    $failedItem->refresh();
+    expect($failedItem->status)->toBe(ScheduleItemStatus::AwaitingReview, (string) $failedItem->error_message)
+        ->and($failedItem->project_id)->toBe($project->id)
+        ->and($failedItem->qa_report['passed'] ?? false)->toBeTrue()
+        ->and($failedItem->qa_report['score'] ?? 0)->toBe(100);
+
+    // Existing VO & first 3 shot images were preserved; only the 4th missing shot generated
+    expect($scene1->fresh()->voice_asset_id)->toBe($vo1->id)
+        ->and($scene2->fresh()->voice_asset_id)->toBe($vo2->id)
+        ->and($shot1->fresh()->image_asset_id)->toBe($img1->id)
+        ->and($shot2->fresh()->image_asset_id)->toBe($img2->id)
+        ->and($shot3->fresh()->image_asset_id)->toBe($img3->id)
+        ->and($shot4Missing->fresh()->image_asset_id)->not->toBeNull()
+        ->and($shot4Missing->fresh()->image_status)->toBe('ready');
+
+    // Verify Gemini script/TTS generateContent was NOT re-called and Cloudflare was called only once for the 1 missing shot
+    $resumeHttpCalls = Http::recorded()->slice($recordedBeforeResume);
+    $geminiContentCalls = $resumeHttpCalls->filter(fn ($pair) => str_contains($pair[0]->url(), ':generateContent'));
+    $cloudflareImageCalls = $resumeHttpCalls->filter(fn ($pair) => str_contains($pair[0]->url(), '/ai/run/'));
+    expect($geminiContentCalls)->toHaveCount(0)
+        ->and($cloudflareImageCalls)->toHaveCount(1);
+
+    // Calling retry-failed again when no failed items remain returns 422
+    $this->actingAs($owner)
+        ->postJson("/api/autopilot/schedules/{$schedule->uuid}/retry-failed")
+        ->assertStatus(422);
+});

@@ -345,8 +345,22 @@ async function handleRetry(itemUuid: string): Promise<void> {
     try {
         const res = await api.retryAutopilotItem(itemUuid);
         schedules.value = res.schedules as unknown as ScheduleDto[];
+        setBanner('ok', res.message || 'Item dilanjutkan dari tahap yang belum lengkap.');
     } catch (err) {
-        setBanner('err', extractApiError(err).message || 'Gagal mengulang item.');
+        setBanner('err', extractApiError(err).message || 'Gagal melanjutkan item.');
+    } finally {
+        busy.value = null;
+    }
+}
+
+async function handleRetryAllFailed(scheduleUuid: string): Promise<void> {
+    busy.value = `retry-failed-${scheduleUuid}`;
+    try {
+        const res = await api.retryFailedAutopilotSchedule(scheduleUuid);
+        schedules.value = res.schedules as unknown as ScheduleDto[];
+        setBanner('ok', res.message);
+    } catch (err) {
+        setBanner('err', extractApiError(err).message || 'Gagal melanjutkan antrean gagal.');
     } finally {
         busy.value = null;
     }
@@ -793,6 +807,15 @@ onBeforeUnmount(() => {
 
                         <div class="flex flex-wrap gap-1.5 text-xs">
                             <button
+                                v-if="sched.items.some((it) => it.status === 'failed')"
+                                type="button"
+                                :disabled="busy === `retry-failed-${sched.uuid}`"
+                                class="rounded-lg bg-emerald-500 px-3 py-1.5 font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                                @click="handleRetryAllFailed(sched.uuid)"
+                            >
+                                ▶ Lanjutkan {{ sched.items.filter((it) => it.status === 'failed').length }} Item Gagal
+                            </button>
+                            <button
                                 type="button"
                                 :disabled="busy === sched.uuid"
                                 class="rounded-lg bg-amber-400 px-3 py-1.5 font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
@@ -984,7 +1007,7 @@ onBeforeUnmount(() => {
                                     class="rounded-lg border border-amber-400/50 px-2.5 py-1 font-semibold text-amber-300 hover:bg-amber-400/10"
                                     @click="handleRetry(item.uuid)"
                                 >
-                                    🔁 Ulangi
+                                    ▶ Lanjutkan Bagian yang Kurang
                                 </button>
 
                                 <button
