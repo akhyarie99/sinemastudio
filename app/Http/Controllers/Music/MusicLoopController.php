@@ -518,7 +518,7 @@ final class MusicLoopController extends Controller
             'target_duration_minutes' => ['required', 'integer', 'min:10', 'max:600'],
             'aspect_ratio' => ['nullable', 'in:16:9,9:16,1:1'],
             'render_profile' => ['required', 'in:compact_720p,sharp_1080p,stream_copy_raw'],
-            'visual_loop_mode' => ['nullable', 'in:boomerang,forward'],
+            'visual_loop_mode' => ['nullable', 'in:static,boomerang,forward,zoom_out,pan_lr,pan_ud,cinematic_float,pulse_glow,random'],
             'ambience' => ['nullable', 'in:none,rain,ocean,fireplace,night'],
             'ambience_volume' => ['nullable', 'integer', 'min:5', 'max:50'],
             'anti_claim' => ['nullable', 'boolean'],

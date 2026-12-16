@@ -515,23 +515,91 @@ final class MusicLoopRenderer
         $out = "{$workDir}/visual_base.mp4";
         $crf = $profile === 'sharp_1080p' ? '25' : '27';
 
+        if ($loopMode === 'random') {
+            $pool = ['boomerang', 'zoom_out', 'pan_lr', 'pan_ud', 'cinematic_float', 'pulse_glow'];
+            $loopMode = $pool[array_rand($pool)];
+        }
+
         if ($isImage) {
-            $vf = sprintf(
-                'scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,zoompan=z=\'1.0+0.07*0.5*(1-cos(2*PI*on/239))\':x=\'iw/2-(iw/zoom/2)\':y=\'ih/2-(ih/zoom/2)\':d=240:s=%dx%d:fps=24,format=yuv420p',
-                $width * 4,
-                $height * 4,
-                $width * 4,
-                $height * 4,
-                $width,
-                $height,
-            );
+            if ($loopMode === 'static') {
+                // Rock-solid locked static frame: ideal when dragged elements sit over lanterns, cups, or fireplaces
+                $vf = sprintf(
+                    'scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,fps=24,format=yuv420p',
+                    $width,
+                    $height,
+                    $width,
+                    $height,
+                );
+                $proc = new Process([
+                    $ffmpeg, '-y', '-loop', '1', '-t', '2', '-i', $localVisual,
+                    '-vf', $vf,
+                    '-t', '2',
+                    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', $crf, '-r', '24', '-g', '48', '-sc_threshold', '0',
+                    '-an', $out,
+                ]);
+            } else {
+                $zoomExpr = match ($loopMode) {
+                    'forward' => '1.0+0.08*(on/239)',
+                    'zoom_out' => '1.08-0.08*(on/239)',
+                    'pan_lr', 'pan_ud' => '1.08',
+                    'cinematic_float' => '1.05+0.03*sin(2*PI*on/239)',
+                    'pulse_glow' => '1.0+0.04*0.5*(1-cos(2*PI*on/239))',
+                    default => '1.0+0.07*0.5*(1-cos(2*PI*on/239))',
+                };
+                $xExpr = match ($loopMode) {
+                    'pan_lr' => '(iw-iw/zoom)*0.5*(1-cos(2*PI*on/239))',
+                    'cinematic_float' => '(iw-iw/zoom)*(0.5+0.42*sin(2*PI*on/239))',
+                    default => 'iw/2-(iw/zoom/2)',
+                };
+                $yExpr = match ($loopMode) {
+                    'pan_ud' => '(ih-ih/zoom)*0.5*(1-cos(2*PI*on/239))',
+                    'cinematic_float' => '(ih-ih/zoom)*(0.5+0.42*cos(2*PI*on/239))',
+                    default => 'ih/2-(ih/zoom/2)',
+                };
+
+                $extraFilter = $loopMode === 'pulse_glow'
+                    ? ',eq=brightness=\'0.035*sin(2*PI*t/10)\':eval=frame'
+                    : '';
+
+                $vf = sprintf(
+                    'scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,zoompan=z=\'%s\':x=\'%s\':y=\'%s\':d=240:s=%dx%d:fps=24%s,format=yuv420p',
+                    $width * 4,
+                    $height * 4,
+                    $width * 4,
+                    $height * 4,
+                    $zoomExpr,
+                    $xExpr,
+                    $yExpr,
+                    $width,
+                    $height,
+                    $extraFilter,
+                );
+                $proc = new Process([
+                    $ffmpeg, '-y', '-i', $localVisual,
+                    '-vf', $vf,
+                    '-t', '10',
+                    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', $crf, '-r', '24', '-g', '48', '-sc_threshold', '0',
+                    '-an', $out,
+                ]);
+            }
+        } elseif ($loopMode === 'static') {
+            $vf = sprintf('fps=24,scale=%d:%d:force_original_aspect_ratio=increase,crop=%d:%d,setsar=1,format=yuv420p', $width, $height, $width, $height);
             $proc = new Process([
                 $ffmpeg, '-y', '-i', $localVisual,
                 '-vf', $vf,
-                '-t', '10',
-                '-c:v', 'libx264', '-preset', 'veryfast', '-crf', $crf, '-r', '24', '-g', '48', '-sc_threshold', '0',
-                '-an', $out,
+                '-frames:v', '1',
+                '-f', 'image2', '-vcodec', 'png', "{$workDir}/still_frame.png",
             ]);
+            $proc->setTimeout(60);
+            $proc->run();
+            if ($proc->isSuccessful() && is_file("{$workDir}/still_frame.png")) {
+                $proc = new Process([
+                    $ffmpeg, '-y', '-loop', '1', '-t', '2', '-i', "{$workDir}/still_frame.png",
+                    '-t', '2', '-vf', 'fps=24,format=yuv420p',
+                    '-c:v', 'libx264', '-preset', 'veryfast', '-crf', $crf, '-r', '24', '-g', '48', '-sc_threshold', '0',
+                    '-an', $out,
+                ]);
+            }
         } elseif ($loopMode === 'boomerang') {
             $srcDur = $this->probeDurationSeconds($ffmpeg, $localVisual, 6.0);
             $clipDur = min(10.0, max(2.0, $srcDur));

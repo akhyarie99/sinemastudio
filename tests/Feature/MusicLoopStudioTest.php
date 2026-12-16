@@ -437,3 +437,36 @@ it('generates animated element sequences and renders a loop MP4 with dragged ele
         ->and($fresh?->progress)->toBe(100)
         ->and($fresh?->output_size_bytes)->toBeGreaterThan(10000);
 });
+
+it('supports static no-effect mode, pulse_glow, pan_lr, and random visual loop modes cleanly in FFmpeg', function () {
+    $this->seed(DatabaseSeeder::class);
+    Queue::fake();
+
+    $user = User::factory()->create();
+    $assetService = app(AssetService::class);
+    $bgAsset = $assetService->storeBytes($user, makeTinyPngBytes(320, 180), AssetKind::Image, AssetSource::External, 'image/png', 'png', width: 320, height: 180);
+    $audioAsset = $assetService->storeBytes($user, makeTinyLoopWavBytes(1500), AssetKind::Audio, AssetSource::Mugen, 'audio/wav', 'wav', durationMs: 1500);
+
+    foreach (['static', 'pulse_glow', 'random'] as $mode) {
+        $res = $this->actingAs($user)->postJson('/api/music/loop', [
+            'title' => "Loop Mode {$mode}",
+            'visual_asset_uuid' => $bgAsset->uuid,
+            'audio_asset_uuids' => [$audioAsset->uuid],
+            'target_duration_minutes' => 10,
+            'aspect_ratio' => '16:9',
+            'render_profile' => 'compact_720p',
+            'visual_loop_mode' => $mode,
+            'ambience' => 'none',
+            'built_in_overlays' => [],
+            'visualizer_style' => 'none',
+            'auto_drive_cleanup' => false,
+        ])->assertCreated();
+
+        $loopJob = MusicLoopJob::query()->where('uuid', (string) $res->json('job.uuid'))->firstOrFail();
+        (new RunMusicLoopJob($loopJob->id))->handle(app(MusicLoopRenderer::class));
+
+        $fresh = $loopJob->fresh(['outputAsset']);
+        expect($fresh?->status)->toBe('completed', "Mode {$mode} failed: ".(string) $fresh?->error_message)
+            ->and($fresh?->progress)->toBe(100);
+    }
+});

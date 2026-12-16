@@ -137,7 +137,19 @@ const selectedAudioUuids = ref<string[]>([]);
 const targetMinutes = ref<number>(300);
 const aspectRatio = ref<'16:9' | '9:16' | '1:1'>('16:9');
 const renderProfile = ref<'compact_720p' | 'sharp_1080p' | 'stream_copy_raw'>('compact_720p');
-const visualLoopMode = ref<'boomerang' | 'forward'>('boomerang');
+type VisualLoopModeType = 'static' | 'boomerang' | 'forward' | 'zoom_out' | 'pan_lr' | 'pan_ud' | 'cinematic_float' | 'pulse_glow' | 'random';
+const visualLoopMode = ref<VisualLoopModeType>('boomerang');
+const visualLoopModes: Array<{ value: VisualLoopModeType; label: string; short: string }> = [
+    { value: 'static', label: '🖼️ Statis Tanpa Efek (Diam 100%)', short: '🖼️ Statis' },
+    { value: 'boomerang', label: '🔄 Boomerang Mulus (Zoom In-Out)', short: '🔄 Boomerang' },
+    { value: 'forward', label: '⏩ Zoom Masuk Pelan (Push In)', short: '⏩ Zoom In' },
+    { value: 'zoom_out', label: '⏪ Zoom Mundur Pelan (Pull Out)', short: '⏪ Zoom Out' },
+    { value: 'pan_lr', label: '↔️ Geser Kiri ↔ Kanan Mulus', short: '↔️ Pan L-R' },
+    { value: 'pan_ud', label: '↕️ Gerak Atas ↔ Bawah Mulus', short: '↕️ Pan U-D' },
+    { value: 'cinematic_float', label: '🌊 Melayang Sinematik (Float)', short: '🌊 Float' },
+    { value: 'pulse_glow', label: '💫 Napas Cahaya Lembut (Pulse)', short: '💫 Pulse Glow' },
+    { value: 'random', label: '🎲 Acak Variasi Otomatis', short: '🎲 Acak Gerak' },
+];
 const ambience = ref<'none' | 'rain' | 'ocean' | 'fireplace' | 'night'>('rain');
 const ambienceVolume = ref<number>(18);
 const antiClaim = ref<boolean>(false);
@@ -1056,6 +1068,67 @@ function findOverlayAsset(uuid: string | null): OverlayOption | null {
     return overlays.value.find((o) => o.uuid === uuid) || null;
 }
 
+const currentLoopModeShort = computed(() => visualLoopModes.find((m) => m.value === visualLoopMode.value)?.short || '🔄 Boomerang');
+
+const previewImageAnimationClass = computed(() => {
+    switch (visualLoopMode.value) {
+        case 'static':
+            return '';
+        case 'forward':
+            return 'loop-preview-kenburns';
+        case 'zoom_out':
+            return 'loop-preview-zoom-out';
+        case 'pan_lr':
+            return 'loop-preview-pan-lr';
+        case 'pan_ud':
+            return 'loop-preview-pan-ud';
+        case 'cinematic_float':
+            return 'loop-preview-float';
+        case 'pulse_glow':
+            return 'loop-preview-pulse-glow';
+        case 'random':
+            return 'loop-preview-float';
+        case 'boomerang':
+        default:
+            return 'loop-preview-kenburns-boomerang';
+    }
+});
+
+function randomizeVisualAndEffects(): void {
+    const motions: VisualLoopModeType[] = ['boomerang', 'forward', 'zoom_out', 'pan_lr', 'pan_ud', 'cinematic_float', 'pulse_glow'];
+    const otherMotions = motions.filter((m) => m !== visualLoopMode.value);
+    visualLoopMode.value = otherMotions[Math.floor(Math.random() * otherMotions.length)];
+
+    const musicPool = visuals.value.filter((v) => (v.category ?? 'music') !== 'story');
+    if (musicPool.length > 1) {
+        const candidates = musicPool.filter((v) => v.uuid !== selectedVisualUuid.value);
+        selectedVisualUuid.value = candidates[Math.floor(Math.random() * candidates.length)].uuid;
+    }
+
+    const particlePool = ['rain', 'smoke', 'clouds', 'stars', 'fireflies'];
+    const useParticle = Math.random() > 0.25;
+    if (useParticle) {
+        const p1 = particlePool[Math.floor(Math.random() * particlePool.length)];
+        builtInOverlays.value = [p1];
+    } else {
+        builtInOverlays.value = [];
+    }
+
+    const visPool: Array<'none' | 'bars' | 'wave' | 'cline'> = ['none', 'bars', 'cline', 'wave'];
+    visualizerStyle.value = visPool[Math.floor(Math.random() * visPool.length)];
+
+    noticeMsg.value = `🎲 Kombinasi acak disiapkan: Gerak "${currentLoopModeShort.value}"${builtInOverlays.value.length ? ` + Overlay ${builtInOverlays.value.join(', ')}` : ' (tanpa partikel)'}.`;
+}
+
+function applyPureStaticMode(): void {
+    visualLoopMode.value = 'static';
+    builtInOverlays.value = [];
+    visualizerStyle.value = 'none';
+    ambience.value = 'none';
+    customOverlayUuid.value = '';
+    noticeMsg.value = '🖼️ Mode Statis Tanpa Efek aktif: gambar terkunci diam sempurna (tanpa zoom, partikel, atau visualizer).';
+}
+
 // Drag & drop state for Element Layers directly on Live Preview
 let draggingElementId: string | null = null;
 
@@ -1382,18 +1455,33 @@ onBeforeUnmount(() => {
                         :src="selectedVisual.url"
                         class="h-14 w-24 rounded border border-slate-700 object-cover"
                     />
-                    <div class="flex-1 space-y-1 text-[11px]">
+                    <div class="flex-1 space-y-1.5 text-[11px]">
                         <p class="font-semibold text-slate-200">{{ selectedVisual.name }}</p>
-                        <div class="flex flex-wrap gap-2">
+                        <div class="flex flex-wrap items-center gap-1.5">
                             <select v-model="visualLoopMode" class="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-200">
-                                <option value="boomerang">🔄 Boomerang Mulus (Maju-Mundur)</option>
-                                <option value="forward">⏩ Loop Lurus</option>
+                                <option v-for="m in visualLoopModes" :key="m.value" :value="m.value">{{ m.label }}</option>
                             </select>
                             <select v-model="aspectRatio" class="rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-200">
                                 <option value="16:9">16:9 YouTube</option>
                                 <option value="9:16">9:16 Reels/Shorts</option>
                                 <option value="1:1">1:1 Square</option>
                             </select>
+                            <button
+                                type="button"
+                                title="Acak variasi gerak kamera, gambar & overlay"
+                                class="rounded border border-purple-500/40 bg-purple-500/15 px-2 py-1 text-[10px] font-bold text-purple-200 hover:bg-purple-500/25"
+                                @click="randomizeVisualAndEffects"
+                            >
+                                🎲 Acak Variasi
+                            </button>
+                            <button
+                                type="button"
+                                title="Diam penuh tanpa zoom & tanpa efek overlay"
+                                class="rounded border border-slate-600 bg-slate-800 px-2 py-1 text-[10px] font-bold text-slate-200 hover:border-amber-400"
+                                @click="applyPureStaticMode"
+                            >
+                                🖼️ Statis Tanpa Efek
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -1792,7 +1880,7 @@ onBeforeUnmount(() => {
                                 :src="selectedVisual.url"
                                 :alt="selectedVisual.name"
                                 class="h-full w-full object-cover"
-                                :class="visualLoopMode === 'boomerang' ? 'loop-preview-kenburns-boomerang' : 'loop-preview-kenburns'"
+                                :class="previewImageAnimationClass"
                             />
                         </template>
                         <div v-else class="flex h-full w-full items-center justify-center p-6 text-center text-[11px] text-slate-500">
@@ -1919,7 +2007,7 @@ onBeforeUnmount(() => {
                         <!-- Top-left preview status badge -->
                         <div class="pointer-events-none absolute left-2 top-2 flex flex-wrap items-center gap-1">
                             <span class="rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-semibold text-slate-200 backdrop-blur-sm">
-                                {{ visualLoopMode === 'boomerang' ? '🔄 Boomerang' : '⏩ Loop Lurus' }}
+                                {{ currentLoopModeShort }}
                             </span>
                             <span
                                 v-if="visualizerStyle !== 'none'"
@@ -2174,10 +2262,67 @@ onBeforeUnmount(() => {
         transform: scale(1.06) translate3d(-0.8%, -0.4%, 0);
     }
 }
+@keyframes zoomOutSmooth {
+    0% {
+        transform: scale(1.08) translate3d(0, 0, 0);
+    }
+    100% {
+        transform: scale(1) translate3d(0, 0, 0);
+    }
+}
+@keyframes panLeftRight {
+    0%, 100% {
+        transform: scale(1.08) translate3d(-2%, 0, 0);
+    }
+    50% {
+        transform: scale(1.08) translate3d(2%, 0, 0);
+    }
+}
+@keyframes panUpDown {
+    0%, 100% {
+        transform: scale(1.08) translate3d(0, -2%, 0);
+    }
+    50% {
+        transform: scale(1.08) translate3d(0, 2%, 0);
+    }
+}
+@keyframes cinematicFloat {
+    0%, 100% {
+        transform: scale(1.05) translate3d(-1.4%, -1%, 0);
+    }
+    50% {
+        transform: scale(1.08) translate3d(1.4%, 1%, 0);
+    }
+}
+@keyframes pulseGlowSoft {
+    0%, 100% {
+        transform: scale(1);
+        filter: brightness(0.96);
+    }
+    50% {
+        transform: scale(1.04);
+        filter: brightness(1.07);
+    }
+}
 .loop-preview-kenburns {
     animation: kenBurnsLinear 12s ease-in-out infinite;
 }
 .loop-preview-kenburns-boomerang {
     animation: kenBurnsBoomerang 12s ease-in-out infinite;
+}
+.loop-preview-zoom-out {
+    animation: zoomOutSmooth 12s ease-in-out infinite;
+}
+.loop-preview-pan-lr {
+    animation: panLeftRight 14s ease-in-out infinite;
+}
+.loop-preview-pan-ud {
+    animation: panUpDown 14s ease-in-out infinite;
+}
+.loop-preview-float {
+    animation: cinematicFloat 14s ease-in-out infinite;
+}
+.loop-preview-pulse-glow {
+    animation: pulseGlowSoft 10s ease-in-out infinite;
 }
 </style>
