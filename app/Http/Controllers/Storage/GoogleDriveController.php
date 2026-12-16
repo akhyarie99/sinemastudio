@@ -93,7 +93,7 @@ final class GoogleDriveController extends Controller
                 'token_expires_at' => $accessToken !== '' ? now()->addSeconds(max(60, (int) ($googleUser->expiresIn ?? 3600))) : null,
                 'folder_id' => $accountChanged ? null : $existing?->folder_id,
                 'auto_backup' => true,
-                'retention_days' => $existing !== null ? $existing->retention_days : (int) config('studio.storage.drive_retention_days', 60),
+                'retention_days' => $existing !== null ? $existing->retention_days : (int) config('studio.storage.drive_retention_days', 7),
                 'last_error' => null,
             ],
         );

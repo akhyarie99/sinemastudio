@@ -333,7 +333,19 @@ async function handleRestoreProjectArchive(assetUuid: string): Promise<void> {
                         </span>
                     </div>
                     <p class="mt-1 text-slate-400">
-                        File video/VO baru dicadangkan ke Drive pribadi Anda. Setelah melewati masa retensi yang dipilih (0 hari – 3 bulan) &amp; terverifikasi aman di Drive, berkas lokal VPS dibersihkan otomatis dan tombol unduh diarahkan ke Google Drive.
+                        File video/VO/musik baru otomatis dicadangkan ke Google Drive pribadi Anda. Demi menjaga kapasitas disk VPS tetap aman, salinan lokal yang sudah terverifikasi di Drive otomatis dibersihkan setelah melewati masa retensi (bawaan <strong>7 hari</strong>) dan tombol unduh tetap terhubung ke Google Drive.
+                    </p>
+                    <p
+                        v-if="!driveConn || storagePct >= 70"
+                        class="mt-2 rounded-lg border px-2.5 py-1.5 text-[11px]"
+                        :class="!driveConn ? 'border-amber-500/40 bg-amber-500/10 text-amber-200' : 'border-rose-500/40 bg-rose-500/10 text-rose-200'"
+                    >
+                        <template v-if="!driveConn">
+                            ⚠️ <strong>Perhatian:</strong> Google Drive belum terhubung. Segera hubungkan agar file Anda ter-arsip aman di Drive dan disk server VPS tidak penuh.
+                        </template>
+                        <template v-else>
+                            ⚠️ <strong>Pemakaian disk VPS {{ storagePct }}% ({{ storageMb }} MB / {{ limitGb }} GB):</strong> Klik <strong>☁️ Backup Sekarang</strong> lalu <strong>🧹 Bersihkan File Lama</strong> untuk membebaskan ruang VPS segera.
+                        </template>
                     </p>
                     <p v-if="drive_stats" class="mt-1 text-[11px] text-slate-500">
                         Tersimpan di Drive: {{ drive_stats.backed_up_count }} aset · Diarsipkan dari VPS: {{ drive_stats.archived_count }} aset
@@ -409,7 +421,7 @@ async function handleRestoreProjectArchive(assetUuid: string): Promise<void> {
                     >
                         <option :value="0">Segera hapus setelah ter-backup (0 hari — Hemat VPS)</option>
                         <option :value="1">1 hari (24 jam)</option>
-                        <option :value="7">7 hari (1 minggu)</option>
+                        <option :value="7">7 hari (1 minggu — Rekomendasi Aman VPS)</option>
                         <option :value="30">30 hari (1 bulan)</option>
                         <option :value="60">60 hari (2 bulan)</option>
                         <option :value="90">90 hari (3 bulan)</option>

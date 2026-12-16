@@ -25,8 +25,17 @@ const showTopupModal = ref(false);
 const showHelpModal = ref(false);
 const showExtensionModal = ref(false);
 const showMobileMenu = ref(false);
+const dismissStorageNotice = ref(false);
 
 const currentPath = computed(() => (page.url || '').split('?')[0]);
+const storageInfo = computed(() => authStore.user?.storage_info ?? null);
+const showStorageWarning = computed(() => {
+    const info = storageInfo.value;
+    if (!info) return false;
+    if (info.pct >= 85) return true;
+    if (dismissStorageNotice.value) return false;
+    return !info.drive_connected || info.pct >= 70;
+});
 
 watch(currentPath, () => {
     showMobileMenu.value = false;
@@ -293,6 +302,64 @@ defineExpose({
         </header>
 
         <main class="mx-auto max-w-7xl px-4 pt-4 pb-24 md:pt-6">
+            <!-- VPS Disk & 7-Day Retention Safety Notice -->
+            <div
+                v-if="showStorageWarning && storageInfo"
+                class="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs"
+                :class="
+                    storageInfo.pct >= 85
+                        ? 'border-rose-500/45 bg-rose-950/35 text-rose-200'
+                        : 'border-amber-500/40 bg-amber-950/25 text-amber-200'
+                "
+            >
+                <div class="flex-1 space-y-0.5">
+                    <p class="font-bold">
+                        <template v-if="storageInfo.pct >= 85">
+                            🚨 Kapasitas Penyimpanan VPS Hampir Penuh ({{ storageInfo.used_mb }} MB / {{ storageInfo.max_gb }} GB · {{ storageInfo.pct }}%)
+                        </template>
+                        <template v-else-if="!storageInfo.drive_connected">
+                            ⚠️ Wajib Hubungkan Google Drive — Retensi File VPS Hanya 7 Hari!
+                        </template>
+                        <template v-else>
+                            ⏳ Peringatan Disk VPS ({{ storageInfo.pct }}% Terpakai · {{ storageInfo.used_mb }} MB)
+                        </template>
+                    </p>
+                    <p class="text-[11px] opacity-90">
+                        <template v-if="!storageInfo.drive_connected">
+                            Demi menjaga disk server tetap aman, segera hubungkan <strong>Google Drive</strong> agar semua audio, gambar &amp; video MP4 otomatis di-backup (salinan lokal VPS otomatis dibersihkan tiap <strong>7 hari</strong>).
+                        </template>
+                        <template v-else>
+                            Salinan file lokal yang sudah aman di Google Drive ({{ storageInfo.drive_email }}) otomatis dibersihkan setelah <strong>{{ storageInfo.retention_days }} hari</strong>, atau Anda dapat membersihkan lebih cepat di menu Proyek.
+                        </template>
+                    </p>
+                </div>
+                <div class="flex items-center gap-2">
+                    <a
+                        v-if="!storageInfo.drive_connected && storageInfo.drive_oauth_ready"
+                        href="/auth/google-drive/redirect"
+                        class="rounded-lg bg-amber-400 px-3 py-1.5 text-[11px] font-bold text-slate-950 hover:bg-amber-300"
+                    >
+                        ☁️ Hubungkan Drive
+                    </a>
+                    <Link
+                        v-else
+                        href="/projects"
+                        class="rounded-lg border border-amber-400/50 bg-amber-400/15 px-3 py-1.5 text-[11px] font-bold text-amber-200 hover:bg-amber-400/25"
+                    >
+                        Kelola Arsip
+                    </Link>
+                    <button
+                        v-if="storageInfo.pct < 85"
+                        type="button"
+                        class="rounded-lg px-2 py-1 text-[11px] opacity-70 hover:opacity-100"
+                        title="Tutup sementara"
+                        @click="dismissStorageNotice = true"
+                    >
+                        ✕
+                    </button>
+                </div>
+            </div>
+
             <slot
                 :open-key-modal="openKeyModal"
                 :open-topup="() => (showTopupModal = true)"

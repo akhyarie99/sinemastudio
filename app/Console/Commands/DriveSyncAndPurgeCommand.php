@@ -22,7 +22,7 @@ final class DriveSyncAndPurgeCommand extends Command
 
         foreach ($connections as $conn) {
             if ($conn->user instanceof User) {
-                $res = $archiveService->backupUserAssets($conn->user, 50);
+                $res = $archiveService->backupUserAssets($conn->user, 200);
                 $uploadedTotal += $res['uploaded'];
             }
         }

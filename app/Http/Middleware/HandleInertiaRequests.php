@@ -38,6 +38,14 @@ class HandleInertiaRequests extends Middleware
             ? Announcement::query()->where('is_active', true)->orderByDesc('version')->first()
             : null;
 
+        $driveConn = $user instanceof User
+            ? $user->driveConnection()->first()
+            : null;
+        $maxStorageBytes = $user instanceof User && $user->isAdmin()
+            ? max((int) config('studio.storage.max_bytes_per_user', 2 * 1024 * 1024 * 1024), 50 * 1024 * 1024 * 1024)
+            : (int) config('studio.storage.max_bytes_per_user', 2 * 1024 * 1024 * 1024);
+        $usedStorageBytes = $user instanceof User ? (int) $user->storage_used_bytes : 0;
+
         return [
             ...parent::share($request),
             'auth' => [
@@ -52,6 +60,17 @@ class HandleInertiaRequests extends Middleware
                     'locale' => $user->locale,
                     'key_counts' => $keyCounts,
                     'project_count' => $user->projects()->count(),
+                    'storage_info' => [
+                        'used_mb' => round($usedStorageBytes / (1024 * 1024), 1),
+                        'max_gb' => round($maxStorageBytes / (1024 * 1024 * 1024), 1),
+                        'pct' => $maxStorageBytes > 0 ? min(100, (int) round(($usedStorageBytes / $maxStorageBytes) * 100)) : 0,
+                        'drive_connected' => $driveConn !== null,
+                        'drive_email' => $driveConn?->drive_email,
+                        'retention_days' => $driveConn !== null
+                            ? (int) $driveConn->retention_days
+                            : (int) config('studio.storage.drive_retention_days', 7),
+                        'drive_oauth_ready' => ! empty(config('services.google.client_id')),
+                    ],
                     'preferences' => [
                         'dismissed_announcement_version' => $preferences !== null ? $preferences->dismissed_announcement_version : 0,
                         'hide_quickguide' => $preferences !== null ? $preferences->hide_quickguide : false,

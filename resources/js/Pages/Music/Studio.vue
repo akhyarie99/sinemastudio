@@ -120,7 +120,7 @@ const driveInfo = ref(
         connected: false,
         google_email: null,
         auto_backup: false,
-        retention_days: 60,
+        retention_days: 7,
         backed_up_count: 0,
         pending_backup_count: 0,
     },
@@ -660,11 +660,10 @@ onBeforeUnmount(() => {
                 <p class="text-[11px] text-slate-300">
                     Server MuGen menghapus file setelah <strong>48 jam</strong>, namun Studio Produksi <strong>otomatis mengunduh &amp; mengamankan MP3 di lokal</strong>.
                     <template v-if="driveInfo.connected">
-                        {{ driveInfo.auto_backup ? 'Auto-backup ke Drive aktif' : 'Backup manual aktif' }} • retensi lokal {{ driveInfo.retention_days }} hari
-                        (<strong>{{ driveInfo.backed_up_count }}</strong> aman di Drive).
+                        {{ driveInfo.auto_backup ? 'Auto-backup ke Drive aktif' : 'Backup manual aktif' }} • <strong>retensi lokal VPS {{ driveInfo.retention_days }} hari</strong> setelah masuk Drive (<strong>{{ driveInfo.backed_up_count }}</strong> aman di Drive agar disk server tetap ringan).
                     </template>
                     <template v-else>
-                        Hubungkan Google Drive agar semua MP3 &amp; Album MP4 otomatis dibackup ke Drive pribadi Anda dan disk VPS tetap ringan.
+                        <strong>⚠️ Peringatan Disk VPS (Retensi 7 Hari):</strong> Hubungkan Google Drive agar semua MP3, gambar &amp; Album MP4 otomatis dibackup ke Drive pribadi Anda sehingga file aman &amp; disk VPS tidak penuh.
                     </template>
                 </p>
             </div>

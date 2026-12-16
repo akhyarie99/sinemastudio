@@ -123,7 +123,7 @@ final class DriveArchiveService
         foreach ($connQuery->get() as $conn) {
             $rawRetention = $overrideRetentionDays ?? ($conn->retention_days !== null
                 ? (int) $conn->retention_days
-                : (int) config('studio.storage.drive_retention_days', 60));
+                : (int) config('studio.storage.drive_retention_days', 7));
             $retentionDays = max(0, $rawRetention);
             $cutoff = $retentionDays === 0 ? now()->addSecond() : now()->subDays($retentionDays);
 

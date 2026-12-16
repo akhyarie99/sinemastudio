@@ -15,6 +15,15 @@ export interface AuthUser {
         max: number;
     };
     project_count: number;
+    storage_info?: {
+        used_mb: number;
+        max_gb: number;
+        pct: number;
+        drive_connected: boolean;
+        drive_email: string | null;
+        retention_days: number;
+        drive_oauth_ready: boolean;
+    };
     preferences: {
         dismissed_announcement_version: number;
         hide_quickguide: boolean;

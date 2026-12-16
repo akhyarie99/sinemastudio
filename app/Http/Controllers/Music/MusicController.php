@@ -97,9 +97,9 @@ final class MusicController extends Controller
             'drive_status' => [
                 'oauth_configured' => ! empty(config('services.google.client_id')),
                 'connected' => $conn !== null,
-                'google_email' => $conn?->google_email,
+                'google_email' => $conn?->drive_email,
                 'auto_backup' => $conn ? (bool) $conn->auto_backup : false,
-                'retention_days' => $conn ? (int) $conn->retention_days : 60,
+                'retention_days' => $conn ? (int) $conn->retention_days : (int) config('studio.storage.drive_retention_days', 7),
                 'backed_up_count' => $mugenBackedUpCount,
                 'pending_backup_count' => $mugenPendingBackupCount,
             ],
