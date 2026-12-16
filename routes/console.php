@@ -9,5 +9,5 @@ Schedule::command('projects:purge-deleted')->dailyAt('02:00')->timezone((string)
 Schedule::command('provider:balance')->everyFifteenMinutes();
 Schedule::command('autopilot:tick')->everyFiveMinutes();
 Schedule::command('drive:sync-archive')->dailyAt('03:00')->timezone((string) config('studio.timezone', 'Asia/Jakarta'));
-Schedule::command('mugen:dispatch')->everyMinute();
-Schedule::command('youtube:dispatch')->everyTwoMinutes();
+Schedule::command('mugen:dispatch')->everyMinute()->withoutOverlapping(4);
+Schedule::command('youtube:dispatch')->everyTwoMinutes()->withoutOverlapping(4);
