@@ -281,6 +281,71 @@ it('returns human-readable visual asset labels instead of cryptic UUID filenames
     $foundStandalone = $visuals->firstWhere('uuid', $standaloneAsset->uuid);
 
     expect($foundShot['name'] ?? '')->toBe('Senja di Tepi Danau — Dermaga Kayu')
+        ->and($foundShot['category'] ?? '')->toBe('story')
         ->and($foundStandalone['name'] ?? '')->toStartWith("Gambar Studio #{$standaloneAsset->id}")
+        ->and($foundStandalone['category'] ?? '')->toBe('music')
         ->and($foundStandalone['name'] ?? '')->not->toContain($standaloneAsset->uuid);
+
+    // Music visuals are ordered before story visuals so narrative portraits aren't selected first
+    expect($visuals->first()['category'] ?? '')->toBe('music');
+});
+
+it('creates instant atmosphere preset visuals without API keys and music-matched AI visuals without portraits', function () {
+    $this->seed(DatabaseSeeder::class);
+
+    $user = User::factory()->create();
+
+    // 1) Instant procedural atmosphere presets (0 API keys needed!)
+    $presetRes = $this->actingAs($user)
+        ->postJson('/api/music/loop/preset-visual', [
+            'preset' => 'sunset_lake',
+            'aspect_ratio' => '16:9',
+        ])
+        ->assertCreated()
+        ->assertJsonPath('asset.kind', 'image')
+        ->assertJsonPath('asset.category', 'music')
+        ->assertJsonPath('asset.width', 1280)
+        ->assertJsonPath('asset.height', 720);
+
+    $retroRes = $this->actingAs($user)
+        ->postJson('/api/music/loop/preset-visual', [
+            'preset' => 'retro_synth',
+            'aspect_ratio' => '9:16',
+        ])
+        ->assertCreated()
+        ->assertJsonPath('asset.width', 720)
+        ->assertJsonPath('asset.height', 1280);
+
+    expect($presetRes->json('asset.uuid'))->not->toBeEmpty()
+        ->and($retroRes->json('asset.uuid'))->not->toBeEmpty();
+
+    // 2) AI Scenery visual matched to track title + style (strictly no human faces/portraits)
+    $png = makeTinyPngBytes(256, 144);
+    Illuminate\Support\Facades\Http::fake([
+        'https://api.cloudflare.com/*' => Illuminate\Support\Facades\Http::response([
+            'success' => true,
+            'result' => ['image' => base64_encode($png)],
+        ], 200),
+    ]);
+
+    app(App\Services\Keys\ApiKeyService::class)->store($user, App\Enums\ApiKeyProvider::Cloudflare, [
+        'account_id' => 'cf-loop-vis-01',
+        'api_token' => 'cf-loop-token-01',
+    ]);
+
+    $aiRes = $this->actingAs($user)
+        ->postJson('/api/music/loop/generate-visual', [
+            'style' => 'nature',
+            'aspect_ratio' => '16:9',
+            'music_title' => 'Dusk at Tides Edge (Varian 2)',
+            'music_styles' => 'Ambient Relaxation',
+            'ambience' => 'ocean',
+        ])
+        ->assertCreated()
+        ->assertJsonPath('asset.category', 'music');
+
+    $promptUsed = (string) $aiRes->json('prompt_used');
+    expect($promptUsed)->toContain('no people')
+        ->and($promptUsed)->toContain('no human faces')
+        ->and($promptUsed)->toContain('ocean');
 });

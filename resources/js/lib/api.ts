@@ -1013,13 +1013,36 @@ export const api = {
     async listMusicLoops(): Promise<{
         jobs: Array<Record<string, unknown>>;
         library: {
-            visuals: Array<{ uuid: string; kind: string; mime: string; name: string; duration_ms: number | null; url: string }>;
+            visuals: Array<{ uuid: string; kind: string; mime: string; name: string; category?: string; duration_ms: number | null; url: string }>;
             audios: Array<{ asset_uuid: string; title: string; styles: string | null; duration_seconds: number | null; source: string; url: string }>;
             album_presets: Array<{ uuid: string; title: string; track_count: number; audio_asset_uuids: string[]; suggested_visual_uuid: string | null }>;
             overlays: Array<{ uuid: string; kind: string; mime: string; name: string; url: string }>;
+            atmosphere_presets?: Array<{ id: string; label: string; description: string }>;
         };
     }> {
         const { data } = await http.get('/api/music/loop');
+        return data;
+    },
+
+    async createMusicLoopPresetVisual(
+        preset: string,
+        aspectRatio: '16:9' | '9:16' | '1:1' = '16:9',
+    ): Promise<{ asset: { uuid: string; kind: string; mime: string; name: string; category?: string; duration_ms: number | null; url: string }; message: string }> {
+        const { data } = await http.post('/api/music/loop/preset-visual', {
+            preset,
+            aspect_ratio: aspectRatio,
+        });
+        return data;
+    },
+
+    async generateMusicLoopAiVisual(payload: {
+        style: 'auto' | 'nature' | 'gradient' | 'retro_lofi';
+        aspect_ratio: '16:9' | '9:16' | '1:1';
+        music_title?: string;
+        music_styles?: string;
+        ambience?: string;
+    }): Promise<{ asset: { uuid: string; kind: string; mime: string; name: string; category?: string; duration_ms: number | null; url: string }; prompt_used: string; message: string }> {
+        const { data } = await http.post('/api/music/loop/generate-visual', payload);
         return data;
     },
 

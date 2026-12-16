@@ -420,6 +420,10 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
         // Looping Relaksasi 1–10 Jam (Stream-Copy + Overlay + Visualizer + Drive Offload)
         Route::get('/music/loop', [MusicLoopController::class, 'index'])->name('api.music.loop.index');
         Route::post('/music/loop/upload', [MusicLoopController::class, 'uploadAsset'])->name('api.music.loop.upload');
+        Route::post('/music/loop/preset-visual', [MusicLoopController::class, 'createPresetVisual'])->name('api.music.loop.preset_visual');
+        Route::post('/music/loop/generate-visual', [MusicLoopController::class, 'generateAiVisual'])
+            ->middleware('throttle:generate')
+            ->name('api.music.loop.generate_visual');
         Route::post('/music/loop', [MusicLoopController::class, 'store'])->name('api.music.loop.store');
         Route::post('/music/loop/from-video', [MusicLoopController::class, 'storeFromVideo'])->name('api.music.loop.from_video');
         Route::get('/music/loop/{loopJob}', [MusicLoopController::class, 'show'])->name('api.music.loop.show');

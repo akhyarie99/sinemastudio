@@ -26,8 +26,15 @@ interface VisualOption {
     kind: string;
     mime: string;
     name: string;
+    category?: string;
     duration_ms: number | null;
     url: string;
+}
+
+interface AtmospherePresetOption {
+    id: string;
+    label: string;
+    description: string;
 }
 
 interface AudioOption {
@@ -71,6 +78,18 @@ const visuals = ref<VisualOption[]>([]);
 const audios = ref<AudioOption[]>([]);
 const albumPresets = ref<AlbumPresetOption[]>([]);
 const overlays = ref<OverlayOption[]>([]);
+const atmospherePresets = ref<AtmospherePresetOption[]>([
+    { id: 'sunset_lake', label: '🌅 Gradien Senja & Danau', description: 'Langit senja hangat keemasan dengan pantulan air danau tenang' },
+    { id: 'aurora_night', label: '🌌 Aurora Malam Tenang', description: 'Langit malam indigo dengan pendar aurora hijau-ungu dan pegunungan' },
+    { id: 'ocean_moon', label: '🌊 Laut Malam & Bulan', description: 'Ombak laut malam biru dalam dengan cahaya bulan yang lembut' },
+    { id: 'retro_synth', label: '🌆 Retro Sunset / Lo-Fi', description: 'Atmosfer matahari retro ungu-amber bergaya animasi lo-fi senja' },
+    { id: 'misty_forest', label: '🌲 Kabut Hutan Pagi', description: 'Siluet pegunungan berkabut dengan nuansa hijau pagi yang sejuk' },
+    { id: 'warm_amber', label: '🕯️ Bokeh Hangat Lo-Fi', description: 'Gradien ruang malam hangat dengan bokeh cahaya keemasan lembut' },
+]);
+const visualCategoryFilter = ref<'music' | 'all'>('music');
+const generatingPresetId = ref<string | null>(null);
+const aiVisualStyle = ref<'auto' | 'nature' | 'gradient' | 'retro_lofi'>('auto');
+const generatingAiVisual = ref<boolean>(false);
 const ytChannels = ref<Array<{ uuid: string; channel_title: string; category_tag: string }>>([]);
 const selectedYtChannelUuid = ref<string>('');
 const uploadingYtUuid = ref<string | null>(null);
@@ -125,6 +144,11 @@ const durationPresets = [
 ];
 
 const selectedVisual = computed(() => visuals.value.find((v) => v.uuid === selectedVisualUuid.value) || null);
+const musicVisualCount = computed(() => visuals.value.filter((v) => (v.category ?? 'music') !== 'story').length);
+const filteredVisuals = computed(() => {
+    if (visualCategoryFilter.value === 'all') return visuals.value;
+    return visuals.value.filter((v) => (v.category ?? 'music') !== 'story');
+});
 const selectedCustomOverlay = computed(() => overlays.value.find((o) => o.uuid === customOverlayUuid.value) || null);
 const selectedLogo = computed(() => overlays.value.find((o) => o.uuid === logoAssetUuid.value) || null);
 const selectedAudios = computed(() =>
@@ -601,6 +625,9 @@ async function fetchLoopData(): Promise<void> {
         audios.value = res.library.audios;
         albumPresets.value = res.library.album_presets;
         overlays.value = res.library.overlays;
+        if (res.library.atmosphere_presets && res.library.atmosphere_presets.length > 0) {
+            atmospherePresets.value = res.library.atmosphere_presets;
+        }
 
         const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
         const paramAudio = params?.get('audio_asset_uuid') || '';
@@ -613,10 +640,17 @@ async function fetchLoopData(): Promise<void> {
             selectedAudioUuids.value = [audios.value[0].asset_uuid];
         }
 
+        const firstMusicVisual = visuals.value.find((v) => (v.category ?? 'music') !== 'story');
         if (paramVisual && visuals.value.some((v) => v.uuid === paramVisual)) {
             selectedVisualUuid.value = paramVisual;
-        } else if (!selectedVisualUuid.value && visuals.value.length > 0) {
-            selectedVisualUuid.value = visuals.value[0].uuid;
+            const picked = visuals.value.find((v) => v.uuid === paramVisual);
+            if (picked?.category === 'story') {
+                visualCategoryFilter.value = 'all';
+            }
+        } else if (!selectedVisualUuid.value && firstMusicVisual) {
+            selectedVisualUuid.value = firstMusicVisual.uuid;
+        } else if (!selectedVisualUuid.value && visuals.value.length > 0 && firstMusicVisual === undefined) {
+            visualCategoryFilter.value = 'music';
         }
 
         if (paramTitle) {
@@ -704,6 +738,48 @@ async function handleFileUpload(role: 'visual' | 'audio' | 'overlay' | 'logo', e
         errorMsg.value = extractApiError(err).message;
     } finally {
         uploadingRole.value = null;
+    }
+}
+
+async function handleCreatePresetVisual(presetId: string): Promise<void> {
+    generatingPresetId.value = presetId;
+    errorMsg.value = null;
+    noticeMsg.value = null;
+    try {
+        const res = await api.createMusicLoopPresetVisual(presetId, aspectRatio.value);
+        visuals.value = [res.asset, ...visuals.value];
+        visualCategoryFilter.value = 'music';
+        selectedVisualUuid.value = res.asset.uuid;
+        noticeMsg.value = res.message;
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message;
+    } finally {
+        generatingPresetId.value = null;
+    }
+}
+
+async function handleGenerateAiVisual(): Promise<void> {
+    generatingAiVisual.value = true;
+    errorMsg.value = null;
+    noticeMsg.value = null;
+    try {
+        const songTitle = currentPreviewAudio.value?.title || title.value.trim();
+        const songStyles = currentPreviewAudio.value?.styles || '';
+        const res = await api.generateMusicLoopAiVisual({
+            style: aiVisualStyle.value,
+            aspect_ratio: aspectRatio.value,
+            music_title: songTitle,
+            music_styles: songStyles,
+            ambience: ambience.value,
+        });
+        visuals.value = [res.asset, ...visuals.value];
+        visualCategoryFilter.value = 'music';
+        selectedVisualUuid.value = res.asset.uuid;
+        noticeMsg.value = res.message;
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message;
+    } finally {
+        generatingAiVisual.value = false;
     }
 }
 
@@ -862,26 +938,88 @@ onBeforeUnmount(() => {
             </label>
 
             <!-- 1. Visual I2V Source -->
-            <div class="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
+            <div class="space-y-2.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3.5">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                    <span class="font-bold text-sky-300">1. Sumber Visual (Video Image-to-Video / Gambar)</span>
+                    <span class="font-bold text-sky-300">1. Sumber Visual (Pemandangan / Atmosfer / Video I2V)</span>
                     <label class="cursor-pointer rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-300 hover:bg-sky-500/20">
                         {{ uploadingRole === 'visual' ? 'Mengunggah...' : '⬆️ Upload Video/Gambar' }}
                         <input type="file" class="hidden" accept="video/mp4,video/webm,video/quicktime,image/jpeg,image/png,image/webp" @change="handleFileUpload('visual', $event)" />
                     </label>
                 </div>
 
+                <!-- Built-in instant Atmosphere / Gradient / Retro presets (Zero API Quota!) -->
+                <div class="space-y-1.5 rounded-lg border border-sky-500/20 bg-sky-950/20 p-2.5">
+                    <div class="flex flex-wrap items-center justify-between gap-1 text-[11px]">
+                        <span class="font-semibold text-sky-200">🎨 Latar Atmosfer &amp; Retro Siap Pakai (Gratis 0 Kuota):</span>
+                        <span class="text-[10px] text-slate-400">Klik 1x langsung tampil di Preview</span>
+                    </div>
+                    <div class="flex flex-wrap gap-1.5">
+                        <button
+                            v-for="ap in atmospherePresets"
+                            :key="ap.id"
+                            type="button"
+                            :disabled="generatingPresetId !== null"
+                            :title="ap.description"
+                            class="rounded-lg border border-slate-700 bg-slate-900/90 px-2 py-1 text-[10px] font-semibold text-slate-200 transition hover:border-sky-400 hover:text-sky-200 disabled:opacity-50"
+                            @click="handleCreatePresetVisual(ap.id)"
+                        >
+                            {{ generatingPresetId === ap.id ? '⏳ Membuat...' : ap.label }}
+                        </button>
+                    </div>
+                </div>
+
+                <!-- AI Scenery / Gradient / Retro-LoFi generator matched to the selected music -->
+                <div class="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-500/20 bg-emerald-950/15 p-2.5 text-[11px]">
+                    <span class="font-semibold text-emerald-300">✨ Buat Visual AI Sesuai Lagu:</span>
+                    <select v-model="aiVisualStyle" class="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200">
+                        <option value="auto">🤖 Otomatis Cocok Lagu</option>
+                        <option value="nature">🌿 Pemandangan Alam</option>
+                        <option value="gradient">🌌 Atmosfer Gradien</option>
+                        <option value="retro_lofi">🌆 Retro Animasi / Lo-Fi</option>
+                    </select>
+                    <button
+                        type="button"
+                        :disabled="generatingAiVisual"
+                        class="rounded-lg bg-emerald-500 px-2.5 py-1 text-[11px] font-bold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-50"
+                        @click="handleGenerateAiVisual"
+                    >
+                        {{ generatingAiVisual ? '⏳ Melukis AI...' : '🎨 Generate Gambar Cocok Musik' }}
+                    </button>
+                </div>
+
+                <!-- Category Filter for Existing Library -->
+                <div class="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                    <div class="flex gap-1.5">
+                        <button
+                            type="button"
+                            class="rounded-md border px-2 py-0.5 font-semibold transition"
+                            :class="visualCategoryFilter === 'music' ? 'border-sky-400 bg-sky-500/20 text-sky-200' : 'border-slate-800 bg-slate-900 text-slate-400'"
+                            @click="visualCategoryFilter = 'music'"
+                        >
+                            🌿 Khusus Musik &amp; Atmosfer ({{ musicVisualCount }})
+                        </button>
+                        <button
+                            type="button"
+                            class="rounded-md border px-2 py-0.5 font-semibold transition"
+                            :class="visualCategoryFilter === 'all' ? 'border-sky-400 bg-sky-500/20 text-sky-200' : 'border-slate-800 bg-slate-900 text-slate-400'"
+                            @click="visualCategoryFilter = 'all'"
+                        >
+                            🎬 Semua (+ Proyek Cerita: {{ visuals.length }})
+                        </button>
+                    </div>
+                </div>
+
                 <select v-model="selectedVisualUuid" class="w-full rounded-xl border border-slate-700 bg-slate-900 px-3 py-2 text-slate-100">
-                    <option value="">-- Pilih dari Library Studio / Upload --</option>
-                    <option v-for="v in visuals" :key="v.uuid" :value="v.uuid">
+                    <option value="">-- Pilih Preset di atas / Upload / Library --</option>
+                    <option v-for="v in filteredVisuals" :key="v.uuid" :value="v.uuid">
                         {{ v.kind === 'video' ? '🎬 [Video I2V]' : '🖼️ [Gambar]' }} {{ v.name }}
                     </option>
                 </select>
 
                 <!-- Quick visual thumbnail strip so user picks visually -->
-                <div v-if="visuals.length > 0" class="flex gap-2 overflow-x-auto pb-1">
+                <div v-if="filteredVisuals.length > 0" class="flex gap-2 overflow-x-auto pb-1">
                     <button
-                        v-for="v in visuals.slice(0, 14)"
+                        v-for="v in filteredVisuals.slice(0, 14)"
                         :key="v.uuid"
                         type="button"
                         class="group relative w-20 shrink-0 overflow-hidden rounded-lg border text-left transition"
@@ -903,6 +1041,9 @@ onBeforeUnmount(() => {
                         </span>
                     </button>
                 </div>
+                <p v-else class="rounded-lg border border-dashed border-slate-800 bg-slate-900/50 p-2 text-[11px] text-slate-400">
+                    Belum ada visual khusus musik/atmosfer. Klik salah satu tombol <strong>🎨 Latar Atmosfer</strong> atau <strong>🎨 Generate Gambar Cocok Musik</strong> di atas!
+                </p>
 
                 <div v-if="selectedVisual" class="flex items-center gap-3 rounded-lg border border-slate-800 bg-slate-900/70 p-2">
                     <video
