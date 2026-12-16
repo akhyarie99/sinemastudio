@@ -348,4 +348,92 @@ it('creates instant atmosphere preset visuals without API keys and music-matched
     expect($promptUsed)->toContain('no people')
         ->and($promptUsed)->toContain('no human faces')
         ->and($promptUsed)->toContain('ocean');
+
+    $lobbyRes = $this->actingAs($user)
+        ->postJson('/api/music/loop/generate-visual', [
+            'style' => 'luxury_lounge',
+            'aspect_ratio' => '16:9',
+        ])
+        ->assertCreated();
+    expect((string) $lobbyRes->json('prompt_used'))->toContain('hotel lobby');
+});
+
+it('generates animated element sequences and renders a loop MP4 with dragged element layers over a static photo', function () {
+    $this->seed(DatabaseSeeder::class);
+    Queue::fake();
+
+    $elGen = app(App\Domain\Music\Loop\MusicLoopElementGenerator::class);
+    foreach (array_keys(App\Domain\Music\Loop\MusicLoopElementGenerator::PRESETS) as $presetId) {
+        $seq = $elGen->ensureSequence($presetId);
+        $firstFrame = str_replace('%02d', '00', $seq['pattern']);
+        expect(is_file($firstFrame))->toBeTrue();
+    }
+
+    $user = User::factory()->create();
+    $assetService = app(AssetService::class);
+
+    $bgAsset = $assetService->storeBytes($user, makeTinyPngBytes(320, 180), AssetKind::Image, AssetSource::External, 'image/png', 'png', width: 320, height: 180);
+    $customElAsset = $assetService->storeBytes($user, makeTinyPngBytes(64, 64, true), AssetKind::Image, AssetSource::Upload, 'image/png', 'png', width: 64, height: 64);
+    $audioAsset = $assetService->storeBytes($user, makeTinyLoopWavBytes(2000), AssetKind::Audio, AssetSource::Mugen, 'audio/wav', 'wav', durationMs: 2000);
+
+    $res = $this->actingAs($user)->postJson('/api/music/loop', [
+        'title' => 'Cafe Bossa Nova Kupu-Kupu 10 Menit',
+        'visual_asset_uuid' => $bgAsset->uuid,
+        'audio_asset_uuids' => [$audioAsset->uuid],
+        'target_duration_minutes' => 10,
+        'aspect_ratio' => '16:9',
+        'render_profile' => 'compact_720p',
+        'visual_loop_mode' => 'boomerang',
+        'ambience' => 'none',
+        'anti_claim' => false,
+        'built_in_overlays' => [],
+        'visualizer_style' => 'none',
+        'element_layers' => [
+            [
+                'kind' => 'preset',
+                'preset' => 'butterfly',
+                'label' => '🦋 Kupu-kupu Terbang',
+                'x_pct' => 72.5,
+                'y_pct' => 38.0,
+                'scale_pct' => 12,
+                'opacity' => 92,
+                'blend' => 'normal',
+                'speed' => 1.1,
+            ],
+            [
+                'kind' => 'preset',
+                'preset' => 'coffee_steam',
+                'label' => '☕ Uap Kopi Hangat',
+                'x_pct' => 45.0,
+                'y_pct' => 62.0,
+                'scale_pct' => 14,
+                'opacity' => 85,
+                'blend' => 'normal',
+                'speed' => 1.0,
+            ],
+            [
+                'kind' => 'custom',
+                'asset_uuid' => $customElAsset->uuid,
+                'label' => 'Custom Glow',
+                'x_pct' => 22.0,
+                'y_pct' => 28.0,
+                'scale_pct' => 15,
+                'opacity' => 80,
+                'blend' => 'screen',
+                'speed' => 1.0,
+            ],
+        ],
+        'auto_drive_cleanup' => false,
+    ])->assertCreated();
+
+    $jobUuid = (string) $res->json('job.uuid');
+    /** @var MusicLoopJob $loopJob */
+    $loopJob = MusicLoopJob::query()->where('uuid', $jobUuid)->firstOrFail();
+
+    (new RunMusicLoopJob($loopJob->id))->handle(app(MusicLoopRenderer::class));
+
+    $fresh = $loopJob->fresh(['outputAsset']);
+    expect($fresh?->status)->toBe('completed', (string) $fresh?->error_message)
+        ->and($fresh?->progress)->toBe(100)
+        ->and($fresh?->output_size_bytes)->toBeGreaterThan(10000);
 });

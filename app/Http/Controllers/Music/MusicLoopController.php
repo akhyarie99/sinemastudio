@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Music;
 
 use App\Domain\Music\Loop\MusicLoopAtmosphereGenerator;
+use App\Domain\Music\Loop\MusicLoopElementGenerator;
 use App\Domain\Music\Loop\MusicLoopOverlayGenerator;
 use App\Enums\ApiKeyProvider;
 use App\Enums\AssetKind;
@@ -273,6 +274,16 @@ final class MusicLoopController extends Controller
             ->values()
             ->all();
 
+        $elementPresets = collect(MusicLoopElementGenerator::PRESETS)
+            ->map(fn (array $meta, string $id): array => [
+                'id' => $id,
+                'label' => $meta['label'],
+                'description' => $meta['description'],
+                'default_scale_pct' => $meta['default_scale_pct'],
+            ])
+            ->values()
+            ->all();
+
         return response()->json([
             'jobs' => $jobs,
             'library' => [
@@ -281,6 +292,7 @@ final class MusicLoopController extends Controller
                 'album_presets' => $albumPresets,
                 'overlays' => $logosAndOverlays,
                 'atmosphere_presets' => $atmospherePresets,
+                'element_presets' => $elementPresets,
             ],
         ]);
     }
@@ -332,7 +344,7 @@ final class MusicLoopController extends Controller
     public function generateAiVisual(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'style' => ['required', 'in:auto,nature,gradient,retro_lofi'],
+            'style' => ['required', 'in:auto,nature,gradient,retro_lofi,luxury_lounge,cozy_cafe'],
             'aspect_ratio' => ['nullable', 'in:16:9,9:16,1:1'],
             'music_title' => ['nullable', 'string', 'max:200'],
             'music_styles' => ['nullable', 'string', 'max:250'],
@@ -359,6 +371,8 @@ final class MusicLoopController extends Controller
             'nature' => '🌿 Pemandangan',
             'gradient' => '🌌 Atmosfer Gradien',
             'retro_lofi' => '🌆 Retro Lo-Fi',
+            'luxury_lounge' => '🏨 Luxury Lounge',
+            'cozy_cafe' => '☕ Kafe Bossa Nova',
             default => '✨ Visual Musik',
         };
         $shortTitle = Str::limit($musicTitle !== '' ? $musicTitle : 'Relaksasi', 40);
@@ -398,6 +412,13 @@ final class MusicLoopController extends Controller
 
     private function buildRelaxationVisualPrompt(string $style, string $musicTitle, string $musicStyles, string $ambience): string
     {
+        if ($style === 'luxury_lounge') {
+            return 'opulent luxury hotel lobby lounge interior at twilight night, towering dark marble columns, warm golden chandelier glow, modern fireplace on the side, floor-to-ceiling panoramic city skyline sunset windows, cozy leather sofas and glowing table candles, architectural digest cinematic lighting, strictly empty interior, no people, no faces, no text, no watermark, 4k photorealistic';
+        }
+        if ($style === 'cozy_cafe') {
+            return 'warm sunlit autumn European outdoor coffee shop corner at golden hour, cozy wooden tables with steaming coffee cups, hanging green ivy plants and autumn maple trees, glowing espresso bar interior, cobblestone sidewalk dappled sunlight, serene bossa nova jazz atmosphere, painterly ultra-detailed digital art, strictly empty cafe, no people, no faces, no text, no watermark, 4k';
+        }
+
         $contextText = strtolower(trim("{$musicTitle} {$musicStyles} {$ambience}"));
 
         // Extract mood/scenery cues from the music title, genre, and ambience
@@ -517,6 +538,17 @@ final class MusicLoopController extends Controller
             'visualizer_color' => ['nullable', 'string', 'max:16'],
             'visualizer_position' => ['nullable', 'in:bc,c,tc'],
             'visualizer_opacity' => ['nullable', 'integer', 'min:25', 'max:100'],
+            'element_layers' => ['nullable', 'array', 'max:12'],
+            'element_layers.*.kind' => ['required_with:element_layers', 'in:preset,custom'],
+            'element_layers.*.preset' => ['nullable', 'string', Rule::in(array_keys(MusicLoopElementGenerator::PRESETS))],
+            'element_layers.*.asset_uuid' => ['nullable', 'uuid'],
+            'element_layers.*.label' => ['nullable', 'string', 'max:80'],
+            'element_layers.*.x_pct' => ['required_with:element_layers', 'numeric', 'min:0', 'max:100'],
+            'element_layers.*.y_pct' => ['required_with:element_layers', 'numeric', 'min:0', 'max:100'],
+            'element_layers.*.scale_pct' => ['required_with:element_layers', 'numeric', 'min:4', 'max:80'],
+            'element_layers.*.opacity' => ['required_with:element_layers', 'integer', 'min:15', 'max:100'],
+            'element_layers.*.blend' => ['nullable', 'in:normal,screen'],
+            'element_layers.*.speed' => ['nullable', 'numeric', 'min:0.3', 'max:2.5'],
             'auto_drive_cleanup' => ['nullable', 'boolean'],
         ]);
 
@@ -540,6 +572,31 @@ final class MusicLoopController extends Controller
                     return response()->json(['message' => "Asset {$optKey} tidak valid."], 422);
                 }
             }
+        }
+
+        $sanitizedElements = [];
+        foreach ((array) ($validated['element_layers'] ?? []) as $layer) {
+            $kind = (string) ($layer['kind'] ?? 'preset');
+            if ($kind === 'custom') {
+                $elUuid = (string) ($layer['asset_uuid'] ?? '');
+                if ($elUuid === '' || ! Asset::query()->where('uuid', $elUuid)->where('user_id', $user->id)->exists()) {
+                    return response()->json(['message' => 'Asset elemen layer kustom tidak valid.'], 422);
+                }
+            } elseif (empty($layer['preset'])) {
+                continue;
+            }
+            $sanitizedElements[] = [
+                'kind' => $kind,
+                'preset' => $kind === 'preset' ? (string) $layer['preset'] : null,
+                'asset_uuid' => $kind === 'custom' ? (string) ($layer['asset_uuid'] ?? '') : null,
+                'label' => mb_substr(trim((string) ($layer['label'] ?? 'Elemen')), 0, 80),
+                'x_pct' => round((float) $layer['x_pct'], 2),
+                'y_pct' => round((float) $layer['y_pct'], 2),
+                'scale_pct' => round((float) $layer['scale_pct'], 1),
+                'opacity' => (int) $layer['opacity'],
+                'blend' => (string) ($layer['blend'] ?? 'normal'),
+                'speed' => round((float) ($layer['speed'] ?? 1.0), 2),
+            ];
         }
 
         $job = MusicLoopJob::query()->create([
@@ -574,6 +631,7 @@ final class MusicLoopController extends Controller
                 'visualizer_color' => $validated['visualizer_color'] ?? '#fbbf24',
                 'visualizer_position' => $validated['visualizer_position'] ?? 'bc',
                 'visualizer_opacity' => (int) ($validated['visualizer_opacity'] ?? 85),
+                'element_layers' => $sanitizedElements,
                 'auto_drive_cleanup' => (bool) ($validated['auto_drive_cleanup'] ?? false),
             ],
         ]);

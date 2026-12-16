@@ -27,6 +27,7 @@ final class MusicLoopRenderer
 {
     public function __construct(
         private readonly MusicLoopOverlayGenerator $overlayGenerator,
+        private readonly MusicLoopElementGenerator $elementGenerator,
         private readonly AssetService $assetService,
         private readonly DriveArchiveService $driveArchive,
     ) {
@@ -127,9 +128,32 @@ final class MusicLoopRenderer
             $hasVisualizer = in_array($visualizerStyle, ['bars', 'wave', 'cline'], true);
             $visualLoopMode = (string) ($cfg['visual_loop_mode'] ?? 'boomerang');
 
+            $elementLayers = [];
+            foreach (array_slice((array) ($cfg['element_layers'] ?? []), 0, 12) as $rawEl) {
+                if (! is_array($rawEl)) {
+                    continue;
+                }
+                $kind = (string) ($rawEl['kind'] ?? 'preset');
+                if ($kind === 'preset') {
+                    $preset = (string) ($rawEl['preset'] ?? '');
+                    if (! isset(MusicLoopElementGenerator::PRESETS[$preset])) {
+                        continue;
+                    }
+                    $rawEl['_asset'] = null;
+                    $elementLayers[] = $rawEl;
+                } elseif ($kind === 'custom' && ! empty($rawEl['asset_uuid'])) {
+                    $elAsset = Asset::query()->where('uuid', (string) $rawEl['asset_uuid'])->where('user_id', $user->id)->first();
+                    if ($elAsset !== null) {
+                        $rawEl['_asset'] = $elAsset;
+                        $elementLayers[] = $rawEl;
+                    }
+                }
+            }
+
             $hasVisualModifiers = $builtInOverlays !== []
                 || $customOverlayAsset !== null
                 || $logoAsset !== null
+                || $elementLayers !== []
                 || $hasVisualizer
                 || $visualAsset->kind === AssetKind::Image
                 || $visualLoopMode === 'boomerang';
@@ -165,6 +189,7 @@ final class MusicLoopRenderer
                     builtInOverlays: $builtInOverlays,
                     customOverlayAsset: $customOverlayAsset,
                     logoAsset: $logoAsset,
+                    elementLayers: $elementLayers,
                     cfg: $cfg,
                     outPath: $baseCyclePath,
                     workDir: $workDir,
@@ -603,6 +628,7 @@ final class MusicLoopRenderer
 
     /**
      * @param  list<string>  $builtInOverlays
+     * @param  list<array<string, mixed>>  $elementLayers
      * @param  array<string, mixed>  $cfg
      */
     private function composeSingleCycleWithOverlays(
@@ -619,6 +645,7 @@ final class MusicLoopRenderer
         array $cfg,
         string $outPath,
         string $workDir,
+        array $elementLayers = [],
     ): void {
         $crf = $profile === 'sharp_1080p' ? '25' : '27';
         $cycleWindow = sprintf('%.2f', $cycleDurationSec + 0.5);
@@ -735,6 +762,98 @@ final class MusicLoopRenderer
                     $current,
                     $scaled,
                     $xy,
+                    $outLabel,
+                );
+                $current = $outLabel;
+            }
+        }
+
+        // 2.5) Draggable Animated Element Layers (butterflies, steam, leaves, bokeh, candle, water shimmer, or custom GIF/PNG/Video)
+        foreach ($elementLayers as $elIdx => $el) {
+            $kind = (string) ($el['kind'] ?? 'preset');
+            $xFrac = max(0.0, min(1.0, ((float) ($el['x_pct'] ?? 50)) / 100));
+            $yFrac = max(0.0, min(1.0, ((float) ($el['y_pct'] ?? 50)) / 100));
+            $scalePct = max(4.0, min(80.0, (float) ($el['scale_pct'] ?? 12)));
+            $elOp = max(0.15, min(1.0, ((int) ($el['opacity'] ?? 90)) / 100));
+            $speed = max(0.3, min(2.5, (float) ($el['speed'] ?? 1.0)));
+            $targetW = max(24, (int) round($width * ($scalePct / 100)));
+
+            if ($kind === 'preset') {
+                $preset = (string) ($el['preset'] ?? '');
+                $seq = $this->elementGenerator->ensureSequence($preset);
+                $fpsVal = max(4, min(30, (int) round($seq['fps'] * $speed)));
+
+                $inputs[] = '-stream_loop';
+                $inputs[] = '-1';
+                $inputs[] = '-f';
+                $inputs[] = 'image2';
+                $inputs[] = '-framerate';
+                $inputs[] = (string) $fpsVal;
+                $inputs[] = '-t';
+                $inputs[] = $cycleWindow;
+                $inputs[] = '-i';
+                $inputs[] = $seq['pattern'];
+                $inIdx = $nextIdx++;
+                $step++;
+
+                $outLabel = "[base{$step}]";
+                $xExpr = sprintf('W*%.4f-w/2+sin(t*%.2f)*W*%.4f', $xFrac, $seq['hover_freq_x'] * $speed, $seq['hover_amp_x']);
+                $yExpr = sprintf('H*%.4f-h/2+cos(t*%.2f)*H*%.4f', $yFrac, $seq['hover_freq_y'] * $speed, $seq['hover_amp_y']);
+
+                $filters[] = sprintf(
+                    '[%d:v]format=rgba,scale=%d:-1,colorchannelmixer=aa=%.2f,setpts=PTS-STARTPTS[el%d];%s[el%d]overlay=x=\'%s\':y=\'%s\':shortest=1:format=auto%s',
+                    $inIdx,
+                    $targetW,
+                    $elOp,
+                    $step,
+                    $current,
+                    $step,
+                    $xExpr,
+                    $yExpr,
+                    $outLabel,
+                );
+                $current = $outLabel;
+            } elseif ($kind === 'custom' && ($el['_asset'] ?? null) instanceof Asset) {
+                /** @var Asset $elAsset */
+                $elAsset = $el['_asset'];
+                $localEl = $this->materializeAsset($elAsset, $workDir, "custom_el_{$elIdx}");
+                $isAnimatedInput = $elAsset->kind === AssetKind::Video || str_contains(strtolower((string) $elAsset->mime), 'gif');
+                $blend = (string) ($el['blend'] ?? 'normal');
+
+                if ($isAnimatedInput) {
+                    $inputs[] = '-stream_loop';
+                    $inputs[] = '-1';
+                    $inputs[] = '-t';
+                    $inputs[] = $cycleWindow;
+                    $inputs[] = '-i';
+                    $inputs[] = $localEl;
+                } else {
+                    $inputs[] = '-i';
+                    $inputs[] = $localEl;
+                }
+                $inIdx = $nextIdx++;
+                $step++;
+
+                $outLabel = "[base{$step}]";
+                $keyFilter = $blend === 'screen' ? 'colorkey=0x000000:0.18:0.18,' : '';
+                $loopFilter = $isAnimatedInput
+                    ? 'fps=24,setpts=PTS-STARTPTS'
+                    : sprintf('loop=loop=%d:size=1:start=0,fps=24,setpts=PTS-STARTPTS', $maxFrames);
+                $xExpr = sprintf('W*%.4f-w/2', $xFrac);
+                $yExpr = sprintf('H*%.4f-h/2', $yFrac);
+
+                $filters[] = sprintf(
+                    '[%d:v]format=rgba,%sscale=%d:-1,colorchannelmixer=aa=%.2f,%s[el%d];%s[el%d]overlay=x=\'%s\':y=\'%s\':shortest=1:format=auto%s',
+                    $inIdx,
+                    $keyFilter,
+                    $targetW,
+                    $elOp,
+                    $loopFilter,
+                    $step,
+                    $current,
+                    $step,
+                    $xExpr,
+                    $yExpr,
                     $outLabel,
                 );
                 $current = $outLabel;

@@ -62,6 +62,27 @@ interface OverlayOption {
     url: string;
 }
 
+interface ElementPresetOption {
+    id: string;
+    label: string;
+    description: string;
+    default_scale_pct: number;
+}
+
+interface ElementLayerItem {
+    id: string;
+    kind: 'preset' | 'custom';
+    preset: string | null;
+    asset_uuid: string | null;
+    label: string;
+    x_pct: number;
+    y_pct: number;
+    scale_pct: number;
+    opacity: number;
+    blend: 'normal' | 'screen';
+    speed: number;
+}
+
 const props = defineProps<{
     driveConnected: boolean;
     googleEmail: string | null;
@@ -88,8 +109,23 @@ const atmospherePresets = ref<AtmospherePresetOption[]>([
 ]);
 const visualCategoryFilter = ref<'music' | 'all'>('music');
 const generatingPresetId = ref<string | null>(null);
-const aiVisualStyle = ref<'auto' | 'nature' | 'gradient' | 'retro_lofi'>('auto');
+const aiVisualStyle = ref<'auto' | 'nature' | 'gradient' | 'retro_lofi' | 'luxury_lounge' | 'cozy_cafe'>('auto');
 const generatingAiVisual = ref<boolean>(false);
+
+const elementPresets = ref<ElementPresetOption[]>([
+    { id: 'butterfly', label: '🦋 Kupu-kupu Terbang', description: 'Kupu-kupu mengepak lembut & melayang di sekitar tanaman/bunga', default_scale_pct: 11 },
+    { id: 'coffee_steam', label: '☕ Uap Kopi Hangat', description: 'Kepulan uap tipis lembut naik perlahan dari cangkir kopi', default_scale_pct: 12 },
+    { id: 'fireplace_sparks', label: '🔥 Api Perapian & Bara', description: 'Nyala api perapian & percikan bara hangat', default_scale_pct: 16 },
+    { id: 'candle_flame', label: '🕯️ Cahaya Lilin / Lampu', description: 'Sinar api lilin hangat bergoyang halus untuk meja kafe/kamar', default_scale_pct: 9 },
+    { id: 'gold_dust', label: '🪄 Debu Emas Melayang', description: 'Partikel emas halus berkilau melayang tenang', default_scale_pct: 28 },
+    { id: 'bokeh_lights', label: '✨ Bokeh Cahaya Hangat', description: 'Pendar cahaya bokeh keemasan berkedip pelan', default_scale_pct: 22 },
+    { id: 'falling_leaves', label: '🍂 Daun Berguguran', description: 'Daun musim gugur jatuh perlahan & bergoyang ditiup angin', default_scale_pct: 24 },
+    { id: 'snow_petals', label: '🌸 Kelopak / Salju Lembut', description: 'Kelopak bunga sakura atau butiran salju halus melayang pelan', default_scale_pct: 26 },
+    { id: 'water_shimmer', label: '🌊 Kilau Riak Air', description: 'Pantulan cahaya matahari/bulan berkilau pelan di permukaan air', default_scale_pct: 28 },
+]);
+const elementLayers = ref<ElementLayerItem[]>([]);
+const selectedElementId = ref<string | null>(null);
+const uploadingCustomElement = ref<boolean>(false);
 const ytChannels = ref<Array<{ uuid: string; channel_title: string; category_tag: string }>>([]);
 const selectedYtChannelUuid = ref<string>('');
 const uploadingYtUuid = ref<string | null>(null);
@@ -161,6 +197,7 @@ const hasModifiers = computed(() =>
     builtInOverlays.value.length > 0
     || Boolean(customOverlayUuid.value)
     || Boolean(logoAssetUuid.value)
+    || elementLayers.value.length > 0
     || visualizerStyle.value !== 'none'
     || visualLoopMode.value === 'boomerang'
     || selectedVisual.value?.kind === 'image',
@@ -173,7 +210,9 @@ const estimatedSizeMb = computed(() => {
 });
 
 // ---------------- Live Composite Preview State ----------------
+const previewStageEl = ref<HTMLElement | null>(null);
 const previewParticleCanvas = ref<HTMLCanvasElement | null>(null);
+const previewElementsCanvas = ref<HTMLCanvasElement | null>(null);
 const previewVisualizerCanvas = ref<HTMLCanvasElement | null>(null);
 const previewAudioEl = ref<HTMLAudioElement | null>(null);
 const previewTrackIndex = ref<number>(0);
@@ -538,6 +577,163 @@ function startPreviewAnimationLoop(): void {
             }
         }
 
+        // 1.5) Draw Draggable Animated Element Layers (butterfly, steam, embers, leaves, gold dust, candle, water shimmer)
+        const elCanvas = previewElementsCanvas.value;
+        if (elCanvas) {
+            const rect = elCanvas.getBoundingClientRect();
+            const ew = Math.max(320, Math.round(rect.width || 480));
+            const eh = Math.max(180, Math.round(rect.height || 270));
+            if (elCanvas.width !== ew || elCanvas.height !== eh) {
+                elCanvas.width = ew;
+                elCanvas.height = eh;
+            }
+            const ctx = elCanvas.getContext('2d');
+            if (ctx) {
+                ctx.clearRect(0, 0, ew, eh);
+                for (const layer of elementLayers.value) {
+                    if (layer.kind !== 'preset' || !layer.preset) continue;
+                    const spd = Math.max(0.3, Math.min(2.5, layer.speed || 1));
+                    const alpha = Math.max(0.15, Math.min(1, (layer.opacity || 90) / 100));
+                    const sizeW = Math.max(24, (ew * (layer.scale_pct || 12)) / 100);
+                    let cx = (ew * layer.x_pct) / 100;
+                    let cy = (eh * layer.y_pct) / 100;
+
+                    ctx.save();
+                    ctx.globalAlpha = alpha;
+
+                    if (layer.preset === 'butterfly') {
+                        cx += Math.sin(t * 1.4 * spd) * (ew * 0.035);
+                        cy += Math.cos(t * 2.1 * spd) * (eh * 0.022);
+                        const flap = 0.22 + 0.78 * (0.5 + 0.5 * Math.cos(t * 9.5 * spd));
+                        ctx.translate(cx, cy);
+                        ctx.rotate(-0.32 + Math.sin(t * 2.5 * spd) * 0.12);
+                        const s = sizeW * 0.45;
+                        const halo = ctx.createRadialGradient(0, 0, 2, 0, 0, s * 1.15);
+                        halo.addColorStop(0, 'rgba(253, 224, 71, 0.28)');
+                        halo.addColorStop(1, 'rgba(253, 224, 71, 0)');
+                        ctx.fillStyle = halo;
+                        ctx.beginPath();
+                        ctx.arc(0, 0, s * 1.15, 0, Math.PI * 2);
+                        ctx.fill();
+
+                        for (const side of [-1, 1]) {
+                            ctx.fillStyle = '#fb923c';
+                            ctx.beginPath();
+                            ctx.moveTo(side * 2, -s * 0.14);
+                            ctx.bezierCurveTo(side * s * flap, -s * 0.9, side * s * 1.1 * flap, -s * 0.1, side * s * 0.7 * flap, s * 0.16);
+                            ctx.closePath();
+                            ctx.fill();
+
+                            ctx.fillStyle = '#fde047';
+                            ctx.beginPath();
+                            ctx.ellipse(side * s * 0.45 * flap, -s * 0.24, Math.max(1.5, s * 0.34 * flap), s * 0.2, 0, 0, Math.PI * 2);
+                            ctx.fill();
+
+                            ctx.fillStyle = '#9a3412';
+                            ctx.beginPath();
+                            ctx.moveTo(side * 2, 2);
+                            ctx.quadraticCurveTo(side * s * 0.75 * flap, s * 0.25, side * s * 0.55 * flap, s * 0.65);
+                            ctx.lineTo(side * 2, s * 0.3);
+                            ctx.closePath();
+                            ctx.fill();
+                        }
+                        ctx.fillStyle = '#2d190c';
+                        ctx.fillRect(-1.5, -s * 0.35, 3, s * 0.7);
+                    } else if (layer.preset === 'coffee_steam') {
+                        const sH = sizeW * 1.35;
+                        for (let wIdx = 0; wIdx < 3; wIdx++) {
+                            for (let k = 0; k < 10; k++) {
+                                const prog = ((k / 10) + t * 0.38 * spd + wIdx / 3) % 1;
+                                const px = cx + (wIdx - 1) * (sizeW * 0.2) + Math.sin(prog * Math.PI * 3 + wIdx) * (sizeW * 0.16);
+                                const py = cy + sH * 0.45 - prog * sH * 0.9;
+                                const env = Math.sin(prog * Math.PI);
+                                const rad = sizeW * (0.09 + prog * 0.15);
+                                const g = ctx.createRadialGradient(px, py, 1, px, py, rad);
+                                g.addColorStop(0, `rgba(255, 250, 245, ${(0.34 * env).toFixed(2)})`);
+                                g.addColorStop(1, 'rgba(255, 250, 245, 0)');
+                                ctx.fillStyle = g;
+                                ctx.beginPath();
+                                ctx.arc(px, py, rad, 0, Math.PI * 2);
+                                ctx.fill();
+                            }
+                        }
+                    } else if (layer.preset === 'falling_leaves' || layer.preset === 'snow_petals') {
+                        const isSnow = layer.preset === 'snow_petals';
+                        const count = isSnow ? 12 : 6;
+                        for (let i = 0; i < count; i++) {
+                            const prog = ((t * 0.22 * spd) + i / count) % 1;
+                            const lx = cx + ((i % 4) - 1.5) * (sizeW * 0.24) + Math.sin(prog * Math.PI * 3 + i) * (sizeW * 0.14);
+                            const ly = cy - sizeW * 0.48 + prog * sizeW * 0.96;
+                            const env = Math.sin(prog * Math.PI);
+                            ctx.save();
+                            ctx.globalAlpha = alpha * env;
+                            ctx.translate(lx, ly);
+                            ctx.rotate(prog * Math.PI * 2 + i);
+                            ctx.fillStyle = isSnow ? (i % 2 === 0 ? '#fbcfe8' : '#f1f5f9') : (i % 2 === 0 ? '#ea580c' : '#f59e0b');
+                            ctx.beginPath();
+                            ctx.ellipse(0, 0, isSnow ? 3.5 : 5.5, isSnow ? 2.5 : 3.2, 0, 0, Math.PI * 2);
+                            ctx.fill();
+                            ctx.restore();
+                        }
+                    } else if (layer.preset === 'bokeh_lights' || layer.preset === 'gold_dust') {
+                        const isGold = layer.preset === 'gold_dust';
+                        const count = isGold ? 14 : 6;
+                        for (let i = 0; i < count; i++) {
+                            const prog = ((t * 0.16 * spd) + i / count) % 1;
+                            const bx = cx + Math.sin(i * 2.1 + t * 0.6 * spd) * (sizeW * 0.42);
+                            const by = isGold
+                                ? (cy + sizeW * 0.45 - prog * sizeW * 0.9)
+                                : (cy + Math.cos(i * 1.7 + t * 0.5 * spd) * (sizeW * 0.36));
+                            const pulse = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * 2.4 * spd + i * 1.2));
+                            const r = isGold ? 2.5 + (i % 3) * 1.5 : sizeW * (0.12 + (i % 3) * 0.05);
+                            const g = ctx.createRadialGradient(bx, by, 0.5, bx, by, r * (isGold ? 2.5 : 1));
+                            g.addColorStop(0, `rgba(253, 224, 71, ${(0.7 * pulse).toFixed(2)})`);
+                            g.addColorStop(1, 'rgba(251, 191, 36, 0)');
+                            ctx.fillStyle = g;
+                            ctx.beginPath();
+                            ctx.arc(bx, by, r * (isGold ? 2.5 : 1), 0, Math.PI * 2);
+                            ctx.fill();
+                        }
+                    } else if (layer.preset === 'candle_flame' || layer.preset === 'fireplace_sparks') {
+                        const isFireplace = layer.preset === 'fireplace_sparks';
+                        const flames = isFireplace ? 5 : 1;
+                        for (let f = 0; f < flames; f++) {
+                            const fx = isFireplace ? cx + (f - 2) * (sizeW * 0.18) : cx;
+                            const fy = cy + (isFireplace ? sizeW * 0.1 : 0);
+                            const pulse = 0.8 + 0.2 * Math.sin(t * 8 * spd + f * 1.4);
+                            const glowR = sizeW * (isFireplace ? 0.28 : 0.55) * pulse;
+                            const g = ctx.createRadialGradient(fx, fy, 1, fx, fy, glowR);
+                            g.addColorStop(0, 'rgba(253, 186, 116, 0.72)');
+                            g.addColorStop(1, 'rgba(249, 115, 22, 0)');
+                            ctx.fillStyle = g;
+                            ctx.beginPath();
+                            ctx.arc(fx, fy, glowR, 0, Math.PI * 2);
+                            ctx.fill();
+
+                            ctx.fillStyle = '#fef08a';
+                            ctx.beginPath();
+                            ctx.moveTo(fx + Math.sin(t * 10 * spd + f) * 2, fy - glowR * 0.68);
+                            ctx.lineTo(fx + glowR * 0.24, fy + glowR * 0.15);
+                            ctx.lineTo(fx - glowR * 0.24, fy + glowR * 0.15);
+                            ctx.closePath();
+                            ctx.fill();
+                        }
+                    } else if (layer.preset === 'water_shimmer') {
+                        for (let r = 0; r < 8; r++) {
+                            const ry = cy + (r - 3.5) * (sizeW * 0.055);
+                            const pulse = 0.3 + 0.7 * (0.5 + 0.5 * Math.sin(t * 2.6 * spd + r * 0.9));
+                            const rw = sizeW * (0.4 + (r / 8) * 0.5);
+                            const rx = cx + Math.sin(t * 1.4 * spd + r) * (sizeW * 0.08);
+                            ctx.fillStyle = `rgba(255, 224, 155, ${(0.55 * pulse).toFixed(2)})`;
+                            ctx.fillRect(rx - rw / 2, ry - 1.5, rw, 2.5);
+                        }
+                    }
+
+                    ctx.restore();
+                }
+            }
+        }
+
         // 2) Draw Audio Spectrum Visualizer
         const vCanvas = previewVisualizerCanvas.value;
         if (vCanvas && visualizerStyle.value !== 'none') {
@@ -627,6 +823,9 @@ async function fetchLoopData(): Promise<void> {
         overlays.value = res.library.overlays;
         if (res.library.atmosphere_presets && res.library.atmosphere_presets.length > 0) {
             atmospherePresets.value = res.library.atmosphere_presets;
+        }
+        if (res.library.element_presets && res.library.element_presets.length > 0) {
+            elementPresets.value = res.library.element_presets;
         }
 
         const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
@@ -783,6 +982,110 @@ async function handleGenerateAiVisual(): Promise<void> {
     }
 }
 
+function addPresetElementLayer(preset: ElementPresetOption): void {
+    const offset = (elementLayers.value.length % 5) * 6;
+    const id = `el_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const layer: ElementLayerItem = {
+        id,
+        kind: 'preset',
+        preset: preset.id,
+        asset_uuid: null,
+        label: preset.label,
+        x_pct: Math.min(82, 42 + offset),
+        y_pct: Math.min(80, 40 + offset),
+        scale_pct: preset.default_scale_pct || 14,
+        opacity: 92,
+        blend: 'normal',
+        speed: 1.0,
+    };
+    elementLayers.value = [...elementLayers.value, layer];
+    selectedElementId.value = id;
+    noticeMsg.value = `Elemen "${preset.label}" ditambahkan — geser (drag & drop) langsung di Preview ke posisi yang diinginkan!`;
+}
+
+async function handleUploadCustomElement(e: Event): Promise<void> {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    input.value = '';
+    uploadingCustomElement.value = true;
+    errorMsg.value = null;
+    try {
+        const res = await api.uploadMusicLoopAsset('overlay', file);
+        const asset = res.asset;
+        overlays.value = [asset, ...overlays.value];
+        const id = `el_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        elementLayers.value = [
+            ...elementLayers.value,
+            {
+                id,
+                kind: 'custom',
+                preset: null,
+                asset_uuid: asset.uuid,
+                label: asset.name,
+                x_pct: 50,
+                y_pct: 48,
+                scale_pct: 20,
+                opacity: 92,
+                blend: asset.kind === 'video' ? 'screen' : 'normal',
+                speed: 1.0,
+            },
+        ];
+        selectedElementId.value = id;
+        noticeMsg.value = `Elemen "${asset.name}" diunggah! Geser posisinya langsung di layar Preview.`;
+    } catch (err) {
+        errorMsg.value = extractApiError(err).message;
+    } finally {
+        uploadingCustomElement.value = false;
+    }
+}
+
+function removeElementLayer(id: string): void {
+    elementLayers.value = elementLayers.value.filter((x) => x.id !== id);
+    if (selectedElementId.value === id) {
+        selectedElementId.value = elementLayers.value[0]?.id ?? null;
+    }
+}
+
+function findOverlayAsset(uuid: string | null): OverlayOption | null {
+    if (!uuid) return null;
+    return overlays.value.find((o) => o.uuid === uuid) || null;
+}
+
+// Drag & drop state for Element Layers directly on Live Preview
+let draggingElementId: string | null = null;
+
+function handleElementPointerDown(layer: ElementLayerItem, e: PointerEvent): void {
+    e.preventDefault();
+    e.stopPropagation();
+    selectedElementId.value = layer.id;
+    draggingElementId = layer.id;
+    updateDraggingPosition(e);
+    window.addEventListener('pointermove', updateDraggingPosition);
+    window.addEventListener('pointerup', stopDraggingElement);
+}
+
+function updateDraggingPosition(e: PointerEvent): void {
+    if (!draggingElementId || !previewStageEl.value) return;
+    const rect = previewStageEl.value.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const xPct = Math.max(3, Math.min(97, ((e.clientX - rect.left) / rect.width) * 100));
+    const yPct = Math.max(3, Math.min(97, ((e.clientY - rect.top) / rect.height) * 100));
+    const target = elementLayers.value.find((l) => l.id === draggingElementId);
+    if (target) {
+        target.x_pct = Math.round(xPct * 10) / 10;
+        target.y_pct = Math.round(yPct * 10) / 10;
+    }
+}
+
+function stopDraggingElement(): void {
+    draggingElementId = null;
+    if (typeof window !== 'undefined') {
+        window.removeEventListener('pointermove', updateDraggingPosition);
+        window.removeEventListener('pointerup', stopDraggingElement);
+    }
+}
+
 async function handleSubmitLoop(): Promise<void> {
     errorMsg.value = null;
     noticeMsg.value = null;
@@ -824,6 +1127,18 @@ async function handleSubmitLoop(): Promise<void> {
             visualizer_color: visualizerColor.value,
             visualizer_position: visualizerPosition.value,
             visualizer_opacity: visualizerOpacity.value,
+            element_layers: elementLayers.value.map((el) => ({
+                kind: el.kind,
+                preset: el.preset,
+                asset_uuid: el.asset_uuid,
+                label: el.label,
+                x_pct: el.x_pct,
+                y_pct: el.y_pct,
+                scale_pct: el.scale_pct,
+                opacity: el.opacity,
+                blend: el.blend,
+                speed: el.speed,
+            })),
             auto_drive_cleanup: autoDriveCleanup.value,
         });
         jobs.value = [res.job as unknown as LoopJobItem, ...jobs.value];
@@ -901,6 +1216,7 @@ onBeforeUnmount(() => {
         rafId = null;
     }
     stopAmbienceAudio();
+    stopDraggingElement();
     if (audioCtx) {
         audioCtx.close().catch(() => {});
         audioCtx = null;
@@ -974,6 +1290,8 @@ onBeforeUnmount(() => {
                     <select v-model="aiVisualStyle" class="rounded border border-slate-700 bg-slate-900 px-2 py-1 text-[11px] text-slate-200">
                         <option value="auto">🤖 Otomatis Cocok Lagu</option>
                         <option value="nature">🌿 Pemandangan Alam</option>
+                        <option value="cozy_cafe">☕ Kafe Bossa Nova / Cozy</option>
+                        <option value="luxury_lounge">🏨 Luxury Hotel Lobby / Jazz</option>
                         <option value="gradient">🌌 Atmosfer Gradien</option>
                         <option value="retro_lofi">🌆 Retro Animasi / Lo-Fi</option>
                     </select>
@@ -1170,6 +1488,74 @@ onBeforeUnmount(() => {
                         </button>
                     </div>
                     <input v-if="builtInOverlays.length > 0" v-model.number="builtinOpacity" type="range" min="25" max="100" class="w-full accent-purple-400" />
+                </div>
+
+                <!-- Draggable Animated Element Layers (butterfly, coffee steam, fireplace, leaves, bokeh, candle, custom GIF/video) -->
+                <div class="space-y-2 border-t border-slate-800 pt-2.5">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="text-[11px] font-bold text-amber-300">🦋 Elemen Hidup (Drag &amp; Drop di Preview · Auto-Loop)</span>
+                        <label class="cursor-pointer rounded-lg border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-300 hover:bg-amber-500/20">
+                            {{ uploadingCustomElement ? 'Mengunggah...' : '⬆️ Upload Elemen (GIF/PNG/MP4)' }}
+                            <input type="file" class="hidden" accept="image/png,image/gif,image/webp,video/mp4,video/webm" @change="handleUploadCustomElement" />
+                        </label>
+                    </div>
+                    <p class="text-[10px] text-slate-400">
+                        Klik elemen di bawah untuk ditempel ke foto statis, lalu <strong>seret (drag &amp; drop)</strong> langsung di layar Preview kanan (mis. kupu-kupu di bunga, uap di cangkir kopi, api di perapian).
+                    </p>
+                    <div class="flex flex-wrap gap-1.5">
+                        <button
+                            v-for="ep in elementPresets"
+                            :key="ep.id"
+                            type="button"
+                            :title="ep.description"
+                            class="rounded-lg border border-slate-700 bg-slate-900 px-2 py-1 text-[10px] font-semibold text-slate-200 transition hover:border-amber-400 hover:text-amber-300"
+                            @click="addPresetElementLayer(ep)"
+                        >
+                            + {{ ep.label }}
+                        </button>
+                    </div>
+
+                    <div v-if="elementLayers.length > 0" class="space-y-1.5 pt-1">
+                        <div
+                            v-for="el in elementLayers"
+                            :key="el.id"
+                            class="space-y-1.5 rounded-lg border p-2 text-[10px] transition"
+                            :class="selectedElementId === el.id ? 'border-sky-400 bg-sky-950/25' : 'border-slate-800 bg-slate-900/70'"
+                            @click="selectedElementId = el.id"
+                        >
+                            <div class="flex items-center justify-between gap-2">
+                                <span class="font-bold text-slate-200">
+                                    {{ el.label }}
+                                    <span class="ml-1 font-normal text-sky-300">(X:{{ Math.round(el.x_pct) }}% · Y:{{ Math.round(el.y_pct) }}%)</span>
+                                </span>
+                                <button
+                                    type="button"
+                                    class="rounded border border-rose-500/40 px-1.5 py-0.5 text-[10px] text-rose-300 hover:bg-rose-500/10"
+                                    @click.stop="removeElementLayer(el.id)"
+                                >
+                                    Hapus
+                                </button>
+                            </div>
+                            <div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                                <label class="flex items-center gap-1 text-slate-300">
+                                    <span>Size {{ el.scale_pct }}%</span>
+                                    <input v-model.number="el.scale_pct" type="range" min="5" max="65" class="w-full accent-sky-400" />
+                                </label>
+                                <label class="flex items-center gap-1 text-slate-300">
+                                    <span>Op {{ el.opacity }}%</span>
+                                    <input v-model.number="el.opacity" type="range" min="15" max="100" class="w-full accent-sky-400" />
+                                </label>
+                                <label v-if="el.kind === 'preset'" class="flex items-center gap-1 text-slate-300">
+                                    <span>Gerak {{ el.speed.toFixed(1) }}x</span>
+                                    <input v-model.number="el.speed" type="range" min="0.4" max="2.0" step="0.1" class="w-full accent-amber-400" />
+                                </label>
+                                <select v-else v-model="el.blend" class="rounded border border-slate-700 bg-slate-950 px-1.5 py-0.5 text-slate-200">
+                                    <option value="normal">Transparan Normal</option>
+                                    <option value="screen">Hapus Background Hitam</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
                 </div>
 
                 <!-- Custom overlay upload / pick -->
@@ -1379,8 +1765,10 @@ onBeforeUnmount(() => {
                 <!-- Stage Viewport -->
                 <div class="rounded-xl border border-slate-800 bg-slate-950 p-3">
                     <div
-                        class="relative overflow-hidden rounded-lg border border-slate-800 bg-black shadow-inner"
+                        ref="previewStageEl"
+                        class="relative select-none overflow-hidden rounded-lg border border-slate-800 bg-black shadow-inner"
                         :class="previewStageClass"
+                        @pointerdown="selectedElementId = null"
                     >
                         <!-- 1) Visual Background -->
                         <template v-if="selectedVisual">
@@ -1413,6 +1801,57 @@ onBeforeUnmount(() => {
                             ref="previewParticleCanvas"
                             class="pointer-events-none absolute inset-0 h-full w-full"
                         />
+
+                        <!-- 2.5) Preset Animated Element Layers Canvas + Interactive Drag & Drop Handles -->
+                        <canvas
+                            v-show="elementLayers.some((l) => l.kind === 'preset')"
+                            ref="previewElementsCanvas"
+                            class="pointer-events-none absolute inset-0 h-full w-full"
+                        />
+
+                        <div
+                            v-for="el in elementLayers"
+                            :key="el.id"
+                            class="absolute -translate-x-1/2 -translate-y-1/2 touch-none cursor-grab active:cursor-grabbing"
+                            :class="selectedElementId === el.id ? 'rounded border border-dashed border-sky-400 bg-sky-400/10 ring-1 ring-sky-400/40' : 'hover:rounded hover:border hover:border-dashed hover:border-sky-300/60'"
+                            :style="{
+                                left: `${el.x_pct}%`,
+                                top: `${el.y_pct}%`,
+                                width: `${el.scale_pct}%`,
+                                minHeight: '28px',
+                                aspectRatio: el.kind === 'preset' ? '1 / 1' : undefined,
+                                zIndex: selectedElementId === el.id ? 25 : 20,
+                            }"
+                            @pointerdown="handleElementPointerDown(el, $event)"
+                        >
+                            <template v-if="el.kind === 'custom' && findOverlayAsset(el.asset_uuid)">
+                                <video
+                                    v-if="findOverlayAsset(el.asset_uuid)?.kind === 'video'"
+                                    :src="findOverlayAsset(el.asset_uuid)?.url"
+                                    muted
+                                    loop
+                                    autoplay
+                                    playsinline
+                                    class="pointer-events-none h-auto w-full"
+                                    :class="el.blend === 'screen' ? 'mix-blend-screen' : ''"
+                                    :style="{ opacity: el.opacity / 100 }"
+                                />
+                                <img
+                                    v-else
+                                    :src="findOverlayAsset(el.asset_uuid)?.url"
+                                    :alt="el.label"
+                                    class="pointer-events-none h-auto w-full"
+                                    :class="el.blend === 'screen' ? 'mix-blend-screen' : ''"
+                                    :style="{ opacity: el.opacity / 100 }"
+                                />
+                            </template>
+                            <span
+                                v-if="selectedElementId === el.id"
+                                class="pointer-events-none -top-5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded bg-sky-500 px-1.5 py-0.5 text-[9px] font-bold text-slate-950 shadow absolute"
+                            >
+                                {{ el.label }} ({{ Math.round(el.x_pct) }}%, {{ Math.round(el.y_pct) }}%)
+                            </span>
+                        </div>
 
                         <!-- 3) Custom Uploaded Overlay -->
                         <template v-if="selectedCustomOverlay">

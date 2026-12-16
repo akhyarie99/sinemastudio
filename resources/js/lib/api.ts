@@ -1018,6 +1018,7 @@ export const api = {
             album_presets: Array<{ uuid: string; title: string; track_count: number; audio_asset_uuids: string[]; suggested_visual_uuid: string | null }>;
             overlays: Array<{ uuid: string; kind: string; mime: string; name: string; url: string }>;
             atmosphere_presets?: Array<{ id: string; label: string; description: string }>;
+            element_presets?: Array<{ id: string; label: string; description: string; default_scale_pct: number }>;
         };
     }> {
         const { data } = await http.get('/api/music/loop');
@@ -1036,7 +1037,7 @@ export const api = {
     },
 
     async generateMusicLoopAiVisual(payload: {
-        style: 'auto' | 'nature' | 'gradient' | 'retro_lofi';
+        style: 'auto' | 'nature' | 'gradient' | 'retro_lofi' | 'luxury_lounge' | 'cozy_cafe';
         aspect_ratio: '16:9' | '9:16' | '1:1';
         music_title?: string;
         music_styles?: string;
