@@ -39,8 +39,8 @@ final class AlbumPlannerService
      */
     public function generatePlan(User $user, MusicAlbum $album): MusicAlbum
     {
-        $trackCount = max(2, min(20, (int) $album->track_count));
-        $shotsPerTrack = max(4, min(12, (int) ($album->shots_per_track ?: 4)));
+        $trackCount = max(2, min(30, (int) $album->track_count));
+        $shotsPerTrack = $album->shots_per_track === 0 ? 0 : max(4, min(12, (int) ($album->shots_per_track ?? 4)));
         $lang = Language::query()->where('code', $album->language_code)->first();
         $langName = $lang !== null ? $lang->name : 'Bahasa Indonesia';
 
@@ -65,27 +65,69 @@ final class AlbumPlannerService
             ->values()
             ->all();
 
-        $system = 'Kamu adalah Music Producer & Music Video Director profesional. '
-            ."Tugasmu menyusun 1 Album Musik Lengkap ({$trackCount} lagu/track berurutan) dari satu ide besar, "
-            .'termasuk lirik lagu siap nyanyi, prompt & tag gaya bahasa Inggris untuk generator musik AI (MuGen/Suno style), '
-            ."serta {$shotsPerTrack} shot prompt video klip sinematik per track dengan kesinambungan karakter yang konsisten di seluruh album. "
-            ."Bahasa lirik utama: {$langName}. Gaya visual video klip: {$styleName} ({$styleSuffix}). "
-            .'Pastikan setiap lagu memiliki progression emosi yang saling melengkapi dari Track 1 sampai Track terakhir, '
-            .'judul track dan nuansa aransemen tidak mengulang album sebelumnya, '
-            .'dan JANGAN menyebut nama artis asli berhak cipta dalam tag gaya maupun prompt.';
+        $system = $shotsPerTrack === 0
+            ? 'Kamu adalah Music Producer & Playlist Curator profesional. '
+                ."Tugasmu menyusun {$trackCount} lagu/track playlist relaksasi atau musik berurutan dari satu ide besar "
+                .'untuk kebutuhan musik latar / Looping Studio 1–10 jam. '
+                .'Sertakan lirik (jika bukan instrumental) serta prompt & tag gaya bahasa Inggris yang kaya variasi instrumen untuk generator musik AI (MuGen/Suno style). '
+                ."Bahasa utama: {$langName}. "
+                .'Pastikan setiap lagu memiliki progression mood yang halus dan menenangkan dari Track 1 sampai Track terakhir, '
+                .'judul track dan nuansa aransemen tidak mengulang album sebelumnya, '
+                .'dan JANGAN menyebut nama artis asli berhak cipta dalam tag gaya maupun prompt.'
+            : 'Kamu adalah Music Producer & Music Video Director profesional. '
+                ."Tugasmu menyusun 1 Album Musik Lengkap ({$trackCount} lagu/track berurutan) dari satu ide besar, "
+                .'termasuk lirik lagu siap nyanyi, prompt & tag gaya bahasa Inggris untuk generator musik AI (MuGen/Suno style), '
+                ."serta {$shotsPerTrack} shot prompt video klip sinematik per track dengan kesinambungan karakter yang konsisten di seluruh album. "
+                ."Bahasa lirik utama: {$langName}. Gaya visual video klip: {$styleName} ({$styleSuffix}). "
+                .'Pastikan setiap lagu memiliki progression emosi yang saling melengkapi dari Track 1 sampai Track terakhir, '
+                .'judul track dan nuansa aransemen tidak mengulang album sebelumnya, '
+                .'dan JANGAN menyebut nama artis asli berhak cipta dalam tag gaya maupun prompt.';
 
         $userPrompt = implode("\n", array_filter([
             "Judul Album: {$album->title}",
             "Ide / Tema Besar Album: {$album->theme_idea}",
             "Genre Utama: {$album->genre}",
             "Jumlah Track: {$trackCount} lagu",
-            "Jumlah Shot Video Klip per Track: {$shotsPerTrack} adegan berurutan",
-            "Rasio Video Klip: {$album->aspect_ratio}",
-            $lockBlock !== '' ? "Karakter Utama Wajib Konsisten:\n{$lockBlock}" : 'Tentukan juga profil visual karakter/tokoh utama video klip yang konsisten di seluruh album.',
+            $shotsPerTrack === 0
+                ? 'Mode: Khusus Audio Playlist / Studio Looping (TIDAK perlu membuat shot adegan video klip).'
+                : "Jumlah Shot Video Klip per Track: {$shotsPerTrack} adegan berurutan",
+            $shotsPerTrack > 0 ? "Rasio Video Klip: {$album->aspect_ratio}" : null,
+            $shotsPerTrack > 0
+                ? ($lockBlock !== '' ? "Karakter Utama Wajib Konsisten:\n{$lockBlock}" : 'Tentukan juga profil visual karakter/tokoh utama video klip yang konsisten di seluruh album.')
+                : null,
             $usedTrackTitles !== []
                 ? 'DAFTAR JUDUL LAGU YANG SUDAH PERNAH DIPAKAI DI ALBUM LAIN (WAJIB HINDARI — dilarang memakai judul atau konsep yang sama/mirip, ciptakan 100% judul lagu, lirik, dan suasana adegan baru): '.implode(', ', array_slice($usedTrackTitles, 0, 80))
                 : null,
         ]));
+
+        $trackProperties = [
+            'position' => ['type' => 'integer'],
+            'title' => ['type' => 'string'],
+            'styles' => ['type' => 'string'],
+            'mugen_prompt' => ['type' => 'string'],
+            'lyrics' => ['type' => 'string'],
+            'is_instrumental' => ['type' => 'boolean'],
+        ];
+        $trackRequired = ['position', 'title', 'styles', 'mugen_prompt', 'lyrics', 'is_instrumental'];
+        if ($shotsPerTrack > 0) {
+            $trackRequired[] = 'shots';
+            $trackProperties['shots'] = [
+                'type' => 'array',
+                'minItems' => $shotsPerTrack,
+                'maxItems' => $shotsPerTrack,
+                'items' => [
+                    'type' => 'object',
+                    'required' => ['position', 'visual_prompt', 'camera_motion', 'lyric_cue', 'duration_seconds'],
+                    'properties' => [
+                        'position' => ['type' => 'integer'],
+                        'visual_prompt' => ['type' => 'string'],
+                        'camera_motion' => ['type' => 'string'],
+                        'lyric_cue' => ['type' => 'string'],
+                        'duration_seconds' => ['type' => 'integer'],
+                    ],
+                ],
+            ];
+        }
 
         $schema = [
             'type' => 'object',
@@ -99,31 +141,8 @@ final class AlbumPlannerService
                     'maxItems' => $trackCount,
                     'items' => [
                         'type' => 'object',
-                        'required' => ['position', 'title', 'styles', 'mugen_prompt', 'lyrics', 'is_instrumental', 'shots'],
-                        'properties' => [
-                            'position' => ['type' => 'integer'],
-                            'title' => ['type' => 'string'],
-                            'styles' => ['type' => 'string'],
-                            'mugen_prompt' => ['type' => 'string'],
-                            'lyrics' => ['type' => 'string'],
-                            'is_instrumental' => ['type' => 'boolean'],
-                            'shots' => [
-                                'type' => 'array',
-                                'minItems' => $shotsPerTrack,
-                                'maxItems' => $shotsPerTrack,
-                                'items' => [
-                                    'type' => 'object',
-                                    'required' => ['position', 'visual_prompt', 'camera_motion', 'lyric_cue', 'duration_seconds'],
-                                    'properties' => [
-                                        'position' => ['type' => 'integer'],
-                                        'visual_prompt' => ['type' => 'string'],
-                                        'camera_motion' => ['type' => 'string'],
-                                        'lyric_cue' => ['type' => 'string'],
-                                        'duration_seconds' => ['type' => 'integer'],
-                                    ],
-                                ],
-                            ],
-                        ],
+                        'required' => $trackRequired,
+                        'properties' => $trackProperties,
                     ],
                 ],
             ],

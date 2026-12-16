@@ -61,8 +61,8 @@ final class MusicAlbumController extends Controller
             'genre' => ['nullable', 'string', 'max:255'],
             'language_code' => ['nullable', 'string', 'max:16'],
             'aspect_ratio' => ['nullable', 'in:16:9,9:16,1:1'],
-            'track_count' => ['required', 'integer', 'min:2', 'max:20'],
-            'shots_per_track' => ['nullable', 'integer', 'min:4', 'max:12'],
+            'track_count' => ['required', 'integer', 'min:2', 'max:30'],
+            'shots_per_track' => ['nullable', 'integer', 'min:0', 'max:12'],
             'visual_style_id' => ['nullable', 'string', 'max:64'],
             'character_dna' => ['nullable', 'array'],
             'auto_plan' => ['sometimes', 'boolean'],
@@ -167,7 +167,7 @@ final class MusicAlbumController extends Controller
         /** @var User $user */
         $user = $request->user();
         $validated = $request->validate([
-            'shots_per_track' => ['nullable', 'integer', 'min:4', 'max:12'],
+            'shots_per_track' => ['nullable', 'integer', 'min:0', 'max:12'],
         ]);
         if (isset($validated['shots_per_track'])) {
             $album->forceFill(['shots_per_track' => (int) $validated['shots_per_track']])->save();
@@ -552,7 +552,7 @@ final class MusicAlbumController extends Controller
         /** @var User $user */
         $user = $request->user();
         $validated = $request->validate([
-            'shots_per_track' => ['nullable', 'integer', 'min:4', 'max:12'],
+            'shots_per_track' => ['nullable', 'integer', 'min:0', 'max:12'],
         ]);
         if (isset($validated['shots_per_track'])) {
             $album->forceFill(['shots_per_track' => (int) $validated['shots_per_track']])->save();
@@ -600,7 +600,7 @@ final class MusicAlbumController extends Controller
             'language_code' => $album->language_code,
             'aspect_ratio' => $album->aspect_ratio,
             'track_count' => $album->track_count,
-            'shots_per_track' => (int) ($album->shots_per_track ?: 4),
+            'shots_per_track' => (int) ($album->shots_per_track ?? 4),
             'visual_style_id' => $album->visual_style_id,
             'character_dna' => $album->character_dna,
             'character_lock_summary' => $album->character_lock_summary,

@@ -165,6 +165,7 @@ interface AlbumTemplate {
     genre: string;
     language: string;
     trackCount: number;
+    shotsPerTrack?: number;
     aspect: '16:9' | '9:16' | '1:1';
     characterLock: string;
 }
@@ -209,6 +210,28 @@ const albumTemplates: AlbumTemplate[] = [
         trackCount: 5,
         aspect: '16:9',
         characterLock: 'Wanita Indonesia 25 tahun berambut sebahu mengenakan trench coat cokelat muda membawa payung transparan di jalanan kota senja yang memantulkan lampu jalan hangat',
+    },
+    {
+        badge: '🎷 Luxury Jazz & Saxophone',
+        title: 'Velvet Midnight Lounge — Saxophone & Piano',
+        idea: 'Sophisticated smooth jazz saxophone and velvet grand piano playlist crafted for a luxury five-star hotel lobby at twilight: warm acoustic upright bass, brushed jazz drums, golden twilight cocktails, fireplace calm, and effortless late-night elegance.',
+        genre: 'Smooth Jazz Saxophone, Warm Grand Piano & Luxury Hotel Lounge Instrumental',
+        language: 'en',
+        trackCount: 15,
+        shotsPerTrack: 0,
+        aspect: '16:9',
+        characterLock: '',
+    },
+    {
+        badge: '☕ Cafe Bossa Nova',
+        title: 'Golden Hour Coffee Shop — Bossa Nova Jazz',
+        idea: 'Warm sunlit European coffee shop ambience with smooth nylon-string bossa nova guitar, gentle brushed percussion, melodic muted trumpet and warm flute harmonies for morning focus, cozy reading, and good mood.',
+        genre: 'Acoustic Bossa Nova Jazz, Warm Nylon Guitar & Cozy Cafe Lounge',
+        language: 'en',
+        trackCount: 15,
+        shotsPerTrack: 0,
+        aspect: '16:9',
+        characterLock: '',
     },
     {
         badge: '📱 Shorts Hikmah (9:16)',
@@ -325,6 +348,7 @@ function applyAlbumTemplate(tpl: AlbumTemplate, forceFreshTwist = false): void {
     albumGenre.value = tpl.genre;
     albumLanguage.value = tpl.language;
     albumTrackCount.value = tpl.trackCount;
+    albumShotsPerTrack.value = typeof tpl.shotsPerTrack === 'number' ? tpl.shotsPerTrack : 4;
     albumAspect.value = tpl.aspect;
     noticeMsg.value = alreadyExists || forceFreshTwist
         ? `Variasi baru "${albumTitle.value}" disiapkan! AI juga otomatis menghindari semua judul lagu dari album Anda sebelumnya.`
@@ -489,10 +513,10 @@ async function handleCreateAlbum(): Promise<void> {
             genre: albumGenre.value.trim() || 'Pop Balada',
             language_code: albumLanguage.value,
             aspect_ratio: albumAspect.value,
-            track_count: Math.max(2, Math.min(20, Number(albumTrackCount.value) || 5)),
+            track_count: Math.max(2, Math.min(30, Number(albumTrackCount.value) || 5)),
             shots_per_track: albumShotsPerTrack.value,
-            visual_style_id: albumVisualStyle.value || null,
-            character_dna: charDna,
+            visual_style_id: albumShotsPerTrack.value === 0 ? null : (albumVisualStyle.value || null),
+            character_dna: albumShotsPerTrack.value === 0 ? null : charDna,
             auto_plan: true,
         });
         const created = res.album as { uuid: string };
@@ -827,17 +851,19 @@ onBeforeUnmount(() => {
                             v-model.number="albumTrackCount"
                             type="number"
                             min="2"
-                            max="20"
+                            max="30"
                             class="w-20 rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100"
                         />
+                        <span class="text-[11px] text-slate-400">(maks 30)</span>
                     </div>
                 </div>
 
                 <div>
-                    <span class="mb-1.5 block font-semibold text-slate-300">Jumlah Shot Visual per Lagu</span>
+                    <span class="mb-1.5 block font-semibold text-slate-300">Mode Visual &amp; Jumlah Shot Video Klip per Lagu</span>
                     <div class="flex flex-wrap items-center gap-1.5">
                         <button
                             v-for="sc in [
+                                { count: 0, label: '🎵 0 Shot (Audio Playlist / Studio Looping)' },
                                 { count: 4, label: '4 Shot (Standar)' },
                                 { count: 8, label: '8 Shot (Variatif 3–4 mnt)' },
                                 { count: 12, label: '12 Shot (Dinamis)' },
@@ -851,36 +877,44 @@ onBeforeUnmount(() => {
                             {{ sc.label }}
                         </button>
                     </div>
+                    <p
+                        v-if="albumShotsPerTrack === 0"
+                        class="mt-2 rounded-lg border border-sky-500/30 bg-sky-500/10 p-2.5 text-[11px] text-sky-200"
+                    >
+                        <strong>Mode Playlist Audio Hemat (Khusus Studio Looping):</strong> AI hanya menyusun tracklist + prompt lagu massal (tanpa shot gambar video klip), sehingga setelah musik selesai di-generate bisa langsung dilempar ke <strong>Studio Looping 1–10 Jam</strong> pakai 1 foto statis + elemen hidup!
+                    </p>
                 </div>
 
-                <div class="grid grid-cols-2 gap-3">
-                    <label class="block">
-                        <span class="mb-1 block font-semibold text-slate-300">Rasio Video Klip</span>
-                        <select v-model="albumAspect" class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100">
-                            <option value="16:9">16:9 YouTube Album</option>
-                            <option value="9:16">9:16 Shorts / Reels</option>
-                            <option value="1:1">1:1 Square Visual</option>
-                        </select>
-                    </label>
-                    <label class="block">
-                        <span class="mb-1 block font-semibold text-slate-300">Gaya Visual Video Klip</span>
-                        <select v-model="albumVisualStyle" class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100">
-                            <option v-for="vs in visual_styles" :key="vs.slug" :value="vs.slug">
-                                {{ vs.icon }} {{ vs.name }}
-                            </option>
-                        </select>
-                    </label>
-                </div>
+                <template v-if="albumShotsPerTrack > 0">
+                    <div class="grid grid-cols-2 gap-3">
+                        <label class="block">
+                            <span class="mb-1 block font-semibold text-slate-300">Rasio Video Klip</span>
+                            <select v-model="albumAspect" class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100">
+                                <option value="16:9">16:9 YouTube Album</option>
+                                <option value="9:16">9:16 Shorts / Reels</option>
+                                <option value="1:1">1:1 Square Visual</option>
+                            </select>
+                        </label>
+                        <label class="block">
+                            <span class="mb-1 block font-semibold text-slate-300">Gaya Visual Video Klip</span>
+                            <select v-model="albumVisualStyle" class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100">
+                                <option v-for="vs in visual_styles" :key="vs.slug" :value="vs.slug">
+                                    {{ vs.icon }} {{ vs.name }}
+                                </option>
+                            </select>
+                        </label>
+                    </div>
 
-                <label class="block">
-                    <span class="mb-1 block font-semibold text-slate-300">Kunci Karakter Visual Video Klip (opsional)</span>
-                    <input
-                        v-model="albumCharacterLock"
-                        type="text"
-                        placeholder="Mis. Wanita berhijab pastel di kafe kaca saat hujan, atau biarkan AI menentukan"
-                        class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
-                    />
-                </label>
+                    <label class="block">
+                        <span class="mb-1 block font-semibold text-slate-300">Kunci Karakter Visual Video Klip (opsional)</span>
+                        <input
+                            v-model="albumCharacterLock"
+                            type="text"
+                            placeholder="Mis. Wanita berhijab pastel di kafe kaca saat hujan, atau biarkan AI menentukan"
+                            class="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-slate-100"
+                        />
+                    </label>
+                </template>
 
                 <button
                     type="button"
@@ -888,7 +922,13 @@ onBeforeUnmount(() => {
                     class="w-full rounded-xl bg-amber-400 px-4 py-3 text-xs font-extrabold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
                     @click="handleCreateAlbum"
                 >
-                    {{ busyCreateAlbum ? 'AI sedang menyusun tracklist, lirik & video clip...' : '✨ Buat Album & Susun Tracklist + Video Clip AI' }}
+                    {{
+                        busyCreateAlbum
+                            ? 'AI sedang menyusun tracklist lagu...'
+                            : albumShotsPerTrack === 0
+                              ? '🎵 Buat Playlist & Susun Tracklist Lagu Massal (Siap Looping)'
+                              : '✨ Buat Album & Susun Tracklist + Video Clip AI'
+                    }}
                 </button>
             </section>
 

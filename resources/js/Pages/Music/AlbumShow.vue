@@ -559,6 +559,7 @@ onBeforeUnmount(() => {
                     title="Jumlah adegan video per lagu saat Susun Ulang"
                     class="rounded-xl border border-slate-700 bg-slate-900 px-2.5 py-2 text-slate-200 focus:border-amber-400 focus:outline-none"
                 >
+                    <option :value="0">0 Shot (Playlist Audio / Looping)</option>
                     <option :value="4">4 Shot / Lagu</option>
                     <option :value="8">8 Shot / Lagu</option>
                     <option :value="12">12 Shot / Lagu</option>
@@ -579,7 +580,15 @@ onBeforeUnmount(() => {
                 >
                     {{ busyAction === 'all_music' ? 'Mengantrekan...' : '🎵 Generate Semua Lagu (MuGen)' }}
                 </button>
+                <Link
+                    v-if="readyAudioCount > 0"
+                    :href="`/music?tab=loop&album_uuid=${encodeURIComponent(album.uuid)}`"
+                    class="rounded-xl border border-emerald-400/50 bg-emerald-500/15 px-3.5 py-2 font-bold text-emerald-300 hover:bg-emerald-500/25"
+                >
+                    🔁 Lempar Semua Lagu ({{ readyAudioCount }}) ke Studio Looping
+                </Link>
                 <button
+                    v-if="(album.shots_per_track ?? 4) > 0"
                     type="button"
                     class="rounded-xl bg-amber-400 px-3.5 py-2 font-bold text-slate-950 hover:bg-amber-300"
                     @click="handleSendToFlow(openExtensionModal)"
@@ -972,8 +981,26 @@ onBeforeUnmount(() => {
                         </div>
                     </div>
 
-                    <!-- Kolom Kanan: Video Klip (4 Shot + Cloudflare + Flow + Render MV Single) -->
+                    <!-- Kolom Kanan: Video Klip (4+ Shot) atau Info Audio Playlist untuk Studio Looping -->
                     <div class="space-y-3 lg:col-span-7">
+                        <template v-if="(album.shots_per_track ?? 4) === 0 && track.video_clips.length === 0">
+                            <div class="space-y-3 rounded-xl border border-sky-500/30 bg-sky-950/20 p-4">
+                                <div class="flex flex-wrap items-center justify-between gap-2">
+                                    <h3 class="font-bold text-sky-300">🔁 Track Siap untuk Studio Looping (Mode Audio Playlist)</h3>
+                                    <Link
+                                        v-if="track.selected_audio_asset_uuid"
+                                        :href="trackLoopUrl(track)"
+                                        class="rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-slate-950 hover:bg-emerald-400"
+                                    >
+                                        🔁 Buka Track Ini di Looping
+                                    </Link>
+                                </div>
+                                <p class="text-[11px] text-slate-300">
+                                    Mode <strong>0 Shot</strong> tidak memerlukan pembuatan gambar per track. Setelah semua lagu di-generate, klik tombol <strong>🔁 Lempar Semua Lagu ke Studio Looping</strong> di kanan atas untuk memasang 1 gambar statis (Luxury Lounge / Sunset / Cafe) + elemen animasi hidup &amp; render 1–10 jam!
+                                </p>
+                            </div>
+                        </template>
+                        <template v-else>
                         <div class="flex flex-wrap items-center justify-between gap-2">
                             <h3 class="font-bold text-slate-200">🎬 Adegan Video Klip Track #{{ track.position }} ({{ track.video_clips.length }} Shot)</h3>
                             <div class="flex flex-wrap gap-1.5">
@@ -1040,6 +1067,7 @@ onBeforeUnmount(() => {
                                 <p class="line-clamp-3 text-[11px] text-slate-400">{{ shot.visual_prompt }}</p>
                             </div>
                         </div>
+                        </template>
 
                         <!-- SEO & Thumbnail Single MV Track -->
                         <div class="space-y-2.5 rounded-xl border border-slate-800 bg-slate-950/60 p-3">

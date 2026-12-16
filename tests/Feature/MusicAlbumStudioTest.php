@@ -831,3 +831,60 @@ it('auto-increments duplicate album titles to Vol. 2 and forbids repeating track
         ->and($res->json('album.tracks.0.title'))->toContain('Raindrop Rhythm (')
         ->and($res->json('album.tracks.1.title'))->toBe('Kyoto Tea Mist');
 });
+
+it('creates audio-only playlist albums with shots_per_track=0 and up to 30 tracks for Looping Studio', function () {
+    $this->seed(DatabaseSeeder::class);
+    $user = User::factory()->create();
+
+    Http::fake([
+        'https://generativelanguage.googleapis.com/v1beta/models?*' => Http::response(['models' => []], 200),
+        'https://generativelanguage.googleapis.com/v1beta/models/*:generateContent*' => function ($request) {
+            $body = $request->data();
+            $requiredTrackFields = $body['generationConfig']['responseSchema']['properties']['tracks']['items']['required'] ?? [];
+            expect($requiredTrackFields)->not->toContain('shots');
+
+            $tracks = [];
+            for ($i = 1; $i <= 25; $i++) {
+                $tracks[] = [
+                    'position' => $i,
+                    'title' => "Velvet Saxophone Breeze #{$i}",
+                    'styles' => 'smooth jazz saxophone, piano lounge, 74 bpm',
+                    'mugen_prompt' => "Instrumental luxury hotel lobby smooth jazz saxophone track {$i}",
+                    'lyrics' => '',
+                    'is_instrumental' => true,
+                ];
+            }
+
+            return Http::response([
+                'candidates' => [[
+                    'content' => ['parts' => [[
+                        'text' => json_encode([
+                            'character_name' => 'Lounge Curator',
+                            'character_visual_summary' => 'Luxury hotel lobby twilight jazz atmosphere',
+                            'tracks' => $tracks,
+                        ]),
+                    ]]],
+                ]],
+            ], 200);
+        },
+    ]);
+
+    app(ApiKeyService::class)->store($user, ApiKeyProvider::Gemini, ['api_key' => 'AIzaPlaylistModeKey01']);
+
+    $res = $this->actingAs($user)
+        ->postJson('/api/albums', [
+            'title' => 'Velvet Midnight Lounge — Saxophone & Piano',
+            'theme_idea' => 'Luxury five-star hotel lobby smooth jazz saxophone playlist.',
+            'genre' => 'Smooth Jazz Saxophone',
+            'language_code' => 'en',
+            'track_count' => 25,
+            'shots_per_track' => 0,
+            'auto_plan' => true,
+        ])
+        ->assertCreated();
+
+    expect($res->json('album.shots_per_track'))->toBe(0)
+        ->and($res->json('album.track_count'))->toBe(25)
+        ->and($res->json('album.tracks'))->toHaveCount(25)
+        ->and($res->json('album.tracks.0.video_clips'))->toBe([]);
+});

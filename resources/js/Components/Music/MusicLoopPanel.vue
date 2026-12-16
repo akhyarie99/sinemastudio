@@ -830,10 +830,14 @@ async function fetchLoopData(): Promise<void> {
 
         const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
         const paramAudio = params?.get('audio_asset_uuid') || '';
+        const paramAlbum = params?.get('album_uuid') || '';
         const paramVisual = params?.get('visual_asset_uuid') || '';
         const paramTitle = params?.get('title') || '';
 
-        if (paramAudio && audios.value.some((a) => a.asset_uuid === paramAudio)) {
+        const matchedAlbum = paramAlbum ? albumPresets.value.find((ap) => ap.uuid === paramAlbum) : null;
+        if (matchedAlbum) {
+            applyAlbumPreset(matchedAlbum);
+        } else if (paramAudio && audios.value.some((a) => a.asset_uuid === paramAudio)) {
             selectedAudioUuids.value = [paramAudio];
         } else if (selectedAudioUuids.value.length === 0 && audios.value.length > 0) {
             selectedAudioUuids.value = [audios.value[0].asset_uuid];
