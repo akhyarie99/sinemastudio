@@ -14,6 +14,7 @@ use App\Models\MusicGeneration;
 use App\Models\MusicLoopJob;
 use App\Models\Project;
 use App\Models\Scene;
+use App\Models\Shot;
 use Illuminate\Support\Str;
 
 /**
@@ -60,10 +61,12 @@ final class AssetFilenameResolver
         }
 
         if (in_array($asset->kind, [AssetKind::Video, AssetKind::Image, AssetKind::Ref, AssetKind::Render], true)) {
-            $column = $asset->kind === AssetKind::Video ? 'video_asset_id' : 'image_asset_id';
-            $suffix = $asset->kind === AssetKind::Image ? '_Visual' : '';
-            if ($asset->kind !== AssetKind::Render && ($name = $this->resolveSceneAssetFilename($asset, $column, $projectPart, $suffix, $ext))) {
-                return $name;
+            if ($asset->kind !== AssetKind::Render) {
+                $column = $asset->kind === AssetKind::Video ? 'video_asset_id' : 'image_asset_id';
+                $suffix = $asset->kind === AssetKind::Image ? '_Visual' : '';
+                if ($name = $this->resolveShotAssetFilename($asset, $column, $projectPart, $suffix, $ext)) {
+                    return $name;
+                }
             }
 
             if ($project !== null && $projectPart !== '') {
@@ -167,7 +170,7 @@ final class AssetFilenameResolver
         }
 
         $albumDirect = MusicAlbum::query()
-            ->where('compiled_video_asset_id', $asset->id)
+            ->where('compiled_asset_id', $asset->id)
             ->orWhere('thumbnail_asset_id', $asset->id)
             ->first(['id', 'title']);
         if ($albumDirect !== null) {
@@ -286,13 +289,13 @@ final class AssetFilenameResolver
 
         $album = null;
         if (! empty($meta['album_uuid'])) {
-            $album = MusicAlbum::query()->where('uuid', (string) $meta['album_uuid'])->first(['id', 'title', 'compiled_video_asset_id', 'thumbnail_asset_id']);
+            $album = MusicAlbum::query()->where('uuid', (string) $meta['album_uuid'])->first(['id', 'title', 'compiled_asset_id', 'thumbnail_asset_id']);
         }
         if ($album === null) {
             $album = MusicAlbum::query()
-                ->where('compiled_video_asset_id', $asset->id)
+                ->where('compiled_asset_id', $asset->id)
                 ->orWhere('thumbnail_asset_id', $asset->id)
-                ->first(['id', 'title', 'compiled_video_asset_id', 'thumbnail_asset_id']);
+                ->first(['id', 'title', 'compiled_asset_id', 'thumbnail_asset_id']);
         }
 
         if ($album !== null) {
@@ -361,6 +364,38 @@ final class AssetFilenameResolver
         $sceneTitle = $this->cleanPart((string) $scene->title, 30);
         if ($sceneTitle !== '') {
             $parts[] = $sceneTitle;
+        }
+
+        $base = implode('_', $parts).$suffix;
+
+        return "{$base}.{$ext}";
+    }
+
+    private function resolveShotAssetFilename(
+        Asset $asset,
+        string $column,
+        string $projectPart,
+        string $suffix,
+        string $ext,
+    ): ?string {
+        $shot = Shot::query()
+            ->with('scene:id,position,title')
+            ->where($column, $asset->id)
+            ->first(['id', 'scene_id', 'position', 'title']);
+        if ($shot === null) {
+            return null;
+        }
+
+        $scenePos = str_pad((string) max(1, (int) ($shot->scene?->position ?? 1)), 2, '0', STR_PAD_LEFT);
+        $shotPos = str_pad((string) max(1, (int) $shot->position), 2, '0', STR_PAD_LEFT);
+        $parts = [];
+        if ($projectPart !== '') {
+            $parts[] = $projectPart;
+        }
+        $parts[] = "Adegan_{$scenePos}_Shot_{$shotPos}";
+        $shotTitle = $this->cleanPart((string) $shot->title, 28);
+        if ($shotTitle !== '') {
+            $parts[] = $shotTitle;
         }
 
         $base = implode('_', $parts).$suffix;

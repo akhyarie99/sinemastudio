@@ -12,6 +12,7 @@ use App\Models\MusicGeneration;
 use App\Models\MusicLoopJob;
 use App\Models\Project;
 use App\Models\Scene;
+use App\Models\Shot;
 use App\Models\User;
 use App\Models\UserDriveConnection;
 use App\Services\Storage\AssetFilenameResolver;
@@ -183,6 +184,38 @@ it('resolves human-readable download and Google Drive filenames for album tracks
         'voice_asset_id' => $voAsset->id,
     ]);
     expect($resolver->resolveFilename($voAsset))->toBe('Kisah_Malam_Tenang_Adegan_01_Pembuka_Senja_VO.mp3');
+
+    $shotImage = Asset::query()->create([
+        'user_id' => $owner->id,
+        'project_id' => $project->id,
+        'kind' => AssetKind::Image,
+        'disk' => 'local',
+        'path' => 'studio/1/image/random-shot.png',
+        'mime' => 'image/png',
+        'size_bytes' => 512,
+        'source' => AssetSource::Cloudflare,
+    ]);
+    $scene = Scene::query()->where('project_id', $project->id)->firstOrFail();
+    Shot::query()->create([
+        'scene_id' => $scene->id,
+        'position' => 2,
+        'title' => 'Lentera Malam',
+        'image_prompt' => 'candlelight',
+        'image_asset_id' => $shotImage->id,
+    ]);
+    expect($resolver->resolveFilename($shotImage))->toBe('Kisah_Malam_Tenang_Adegan_01_Shot_02_Lentera_Malam_Visual.png');
+
+    $albumCompiled = Asset::query()->create([
+        'user_id' => $owner->id,
+        'kind' => AssetKind::Render,
+        'disk' => 'local',
+        'path' => 'studio/1/render/random-album-compiled.mp4',
+        'mime' => 'video/mp4',
+        'size_bytes' => 2048,
+        'source' => AssetSource::External,
+    ]);
+    $album->forceFill(['compiled_asset_id' => $albumCompiled->id])->save();
+    expect($resolver->resolveFilename($albumCompiled))->toBe('Spa_Relaxation_Oasis_Full_Album.mp4');
 
     $loopAsset = Asset::query()->create([
         'user_id' => $owner->id,
