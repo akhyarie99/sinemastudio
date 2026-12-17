@@ -16,6 +16,11 @@ final class GoogleDriveService
 {
     public const SCOPE_DRIVE_FILE = 'https://www.googleapis.com/auth/drive.file';
 
+    public function __construct(
+        private readonly AssetFilenameResolver $filenameResolver,
+    ) {
+    }
+
     public function ensureAccessToken(UserDriveConnection $conn): string
     {
         $cached = $conn->decryptedAccessToken();
@@ -171,16 +176,22 @@ final class GoogleDriveService
             throw new RuntimeException('Berkas lokal asset tidak ditemukan untuk diunggah ke Drive.');
         }
 
+        $folderContext = $this->filenameResolver->resolveDriveFolderContext($asset);
+        $folderProject = $folderContext['project'];
+        if (($folderProject === null || $folderProject === '' || $folderProject === 'Umum') && $projectTitle !== null && trim($projectTitle) !== '') {
+            $folderProject = $projectTitle;
+        }
+
         $folderInfo = $this->ensureProjectFolderPath(
             $conn,
-            $projectTitle,
-            $asset->project?->series?->title,
-            $asset->project?->category,
+            $folderProject,
+            $folderContext['series'],
+            $folderContext['category'],
         );
         $accessToken = $folderInfo['access_token'];
         $targetFolderId = $folderInfo['folder_id'];
 
-        $filename = basename($asset->path);
+        $filename = $this->filenameResolver->resolveFilename($asset);
         $byteSize = (int) ($disk->size($asset->path) ?: $asset->size_bytes ?: 0);
 
         // Initiate resumable upload session so small WAVs and multi-GB MP4s both upload reliably.
@@ -336,5 +347,45 @@ final class GoogleDriveService
         }
 
         return $res->body();
+    }
+
+    /**
+     * Rename an existing Google Drive file only when its current Drive name differs from $newName.
+     *
+     * @return 'renamed'|'unchanged'|'missing'
+     */
+    public function renameFileIfNeeded(UserDriveConnection $conn, string $fileId, string $newName): string
+    {
+        if (trim($fileId) === '' || trim($newName) === '') {
+            return 'missing';
+        }
+
+        $accessToken = $this->ensureAccessToken($conn);
+        $metaRes = Http::withToken($accessToken)
+            ->timeout(15)
+            ->get("https://www.googleapis.com/drive/v3/files/{$fileId}", [
+                'fields' => 'id,name,trashed',
+            ]);
+
+        if (! $metaRes->successful() || (bool) ($metaRes->json('trashed') ?? false)) {
+            return 'missing';
+        }
+
+        $currentName = (string) ($metaRes->json('name') ?? '');
+        if ($currentName === $newName) {
+            return 'unchanged';
+        }
+
+        $patchRes = Http::withToken($accessToken)
+            ->timeout(15)
+            ->patch("https://www.googleapis.com/drive/v3/files/{$fileId}", [
+                'name' => $newName,
+            ]);
+
+        if (! $patchRes->successful()) {
+            throw new RuntimeException('Gagal mengubah nama file Google Drive: '.$patchRes->body());
+        }
+
+        return 'renamed';
     }
 }

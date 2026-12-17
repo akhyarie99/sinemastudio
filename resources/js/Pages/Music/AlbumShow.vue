@@ -995,9 +995,19 @@ onBeforeUnmount(() => {
 
                         <!-- Audio Variasi dari MuGen -->
                         <div class="space-y-2 rounded-xl border border-slate-800 bg-slate-950/70 p-3">
-                            <div class="flex items-center justify-between">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
                                 <span class="font-bold text-amber-300">🎧 Audio Track Terpilih</span>
-                                <span v-if="track.selected_audio_url" class="text-[11px] text-emerald-400">Siap Kompilasi ✓</span>
+                                <div class="flex items-center gap-2">
+                                    <button
+                                        v-if="track.selected_audio_url"
+                                        type="button"
+                                        class="rounded-md border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-100 hover:bg-slate-700"
+                                        @click="downloadFileFromUrl(track.selected_audio_url!, safeFilename(String(track.position).padStart(2, '0') + '_' + (track.title || 'Track'), 'mp3'))"
+                                    >
+                                        ⬇️ Unduh MP3
+                                    </button>
+                                    <span v-if="track.selected_audio_url" class="text-[11px] text-emerald-400">Siap Kompilasi ✓</span>
+                                </div>
                             </div>
                             <audio v-if="track.selected_audio_url" :src="track.selected_audio_url" controls class="h-8 w-full" />
 
@@ -1032,6 +1042,14 @@ onBeforeUnmount(() => {
                                         {{ track.selected_music_file_id === f.id ? `✓ Varian #${f.variant} Dipakai` : `Pakai Varian #${f.variant}` }}
                                     </button>
                                     <audio v-if="f.url" :src="f.url" controls class="h-7 flex-1" />
+                                    <button
+                                        v-if="f.url"
+                                        type="button"
+                                        class="rounded-md border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] font-semibold text-slate-200 hover:bg-slate-700"
+                                        @click="downloadFileFromUrl(f.url!, safeFilename(String(track.position).padStart(2, '0') + '_' + (track.title || 'Track') + '_V' + f.variant, 'mp3'))"
+                                    >
+                                        ⬇️ MP3
+                                    </button>
                                 </div>
                             </div>
                         </div>

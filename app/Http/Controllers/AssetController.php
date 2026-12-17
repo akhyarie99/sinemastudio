@@ -4,21 +4,20 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
-use App\Enums\AssetKind;
 use App\Models\Asset;
-use App\Models\Scene;
+use App\Services\Storage\AssetFilenameResolver;
 use App\Services\Studio\AssetService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 final class AssetController extends Controller
 {
     public function __construct(
         private readonly AssetService $assetService,
+        private readonly AssetFilenameResolver $filenameResolver,
     ) {
     }
 
@@ -70,34 +69,6 @@ final class AssetController extends Controller
 
     private function resolveDownloadFilename(Asset $asset): string
     {
-        $ext = strtolower(pathinfo($asset->path, PATHINFO_EXTENSION) ?: 'bin');
-
-        if ($asset->kind === AssetKind::Audio) {
-            $asset->loadMissing('project:id,title');
-            $scene = Scene::query()->where('voice_asset_id', $asset->id)->first(['id', 'position', 'title']);
-            $project = $asset->project;
-            $projectTitle = trim((string) ($project !== null ? $project->title : ''));
-
-            $parts = [];
-            if ($projectTitle !== '') {
-                $parts[] = Str::limit(Str::slug($projectTitle, '_'), 45, '');
-            }
-            if ($scene !== null) {
-                $scenePart = "Adegan_{$scene->position}";
-                if (trim($scene->title) !== '') {
-                    $scenePart .= '_'.Str::limit(Str::slug($scene->title, '_'), 30, '');
-                }
-                $parts[] = $scenePart;
-            } elseif ($parts !== []) {
-                $parts[] = 'VO';
-            }
-
-            $joined = trim(implode('_', array_filter($parts)), '_');
-            if ($joined !== '') {
-                return "{$joined}.{$ext}";
-            }
-        }
-
-        return basename($asset->path);
+        return $this->filenameResolver->resolveFilename($asset);
     }
 }
