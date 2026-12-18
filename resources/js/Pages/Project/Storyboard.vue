@@ -9,13 +9,22 @@ import { downloadFlowPacketFile, sendPacketToFlowExtension } from '@/lib/flowExt
 import { useCatalogStore } from '@/stores/catalog';
 import type { BatchItem, SceneItem, ShotItem } from '@/types/studio';
 
+interface StoryboardAngle {
+    title: string;
+    perspective: string;
+    hook: string;
+}
+
 interface StoryboardProjectProp {
     uuid: string;
     title: string;
+    topic?: string | null;
+    language_code?: string;
     duration_minutes: number;
     aspect_ratio: string;
     visual_style_id: number | null;
     voice_id: number | null;
+    angles?: StoryboardAngle[] | null;
     render_settings?: {
         secondary_visual_style_id?: number | null;
     } | null;
@@ -55,6 +64,70 @@ const batch = ref<BatchItem | null>(props.active_batch);
 const errorMessage = ref<string | null>(null);
 const copiedKey = ref<string | null>(null);
 const downloadingVoiceSceneId = ref<number | null>(null);
+
+const draftTopic = ref<string>(props.project.topic || props.project.title || '');
+const draftDuration = ref<number>(props.project.duration_minutes || 5);
+const draftAngles = ref<StoryboardAngle[]>(Array.isArray(props.project.angles) ? props.project.angles : []);
+const busyDraftAngles = ref(false);
+const busyDraftScriptIdx = ref<number | null>(null);
+
+async function pollDraftJob(uuid: string): Promise<Record<string, unknown> | null> {
+    for (let i = 0; i < 90; i++) {
+        const job = await api.getJob(uuid);
+        if (job.status === 'succeeded') {
+            return job.result;
+        }
+        if (job.status === 'failed') {
+            throw new Error(job.error_message || 'Proses AI gagal.');
+        }
+        await new Promise((r) => setTimeout(r, 1500));
+    }
+    throw new Error('Waktu tunggu job AI melebihi batas.');
+}
+
+async function handleStoryboardGenerateAngles(): Promise<void> {
+    if (!draftTopic.value.trim() || busyDraftAngles.value) {
+        return;
+    }
+    busyDraftAngles.value = true;
+    errorMessage.value = null;
+    flowNotice.value = 'Menyusun 3 pilihan sudut pandang cerita...';
+    try {
+        const { job } = await api.generateAngles(
+            props.project.uuid,
+            draftTopic.value.trim(),
+            props.project.language_code || 'id',
+        );
+        const result = await pollDraftJob(job.uuid);
+        draftAngles.value = Array.isArray(result?.angles) ? (result.angles as StoryboardAngle[]) : [];
+        flowNotice.value = '3 pilihan sudut pandang berhasil disusun! Pilih salah satu di bawah untuk membuat adegan.';
+    } catch (err) {
+        flowNotice.value = null;
+        errorMessage.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
+    } finally {
+        busyDraftAngles.value = false;
+    }
+}
+
+async function handleStoryboardGenerateScript(angleIdx: number): Promise<void> {
+    if (busyDraftScriptIdx.value !== null) {
+        return;
+    }
+    busyDraftScriptIdx.value = angleIdx;
+    errorMessage.value = null;
+    flowNotice.value = 'Sedang menulis naskah lengkap & membagi menjadi beberapa adegan + 4 shot...';
+    try {
+        const { job } = await api.generateScript(props.project.uuid, angleIdx, draftDuration.value);
+        await pollDraftJob(job.uuid);
+        flowNotice.value = 'Naskah & adegan berhasil dibuat! Memuat storyboard...';
+        router.reload();
+    } catch (err) {
+        flowNotice.value = null;
+        errorMessage.value = extractApiError(err).message || (err instanceof Error ? err.message : '');
+    } finally {
+        busyDraftScriptIdx.value = null;
+    }
+}
 
 async function handleDownloadSceneVo(scene: SceneItem): Promise<void> {
     if (!scene.voice_url || downloadingVoiceSceneId.value !== null) {
@@ -439,6 +512,74 @@ onBeforeUnmount(() => {
         <div v-if="errorMessage" class="mb-4 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
             {{ errorMessage }}
         </div>
+
+        <!-- Draft Recovery: 0 Adegan (Lanjutkan Pilih Angle -> Susun Naskah) -->
+        <section
+            v-if="scenes.length === 0"
+            class="mb-5 space-y-4 rounded-2xl border border-amber-500/40 bg-amber-500/5 p-5"
+        >
+            <div class="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                    <h2 class="text-sm font-bold text-amber-300">📝 Proyek Masih Draft (0 Adegan) — Lanjutkan Buat Naskah</h2>
+                    <p class="mt-1 text-xs text-slate-300">
+                        <template v-if="draftAngles.length > 0">
+                            3 sudut pandang cerita sudah disusun. Pilih durasi video lalu klik salah satu Angle di bawah ini untuk langsung membuat adegan-adegannya.
+                        </template>
+                        <template v-else>
+                            Belum ada sudut pandang (Angle) untuk proyek ini. Buat 3 pilihan Angle dari topik di bawah terlebih dahulu, lalu pilih salah satunya untuk menyusun adegan.
+                        </template>
+                    </p>
+                </div>
+                <label class="flex items-center gap-2 text-xs text-slate-200">
+                    <span>Durasi Video:</span>
+                    <select v-model.number="draftDuration" class="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-slate-100">
+                        <option v-for="m in [1, 3, 5, 8, 10, 15, 20, 30]" :key="m" :value="m">{{ m }} Menit</option>
+                    </select>
+                </label>
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+                <input
+                    v-model="draftTopic"
+                    type="text"
+                    placeholder="Topik / judul cerita..."
+                    class="min-w-[260px] flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100"
+                />
+                <button
+                    type="button"
+                    :disabled="busyDraftAngles || !draftTopic.trim()"
+                    class="rounded-xl border border-amber-400/50 bg-amber-400/15 px-4 py-2 text-xs font-bold text-amber-200 hover:bg-amber-400/25 disabled:opacity-50"
+                    @click="handleStoryboardGenerateAngles"
+                >
+                    {{ busyDraftAngles ? '⏳ Menyusun Angle...' : (draftAngles.length > 0 ? '↻ Susun Ulang 3 Angle' : '🎯 Generate 3 Angle') }}
+                </button>
+            </div>
+
+            <div v-if="draftAngles.length > 0" class="grid gap-3 md:grid-cols-3">
+                <article
+                    v-for="(angle, idx) in draftAngles"
+                    :key="idx"
+                    class="flex flex-col justify-between rounded-xl border border-slate-800 bg-slate-900/90 p-4 text-xs"
+                >
+                    <div>
+                        <span class="text-[10px] font-bold tracking-wider text-amber-400">ANGLE #{{ idx + 1 }}</span>
+                        <h3 class="mt-1 text-sm font-bold text-slate-100">{{ angle.title }}</h3>
+                        <p class="mt-1.5 leading-relaxed text-slate-300">{{ angle.perspective }}</p>
+                        <blockquote class="mt-2 rounded-lg border border-slate-800 bg-slate-950/70 p-2.5 italic text-amber-200">
+                            “{{ angle.hook }}”
+                        </blockquote>
+                    </div>
+                    <button
+                        type="button"
+                        :disabled="busyDraftScriptIdx !== null"
+                        class="mt-3 rounded-xl bg-amber-400 px-3.5 py-2 font-bold text-slate-950 hover:bg-amber-300 disabled:opacity-50"
+                        @click="handleStoryboardGenerateScript(idx)"
+                    >
+                        {{ busyDraftScriptIdx === idx ? '⏳ Sedang Menyusun Adegan...' : '✨ Pilih Angle & Buat Adegan' }}
+                    </button>
+                </article>
+            </div>
+        </section>
 
         <!-- Character DNA Panel -->
         <section class="mb-4 rounded-2xl border border-slate-800 bg-slate-900/70 p-4">

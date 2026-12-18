@@ -84,6 +84,8 @@ final class ProjectController extends Controller
         $driveStats = [
             'backed_up_count' => Asset::query()->where('user_id', $user->id)->whereNotNull('drive_file_id')->count(),
             'archived_count' => Asset::query()->where('user_id', $user->id)->whereNotNull('purged_from_vps_at')->count(),
+            'on_vps_backed_count' => Asset::query()->where('user_id', $user->id)->whereNotNull('drive_file_id')->whereNull('purged_from_vps_at')->count(),
+            'on_vps_unbacked_count' => Asset::query()->where('user_id', $user->id)->whereNull('drive_file_id')->whereNull('purged_from_vps_at')->count(),
         ];
 
         $categories = $projects
@@ -94,11 +96,14 @@ final class ProjectController extends Controller
             ->values()
             ->all();
 
+        $baseLimit = (int) config('studio.storage.max_bytes_per_user', 2 * 1024 * 1024 * 1024);
+        $effectiveLimit = $user->isAdmin() ? max($baseLimit, 50 * 1024 * 1024 * 1024) : $baseLimit;
+
         return Inertia::render('Projects', [
             'projects' => $projects,
             'categories' => $categories,
             'storage_used_bytes' => $user->storage_used_bytes,
-            'storage_limit_bytes' => (int) config('studio.storage.max_bytes_per_user', 2 * 1024 * 1024 * 1024),
+            'storage_limit_bytes' => $effectiveLimit,
             'drive_connection' => GoogleDriveController::serializeConnection($user->driveConnection),
             'drive_stats' => $driveStats,
             'drive_oauth_ready' => ! empty(config('services.google.client_id')),

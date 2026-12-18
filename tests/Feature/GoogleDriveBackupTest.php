@@ -132,7 +132,14 @@ it('backs up assets to Google Drive, purges expired VPS files safely, redirects 
         ->and(Storage::disk($oldAsset->disk)->exists($oldAsset->path))->toBeTrue()
         ->and(Storage::disk($oldAsset->disk)->get($oldAsset->path))->toBe('RESTORED_AUDIO_PAYLOAD');
 
-    // Also confirm /projects Inertia page exposes Drive status cleanly
+    // Also confirm /projects Inertia page exposes Drive status cleanly & Admin gets 50GB effective storage limit
+    $admin = User::factory()->create(['role' => \App\Enums\UserRole::Admin]);
+    $this->actingAs($admin)
+        ->get('/projects')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->where('storage_limit_bytes', 50 * 1024 * 1024 * 1024));
+
     $this->actingAs($owner)
         ->get('/projects')
         ->assertOk();
@@ -161,6 +168,29 @@ it('backs up assets to Google Drive, purges expired VPS files safely, redirects 
         ->assertOk();
     expect($purgeZero->json('result.purged'))->toBeGreaterThanOrEqual(1)
         ->and($owner->fresh()->storage_used_bytes)->toBe(0);
+
+    // Verify 7-day retention blocks normal purge for fresh asset, while force=true frees VPS immediately
+    $this->actingAs($owner)
+        ->patchJson('/api/drive/settings', ['retention_days' => 7, 'auto_backup' => true])
+        ->assertOk();
+    $freshAsset = $assetService->storeBytes(
+        user: $owner,
+        bytes: $fakeWavBytes,
+        kind: AssetKind::Audio,
+        source: AssetSource::Tts,
+        mime: 'audio/wav',
+        extension: 'wav',
+        project: $project,
+        durationMs: 2000,
+    );
+    expect($this->actingAs($owner)->postJson('/api/drive/purge-now')->assertOk()->json('result.purged'))->toBe(0);
+
+    $forceRes = $this->actingAs($owner)
+        ->postJson('/api/drive/purge-now', ['force' => true])
+        ->assertOk();
+    expect($forceRes->json('result.purged'))->toBe(1)
+        ->and($forceRes->json('storage_used_bytes'))->toBe(0)
+        ->and($freshAsset->fresh()->isArchivedToDrive())->toBeTrue();
 });
 
 it('lets admin configure Google OAuth credentials via Admin Panel without editing .env and blocks non-admin', function () {

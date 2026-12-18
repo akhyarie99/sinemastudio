@@ -165,15 +165,25 @@ final class GoogleDriveController extends Controller
             return response()->json(['message' => 'Hubungkan Google Drive terlebih dahulu.'], 422);
         }
 
-        $res = $this->archiveService->purgeExpiredLocalFiles($user);
+        $force = $request->boolean('force');
+        $res = $this->archiveService->purgeExpiredLocalFiles($user, $force ? 0 : null);
         $freedMb = round($res['freed_bytes'] / (1024 * 1024), 2);
+        $retention = $conn->retention_days !== null
+            ? (int) $conn->retention_days
+            : (int) config('studio.storage.drive_retention_days', 7);
 
         $freshUser = $user->fresh();
+
+        $message = $res['purged'] > 0
+            ? "Arsip VPS selesai: {$res['purged']} berkas dibersihkan ({$freedMb} MB bebas), salinan tetap aman di Google Drive."
+            : ($force
+                ? 'Tidak ada file lokal tersisa yang terverifikasi di Drive untuk dibersihkan.'
+                : "0 berkas berumur > {$retention} hari (file terbaru masih disimpan di VPS). Jika semua sudah aman di Drive, klik '⚡ Kosongkan Sekarang'.");
 
         return response()->json([
             'result' => $res,
             'storage_used_bytes' => $freshUser !== null ? $freshUser->storage_used_bytes : $user->storage_used_bytes,
-            'message' => "Arsip VPS selesai: {$res['purged']} berkas lama dibersihkan ({$freedMb} MB bebas).",
+            'message' => $message,
         ]);
     }
 

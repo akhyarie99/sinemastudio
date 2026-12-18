@@ -730,8 +730,8 @@ export const api = {
         return data;
     },
 
-    async purgeDriveExpired(): Promise<{ result: { purged: number; freed_bytes: number }; storage_used_bytes: number; message: string }> {
-        const { data } = await http.post('/api/drive/purge-now');
+    async purgeDriveExpired(force = false): Promise<{ result: { purged: number; freed_bytes: number }; storage_used_bytes: number; message: string }> {
+        const { data } = await http.post('/api/drive/purge-now', { force });
         return data;
     },
 

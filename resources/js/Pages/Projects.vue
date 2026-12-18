@@ -38,7 +38,12 @@ const props = defineProps<{
     storage_used_bytes: number;
     storage_limit_bytes: number;
     drive_connection?: DriveConnectionInfo | null;
-    drive_stats?: { backed_up_count: number; archived_count: number };
+    drive_stats?: {
+        backed_up_count: number;
+        archived_count: number;
+        on_vps_backed_count?: number;
+        on_vps_unbacked_count?: number;
+    };
     drive_oauth_ready?: boolean;
 }>();
 
@@ -253,12 +258,15 @@ async function handleDriveBackupNow(): Promise<void> {
     }
 }
 
-async function handleDrivePurgeNow(): Promise<void> {
+async function handleDrivePurgeNow(force = false): Promise<void> {
+    if (force && !window.confirm('Bersihkan semua salinan file di VPS sekarang? Hanya file yang sudah terverifikasi aman di Google Drive Anda yang akan dihapus dari VPS.')) {
+        return;
+    }
     driveBusy.value = true;
     errorMsg.value = null;
     driveMsg.value = null;
     try {
-        const res = await api.purgeDriveExpired();
+        const res = await api.purgeDriveExpired(force);
         driveMsg.value = res.message;
         router.reload();
     } catch (err) {
@@ -348,7 +356,7 @@ async function handleRestoreProjectArchive(assetUuid: string): Promise<void> {
                         </template>
                     </p>
                     <p v-if="drive_stats" class="mt-1 text-[11px] text-slate-500">
-                        Tersimpan di Drive: {{ drive_stats.backed_up_count }} aset · Diarsipkan dari VPS: {{ drive_stats.archived_count }} aset
+                        Tersimpan di Drive: {{ drive_stats.backed_up_count }} aset · Masih di VPS (belum lewat retensi): {{ drive_stats.on_vps_backed_count ?? 0 }} aset · Dibersihkan dari VPS: {{ drive_stats.archived_count }} aset
                         <span v-if="driveConn?.last_synced_at"> · Sinkron terakhir: {{ driveConn.last_synced_at }}</span>
                     </p>
                 </div>
@@ -384,9 +392,18 @@ async function handleRestoreProjectArchive(assetUuid: string): Promise<void> {
                             type="button"
                             :disabled="driveBusy"
                             class="rounded-lg border border-sky-500/40 px-3 py-1.5 font-semibold text-sky-300 hover:bg-sky-500/10 disabled:opacity-50"
-                            @click="handleDrivePurgeNow"
+                            @click="handleDrivePurgeNow(false)"
                         >
                             🧹 Bersihkan File Lama VPS
+                        </button>
+                        <button
+                            v-if="(drive_stats?.on_vps_backed_count ?? 0) > 0"
+                            type="button"
+                            :disabled="driveBusy"
+                            class="rounded-lg border border-rose-400/50 bg-rose-500/15 px-3 py-1.5 font-semibold text-rose-200 hover:bg-rose-500/25 disabled:opacity-50"
+                            @click="handleDrivePurgeNow(true)"
+                        >
+                            ⚡ Kosongkan Sekarang ({{ drive_stats?.on_vps_backed_count }} di Drive)
                         </button>
                         <a
                             v-if="drive_oauth_ready !== false"
