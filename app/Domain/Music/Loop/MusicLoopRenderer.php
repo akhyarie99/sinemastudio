@@ -1113,24 +1113,51 @@ final class MusicLoopRenderer
             $visPos = (string) ($cfg['visualizer_position'] ?? 'bc');
             $visOp = max(0.25, min(1.0, ((int) ($cfg['visualizer_opacity'] ?? 85)) / 100));
             $targetFrames = max(24, (int) floor($cycleDurationSec * 24));
-
-            // apad=pad_dur=3 + -frames:v prevents FFmpeg 6.1 showfreqs EOF buffer-loop OOM (signal 9)
-            $visFilter = match ($visStyle) {
-                'bars' => sprintf('[1:a]apad=pad_dur=3,showfreqs=s=%dx%d:mode=bar:fscale=log:colors=0x%s:win_size=2048,fps=24,format=rgba,colorchannelmixer=aa=%.2f[vis]', $visW, $visH, $visColor, $visOp),
-                'wave' => sprintf('[1:a]apad=pad_dur=3,showwaves=s=%dx%d:mode=p2p:rate=24:colors=0x%s,format=rgba,colorchannelmixer=aa=%.2f[vis]', $visW, $visH, $visColor, $visOp),
-                default => sprintf('[1:a]apad=pad_dur=3,showwaves=s=%dx%d:mode=cline:rate=24:colors=0x%s,format=rgba,colorchannelmixer=aa=%.2f[vis]', $visW, $visH, $visColor, $visOp),
-            };
             $visXY = match ($visPos) {
                 'c' => '(W-w)/2:(H-h)/2',
                 'tc' => '(W-w)/2:36',
                 default => '(W-w)/2:H-h-36',
             };
-            $visGraph = sprintf('[0:v]format=yuv420p[v0];%s;[v0][vis]overlay=%s:eof_action=repeat:format=auto,format=yuv420p[vout]', $visFilter, $visXY);
 
-            $visProc = new Process([
-                $ffmpeg, '-y', '-threads', '2', '-filter_complex_threads', '1',
+            $visInputs = [
                 '-i', $preVisPath,
                 '-i', $audioCyclePath,
+            ];
+
+            $useSpacedBars = in_array($visStyle, ['bars', 'cline'], true) && extension_loaded('gd');
+            if ($useSpacedBars) {
+                $barCount = $visStyle === 'bars' ? 40 : 48;
+                $barWidthRatio = $visStyle === 'bars' ? 0.62 : 0.55;
+                $maskPath = "{$workDir}/vis_bar_mask_{$barCount}.png";
+                $this->createVisualizerBarMask($maskPath, $visW, $visH, $barCount, $barWidthRatio);
+
+                $visInputs = array_merge($visInputs, [
+                    '-loop', '1', '-framerate', '24', '-t', $cycleWindow, '-i', $maskPath,
+                ]);
+
+                // Mix down to mono before showfreqs/showwaves so FFmpeg never paints channel-2 white over the gold bars,
+                // then stretch discrete columns cleanly with nearest-neighbor and apply vertical bar gaps via alphamerge.
+                $rawSpec = $visStyle === 'bars'
+                    ? sprintf('[1:a]aformat=channel_layouts=mono,apad=pad_dur=3,showfreqs=s=%dx%d:mode=bar:fscale=log:ascale=cbrt:averaging=4:colors=0x%s:win_size=2048,fps=24,scale=%d:%d:flags=neighbor,format=rgba[vbar]', $barCount, $visH, $visColor, $visW, $visH)
+                    : sprintf('[1:a]aformat=channel_layouts=mono,apad=pad_dur=3,showwaves=s=%dx%d:mode=cline:rate=24:scale=sqrt:colors=0x%s,scale=%d:%d:flags=neighbor,format=rgba[vbar]', $barCount, $visH, $visColor, $visW, $visH);
+
+                $visGraph = sprintf(
+                    '[0:v]format=yuv420p[v0];%s;[vbar]split[vrgb][valpha];[valpha]alphaextract[va];[2:v]format=gray,fps=24[vmask];[va][vmask]blend=all_mode=multiply:shortest=1[va2];[vrgb][va2]alphamerge,colorchannelmixer=aa=%.2f[vis];[v0][vis]overlay=%s:eof_action=repeat:format=auto,format=yuv420p[vout]',
+                    $rawSpec,
+                    $visOp,
+                    $visXY,
+                );
+            } else {
+                // Mono waveform/fallback: prevents channel-2 white bleed + apad/frames:v avoids FFmpeg 6.1 EOF OOM
+                $visFilter = match ($visStyle) {
+                    'bars' => sprintf('[1:a]aformat=channel_layouts=mono,apad=pad_dur=3,showfreqs=s=%dx%d:mode=bar:fscale=log:ascale=cbrt:averaging=4:colors=0x%s:win_size=2048,fps=24,format=rgba,colorchannelmixer=aa=%.2f[vis]', $visW, $visH, $visColor, $visOp),
+                    'wave' => sprintf('[1:a]aformat=channel_layouts=mono,apad=pad_dur=3,showwaves=s=%dx%d:mode=p2p:rate=24:colors=0x%s,format=rgba,colorchannelmixer=aa=%.2f[vis]', $visW, $visH, $visColor, $visOp),
+                    default => sprintf('[1:a]aformat=channel_layouts=mono,apad=pad_dur=3,showwaves=s=%dx%d:mode=cline:rate=24:colors=0x%s,format=rgba,colorchannelmixer=aa=%.2f[vis]', $visW, $visH, $visColor, $visOp),
+                };
+                $visGraph = sprintf('[0:v]format=yuv420p[v0];%s;[v0][vis]overlay=%s:eof_action=repeat:format=auto,format=yuv420p[vout]', $visFilter, $visXY);
+            }
+
+            $visArgs = array_merge([$ffmpeg, '-y', '-threads', '2', '-filter_complex_threads', '1'], $visInputs, [
                 '-filter_complex', $visGraph,
                 '-map', '[vout]',
                 '-map', '1:a:0',
@@ -1146,6 +1173,8 @@ final class MusicLoopRenderer
                 '-movflags', '+faststart',
                 $outPath,
             ]);
+
+            $visProc = new Process($visArgs);
             $visProc->setTimeout(600);
             $visProc->run();
 
@@ -1153,6 +1182,32 @@ final class MusicLoopRenderer
                 throw new RuntimeException('Gagal menambahkan visualizer spektrum audio: '.trim($visProc->getErrorOutput()));
             }
         }
+    }
+
+    private function createVisualizerBarMask(string $outPath, int $width, int $height, int $barCount, float $barWidthRatio): void
+    {
+        $img = imagecreatetruecolor($width, $height);
+        if ($img === false) {
+            throw new RuntimeException('Gagal membuat mask bar visualizer.');
+        }
+
+        $black = (int) imagecolorallocate($img, 0, 0, 0);
+        $white = (int) imagecolorallocate($img, 255, 255, 255);
+        imagefill($img, 0, 0, $black);
+
+        $step = $width / max(1, $barCount);
+        $barW = max(2, (int) round($step * $barWidthRatio));
+
+        for ($i = 0; $i < $barCount; $i++) {
+            $x1 = (int) round($i * $step + ($step - $barW) / 2);
+            $x2 = min($width - 1, $x1 + $barW - 1);
+            if ($x2 >= $x1) {
+                imagefilledrectangle($img, $x1, 0, $x2, $height - 1, $white);
+            }
+        }
+
+        imagepng($img, $outPath, 6);
+        imagedestroy($img);
     }
 
     private function concatStreamCopyToTargetDuration(
