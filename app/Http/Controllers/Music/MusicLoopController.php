@@ -55,6 +55,12 @@ final class MusicLoopController extends Controller
             ->values()
             ->all();
 
+        if ($request->boolean('jobs_only')) {
+            return response()->json([
+                'jobs' => $jobs,
+            ]);
+        }
+
         // Map human-readable labels from Album tracks / Storyboard shots so dropdown avoids cryptic UUIDs
         $assetLabels = [];
         $musicAssetIds = [];

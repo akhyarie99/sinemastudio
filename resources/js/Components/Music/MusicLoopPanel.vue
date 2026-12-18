@@ -879,13 +879,25 @@ async function fetchLoopData(): Promise<void> {
     }
 }
 
+async function fetchLoopJobsOnly(): Promise<void> {
+    try {
+        const res = await api.listMusicLoops(true);
+        jobs.value = res.jobs as unknown as LoopJobItem[];
+        if (errorMsg.value === 'Too Many Attempts.') {
+            errorMsg.value = null;
+        }
+    } catch {
+        // Ignore transient poll errors so active render progress isn't disrupted by an alert banner.
+    }
+}
+
 function startPollingIfNeeded(): void {
     if (pollTimer !== null) return;
     pollTimer = window.setInterval(async () => {
         const active = jobs.value.some((j) => ['queued', 'processing'].includes(j.status));
         if (!active) return;
-        await fetchLoopData();
-    }, 3500);
+        await fetchLoopJobsOnly();
+    }, 4000);
 }
 
 function toggleBuiltInOverlay(id: string): void {

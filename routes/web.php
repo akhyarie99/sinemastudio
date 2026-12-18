@@ -335,7 +335,6 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
             ->name('api.topups.store');
 
         Route::get('/assets/{asset}/url', [AssetController::class, 'url'])->name('api.assets.url');
-        Route::get('/assets/{asset}/download', [AssetController::class, 'download'])->name('api.assets.download');
 
         Route::get('/account/export', [PrivacyController::class, 'exportData'])->name('api.account.export');
         Route::post('/account/phone-wa', [PreferenceController::class, 'updatePhoneWa'])->name('api.account.phone_wa');
@@ -449,5 +448,10 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
         Route::post('/youtube/jobs/{job}/retry', [YouTubeController::class, 'retryJob'])->name('api.youtube.jobs.retry');
         Route::post('/youtube/jobs/{job}/cancel', [YouTubeController::class, 'cancelJob'])->name('api.youtube.jobs.cancel');
         Route::delete('/youtube/jobs/{job}', [YouTubeController::class, 'destroyJob'])->name('api.youtube.jobs.destroy');
+    });
+
+    // Signed media thumbnails, audio streams, and range downloads use a dedicated generous rate limit.
+    Route::middleware('throttle:media')->prefix('api')->group(function (): void {
+        Route::get('/assets/{asset}/download', [AssetController::class, 'download'])->name('api.assets.download');
     });
 });

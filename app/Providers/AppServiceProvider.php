@@ -47,7 +47,11 @@ class AppServiceProvider extends ServiceProvider
         });
 
         RateLimiter::for('api', function (Request $request): Limit {
-            return Limit::perMinute(120)->by((string) ($request->user()?->getAuthIdentifier() ?? $request->ip() ?? 'unknown'));
+            return Limit::perMinute(300)->by((string) ($request->user()?->getAuthIdentifier() ?? $request->ip() ?? 'unknown'));
+        });
+
+        RateLimiter::for('media', function (Request $request): Limit {
+            return Limit::perMinute(1500)->by((string) ($request->user()?->getAuthIdentifier() ?? $request->ip() ?? 'unknown'));
         });
 
         RateLimiter::for('generate', function (Request $request): Limit {

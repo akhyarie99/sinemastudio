@@ -515,3 +515,20 @@ it('builds gapless crossfaded seamless audio cycles across 8 tracks with intro/o
         ->and($fresh?->progress)->toBe(100)
         ->and($fresh?->output_duration_seconds)->toBe(600);
 });
+
+it('supports lightweight jobs_only polling on music loop and isolates asset downloads from api throttle', function () {
+    $user = User::factory()->create();
+    $assetService = app(AssetService::class);
+    $imgBytes = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==');
+    $asset = $assetService->storeBytes($user, (string) $imgBytes, AssetKind::Image, AssetSource::Upload, 'image/png', 'png');
+    $signed = $assetService->signedUrl($asset);
+
+    // Fetching >120 media thumbnails must not trigger 429 or exhaust the api rate limiter
+    for ($i = 0; $i < 130; $i++) {
+        $this->actingAs($user)->get($signed)->assertOk();
+    }
+
+    $res = $this->actingAs($user)->getJson('/api/music/loop?jobs_only=1')->assertOk();
+    expect($res->json('jobs'))->toBeArray()
+        ->and($res->json('library'))->toBeNull();
+});
