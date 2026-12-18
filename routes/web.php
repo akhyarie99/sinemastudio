@@ -273,6 +273,8 @@ Route::middleware(['auth', 'banned', 'device.session'])->group(function (): void
             ->name('api.visualizer.state');
         Route::post('/projects/{project}/visualizer/audio', [VisualizerController::class, 'uploadAudio'])
             ->name('api.visualizer.audio');
+        Route::post('/projects/{project}/visualizer/select-audio', [VisualizerController::class, 'selectAudio'])
+            ->name('api.visualizer.select_audio');
         Route::post('/projects/{project}/visualizer/media', [VisualizerController::class, 'uploadMedia'])
             ->name('api.visualizer.media');
         Route::post('/projects/{project}/visualizer/logo', [VisualizerController::class, 'uploadLogo'])

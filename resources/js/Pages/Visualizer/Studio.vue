@@ -25,6 +25,14 @@ import {
 } from '@/render/visualizer/types';
 import { useAuthStore } from '@/stores/auth';
 
+interface GeneratedAudioOption {
+    asset_uuid: string;
+    label: string;
+    group: string;
+    duration_seconds: number | null;
+    archived_to_drive: boolean;
+}
+
 interface BgMediaProp {
     asset_uuid: string;
     name: string;
@@ -48,6 +56,7 @@ const props = defineProps<{
     audio_duration_ms: number;
     logo_url: string | null;
     bg_media: BgMediaProp[];
+    generated_audios?: GeneratedAudioOption[];
     free_renders_left: number;
 }>();
 
@@ -65,6 +74,16 @@ const statusText = ref('Pilih atau unggah file audio lalu tekan Putar. Render of
 const freeLeft = ref(props.free_renders_left);
 const savingServer = ref(false);
 const syncingUpload = ref(false);
+const audioSearchQuery = ref('');
+const selectedGeneratedUuid = ref('');
+const selectingGeneratedAudio = ref(false);
+
+const filteredGeneratedAudios = computed<GeneratedAudioOption[]>(() => {
+    const list = props.generated_audios ?? [];
+    const q = audioSearchQuery.value.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter((item) => item.label.toLowerCase().includes(q) || item.group.toLowerCase().includes(q));
+});
 
 const canvasRef = ref<HTMLCanvasElement | null>(null);
 const audioElRef = ref<HTMLAudioElement | null>(null);
@@ -255,6 +274,43 @@ async function handleAudioUpload(ev: Event): Promise<void> {
         setStatus(`Audio aktif lokal (gagal simpan ke server: ${extractApiError(err).message})`);
     } finally {
         syncingUpload.value = false;
+    }
+}
+
+async function handleSelectGeneratedAudio(): Promise<void> {
+    const chosen = (props.generated_audios ?? []).find((a) => a.asset_uuid === selectedGeneratedUuid.value);
+    if (!chosen || selectingGeneratedAudio.value) {
+        return;
+    }
+    selectingGeneratedAudio.value = true;
+    setStatus(
+        chosen.archived_to_drive
+            ? `Memulihkan "${chosen.label}" dari Google Drive…`
+            : `Memuat audio "${chosen.label}"…`,
+    );
+    try {
+        const res = await api.selectVisualizerAudio(props.project.uuid, chosen.asset_uuid, chosen.label);
+        currentAudioFile.value = null;
+        audioFileName.value = res.name;
+        audioSrcUrl.value = res.url;
+        if (res.duration_ms && res.duration_ms > 0) {
+            durationSec.value = res.duration_ms / 1000;
+        }
+        isPlaying.value = false;
+        currentTimeSec.value = 0;
+        if (audioElRef.value) {
+            audioElRef.value.pause();
+            audioElRef.value.src = res.url;
+            audioElRef.value.load();
+        }
+        if (!settings.value.tt1.trim()) {
+            settings.value.tt1 = chosen.label.replace(/^\[[^\]]+\]\s*/, '').replace(/\s*\(V\d+\)$/, '');
+        }
+        setStatus(`Audio siap dipakai: ${res.name} (tanpa upload ulang!)`);
+    } catch (err) {
+        setStatus(`Gagal memuat audio: ${extractApiError(err).message}`);
+    } finally {
+        selectingGeneratedAudio.value = false;
     }
 }
 
@@ -1218,16 +1274,56 @@ onBeforeUnmount(() => {
                 <div class="max-h-[72vh] flex-1 overflow-y-auto p-3.5">
                     <!-- TAB 1: AUDIO & SPEKTRUM -->
                     <div v-if="activeTab === 'audio'" class="space-y-4">
-                        <div class="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs">
-                            <label class="block font-semibold text-amber-300">
-                                <span class="mb-1 block">File Audio / Lagu / VO (MP3 / WAV / M4A)</span>
-                                <input
-                                    type="file"
-                                    accept="audio/*"
-                                    class="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-200"
-                                    @change="handleAudioUpload"
-                                />
-                            </label>
+                        <div class="space-y-3 rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs">
+                            <div class="space-y-1.5">
+                                <span class="block font-semibold text-emerald-300">🎵 Pilih dari Musik / VO Hasil Generate</span>
+                                <template v-if="(props.generated_audios ?? []).length > 0">
+                                    <input
+                                        v-model="audioSearchQuery"
+                                        type="text"
+                                        placeholder="Cari judul lagu, album, atau VO…"
+                                        class="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-200 placeholder:text-slate-500"
+                                    />
+                                    <div class="flex gap-1.5">
+                                        <select
+                                            v-model="selectedGeneratedUuid"
+                                            class="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2 py-1.5 text-[11px] text-slate-100"
+                                        >
+                                            <option value="">-- Pilih lagu / VO ({{ filteredGeneratedAudios.length }}) --</option>
+                                            <option
+                                                v-for="item in filteredGeneratedAudios"
+                                                :key="item.asset_uuid"
+                                                :value="item.asset_uuid"
+                                            >
+                                                {{ item.group }} · {{ item.label }}{{ item.duration_seconds ? ` (${Math.floor(item.duration_seconds / 60)}:${String(item.duration_seconds % 60).padStart(2, '0')})` : '' }}{{ item.archived_to_drive ? ' [☁️ Drive]' : '' }}
+                                            </option>
+                                        </select>
+                                        <button
+                                            type="button"
+                                            :disabled="!selectedGeneratedUuid || selectingGeneratedAudio"
+                                            class="shrink-0 rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                                            @click="handleSelectGeneratedAudio"
+                                        >
+                                            {{ selectingGeneratedAudio ? 'Memuat…' : 'Pakai' }}
+                                        </button>
+                                    </div>
+                                </template>
+                                <p v-else class="text-[11px] text-slate-500">
+                                    Belum ada lagu/VO tersimpan — generate di Studio Musik atau Voice Studio terlebih dahulu.
+                                </p>
+                            </div>
+
+                            <div class="border-t border-slate-800/80 pt-2.5">
+                                <label class="block font-semibold text-amber-300">
+                                    <span class="mb-1 block">Atau Upload File dari Perangkat (MP3 / WAV / M4A)</span>
+                                    <input
+                                        type="file"
+                                        accept="audio/*"
+                                        class="w-full rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-slate-200"
+                                        @change="handleAudioUpload"
+                                    />
+                                </label>
+                            </div>
                             <p v-if="audioFileName" class="text-[11px] text-emerald-300">
                                 Audio aktif: {{ audioFileName }} {{ syncingUpload ? '(mengunggah…)' : '' }}
                             </p>

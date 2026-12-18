@@ -8,9 +8,12 @@ use App\Enums\AssetKind;
 use App\Enums\ProjectType;
 use App\Http\Controllers\Controller;
 use App\Models\Asset;
+use App\Models\MusicFile;
 use App\Models\Project;
 use App\Models\User;
 use App\Services\Render\RenderQuotaService;
+use App\Services\Storage\AssetFilenameResolver;
+use App\Services\Storage\DriveArchiveService;
 use App\Services\Studio\AssetService;
 use App\Services\Visualizer\QuranAyahService;
 use App\Services\Visualizer\VisualizerSyncService;
@@ -29,6 +32,8 @@ final class VisualizerController extends Controller
         private readonly RenderQuotaService $renderQuotaService,
         private readonly VisualizerSyncService $syncService,
         private readonly QuranAyahService $quranService,
+        private readonly DriveArchiveService $driveArchive,
+        private readonly AssetFilenameResolver $filenameResolver,
     ) {
     }
 
@@ -53,8 +58,16 @@ final class VisualizerController extends Controller
                 ->where('user_id', $user->id)
                 ->first();
             if ($audioAsset !== null) {
+                if ($audioAsset->isArchivedToDrive()) {
+                    try {
+                        $this->driveArchive->restoreAssetFromDrive($audioAsset);
+                        $audioAsset->refresh();
+                    } catch (\Throwable) {
+                        // Fall back cleanly if Drive restore is unavailable
+                    }
+                }
                 $audioUrl = $this->assetService->signedUrl($audioAsset);
-                $audioName = (string) ($settings['visualizer_audio_name'] ?? basename($audioAsset->path));
+                $audioName = (string) ($settings['visualizer_audio_name'] ?? $this->filenameResolver->resolveFilename($audioAsset));
                 $audioDurationMs = (int) ($audioAsset->duration_ms ?? $audioDurationMs);
             }
         }
@@ -93,6 +106,61 @@ final class VisualizerController extends Controller
             ];
         }
 
+        $mugenFiles = MusicFile::query()
+            ->whereHas('generation', fn ($q) => $q->where('user_id', $user->id)->where('status', 'completed'))
+            ->with(['asset', 'generation.albumTrack.album:id,title'])
+            ->latest('id')
+            ->limit(80)
+            ->get()
+            ->filter(fn (MusicFile $f): bool => $f->asset !== null);
+
+        $musicAssetIds = [];
+        $generatedAudios = [];
+        foreach ($mugenFiles as $mf) {
+            $asset = $mf->asset;
+            $gen = $mf->generation;
+            if ($asset === null || $gen === null) {
+                continue;
+            }
+            $musicAssetIds[] = $asset->id;
+            $track = $gen->albumTrack;
+            $albumTitle = trim((string) ($track?->album?->title ?? ''));
+            $songTitle = trim((string) ($track?->title ?: $gen->title ?: 'Lagu AI'));
+            $prefix = $albumTitle !== ''
+                ? "[{$albumTitle} #" . str_pad((string) max(1, (int) ($track?->position ?? 1)), 2, '0', STR_PAD_LEFT) . '] '
+                : '';
+
+            $generatedAudios[] = [
+                'asset_uuid' => $asset->uuid,
+                'label' => "{$prefix}{$songTitle} (V{$mf->variant})",
+                'group' => $albumTitle !== '' ? 'Album Musik AI' : 'Musik AI Satuan',
+                'duration_seconds' => $mf->duration_seconds ?: ($asset->duration_ms ? (int) round($asset->duration_ms / 1000) : null),
+                'archived_to_drive' => $asset->isArchivedToDrive(),
+            ];
+        }
+
+        $otherAudioQuery = Asset::query()
+            ->where('user_id', $user->id)
+            ->whereIn('kind', [AssetKind::Audio->value, AssetKind::Bgm->value])
+            ->with('project:id,title')
+            ->latest('id')
+            ->limit(50);
+        if ($musicAssetIds !== []) {
+            $otherAudioQuery->whereNotIn('id', $musicAssetIds);
+        }
+
+        foreach ($otherAudioQuery->get() as $otherAsset) {
+            $resolvedName = $this->filenameResolver->resolveFilename($otherAsset);
+            $cleanLabel = str_replace('_', ' ', (string) pathinfo($resolvedName, PATHINFO_FILENAME));
+            $generatedAudios[] = [
+                'asset_uuid' => $otherAsset->uuid,
+                'label' => $cleanLabel !== '' ? $cleanLabel : basename($otherAsset->path),
+                'group' => $otherAsset->source->value === 'tts' ? 'VO / Suara AI' : 'Audio / Upload Lainnya',
+                'duration_seconds' => $otherAsset->duration_ms ? (int) round($otherAsset->duration_ms / 1000) : null,
+                'archived_to_drive' => $otherAsset->isArchivedToDrive(),
+            ];
+        }
+
         return Inertia::render('Visualizer/Studio', [
             'project' => $project,
             'initial_state' => is_array($settings['visualizer_state'] ?? null) ? $settings['visualizer_state'] : null,
@@ -101,6 +169,7 @@ final class VisualizerController extends Controller
             'audio_duration_ms' => $audioDurationMs,
             'logo_url' => $logoUrl,
             'bg_media' => $bgMedia,
+            'generated_audios' => $generatedAudios,
             'free_renders_left' => $this->renderQuotaService->remainingFreeToday($user),
         ]);
     }
@@ -199,6 +268,65 @@ final class VisualizerController extends Controller
             'url' => $this->assetService->signedUrl($asset),
             'duration_ms' => $asset->duration_ms,
         ], 201);
+    }
+
+    public function selectAudio(Request $request, Project $project): JsonResponse
+    {
+        Gate::authorize('update', $project);
+
+        if ($project->type !== ProjectType::Visualizer) {
+            abort(404);
+        }
+
+        /** @var array{asset_uuid: string, name?: string|null} $validated */
+        $validated = $request->validate([
+            'asset_uuid' => ['required', 'string', 'max:64'],
+            'name' => ['nullable', 'string', 'max:140'],
+        ]);
+
+        /** @var User $user */
+        $user = $request->user();
+        $asset = Asset::query()
+            ->where('uuid', $validated['asset_uuid'])
+            ->where('user_id', $user->id)
+            ->first();
+
+        if ($asset === null || ! in_array($asset->kind, [AssetKind::Audio, AssetKind::Bgm], true)) {
+            return response()->json(['message' => 'File audio tidak ditemukan atau bukan milik Anda.'], 404);
+        }
+
+        if ($asset->isArchivedToDrive()) {
+            try {
+                $restored = $this->driveArchive->restoreAssetFromDrive($asset);
+                if (! $restored) {
+                    return response()->json(['message' => 'Gagal memulihkan audio dari Google Drive.'], 422);
+                }
+                $asset->refresh();
+            } catch (\Throwable $e) {
+                return response()->json(['message' => 'Gagal memulihkan audio dari Google Drive: '.$e->getMessage()], 422);
+            }
+        }
+
+        $displayName = trim((string) ($validated['name'] ?? ''));
+        if ($displayName === '') {
+            $displayName = $this->filenameResolver->resolveFilename($asset);
+        }
+
+        $settings = $project->render_settings ?? [];
+        $settings['visualizer_audio_asset_uuid'] = $asset->uuid;
+        $settings['visualizer_audio_name'] = Str::limit($displayName, 140, '');
+        if ($asset->duration_ms !== null) {
+            $settings['visualizer_audio_duration_ms'] = $asset->duration_ms;
+        }
+
+        $project->forceFill(['render_settings' => $settings])->save();
+
+        return response()->json([
+            'asset_uuid' => $asset->uuid,
+            'name' => $settings['visualizer_audio_name'],
+            'url' => $this->assetService->signedUrl($asset),
+            'duration_ms' => $asset->duration_ms,
+        ]);
     }
 
     public function uploadMedia(Request $request, Project $project): JsonResponse

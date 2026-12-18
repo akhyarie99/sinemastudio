@@ -289,6 +289,18 @@ export const api = {
         return data;
     },
 
+    async selectVisualizerAudio(
+        projectUuid: string,
+        assetUuid: string,
+        name?: string,
+    ): Promise<{ asset_uuid: string; name: string; url: string; duration_ms: number | null }> {
+        const { data } = await http.post(`/api/projects/${projectUuid}/visualizer/select-audio`, {
+            asset_uuid: assetUuid,
+            name,
+        });
+        return data;
+    },
+
     async uploadVisualizerMedia(
         projectUuid: string,
         file: File,

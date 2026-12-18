@@ -5,12 +5,17 @@ declare(strict_types=1);
 use App\Enums\ApiKeyProvider;
 use App\Enums\AssetKind;
 use App\Enums\AssetSource;
+use App\Enums\ProjectType;
+use App\Models\MusicFile;
+use App\Models\MusicGeneration;
 use App\Models\Project;
 use App\Models\User;
+use App\Models\UserDriveConnection;
 use App\Services\Keys\ApiKeyService;
 use App\Services\Studio\AssetService;
 use Database\Seeders\DatabaseSeeder;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
 
 it('supports Visualizer project creation, Studio VO handoff, uploads, state persistence, and Gemini Auto-Sync', function () {
@@ -165,4 +170,126 @@ it('fetches Surah list and Arabic + translation Ayah ranges for Murotal Visualiz
     expect((string) $ayahRes->json('lines_text'))
         ->toContain('أَمْ لَمْ تُنذِرْهُمْ | Whether you warn them or do not warn them')
         ->toContain('غِشَاوَةٌ | Allah has set a seal');
+});
+
+it('lists generated MuGen tracks and VO audio on Visualizer and selects them without re-uploading', function () {
+    $owner = User::factory()->create(['credit_balance' => 10]);
+    $other = User::factory()->create(['credit_balance' => 10]);
+
+    $vizProject = Project::query()->create([
+        'user_id' => $owner->id,
+        'type' => ProjectType::Visualizer,
+        'title' => 'Visualizer Lagu AI',
+        'aspect_ratio' => '16:9',
+    ]);
+
+    $assetService = app(AssetService::class);
+    $mp3Asset = $assetService->storeBytes(
+        user: $owner,
+        bytes: str_repeat('ID3', 120),
+        kind: AssetKind::Audio,
+        source: AssetSource::Mugen,
+        mime: 'audio/mpeg',
+        extension: 'mp3',
+        durationMs: 145000,
+    );
+    $gen = MusicGeneration::query()->create([
+        'user_id' => $owner->id,
+        'mode' => 'prompt',
+        'title' => 'Candlelit Spa Breeze',
+        'source' => 'single',
+        'status' => 'completed',
+        'progress' => 100,
+    ]);
+    MusicFile::query()->create([
+        'music_generation_id' => $gen->id,
+        'asset_id' => $mp3Asset->id,
+        'variant' => 1,
+        'mugen_file_id' => 'mugen-viz-1',
+        'duration_seconds' => 145,
+    ]);
+
+    $otherAudio = $assetService->storeBytes(
+        user: $other,
+        bytes: str_repeat('ID3', 80),
+        kind: AssetKind::Audio,
+        source: AssetSource::Mugen,
+        mime: 'audio/mpeg',
+        extension: 'mp3',
+    );
+
+    $this->actingAs($owner)
+        ->get("/visualizer/{$vizProject->uuid}")
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->has('generated_audios', 1)
+            ->where('generated_audios.0.asset_uuid', $mp3Asset->uuid)
+            ->where('generated_audios.0.label', 'Candlelit Spa Breeze (V1)'));
+
+    $storageBefore = $owner->fresh()->storage_used_bytes;
+
+    // Cross-user asset is rejected
+    $this->actingAs($owner)
+        ->postJson("/api/projects/{$vizProject->uuid}/visualizer/select-audio", [
+            'asset_uuid' => $otherAudio->uuid,
+        ])
+        ->assertNotFound();
+
+    // Selecting own generated track attaches it directly without consuming extra VPS bytes
+    $selRes = $this->actingAs($owner)
+        ->postJson("/api/projects/{$vizProject->uuid}/visualizer/select-audio", [
+            'asset_uuid' => $mp3Asset->uuid,
+            'name' => 'Candlelit Spa Breeze (V1)',
+        ])
+        ->assertOk()
+        ->assertJsonPath('asset_uuid', $mp3Asset->uuid)
+        ->assertJsonPath('name', 'Candlelit Spa Breeze (V1)')
+        ->assertJsonPath('duration_ms', 145000);
+
+    expect($owner->fresh()->storage_used_bytes)->toBe($storageBefore)
+        ->and((string) $selRes->json('url'))->toContain('/assets/'.$mp3Asset->uuid.'/download')
+        ->and($vizProject->fresh()->render_settings['visualizer_audio_asset_uuid'] ?? null)->toBe($mp3Asset->uuid);
+
+    // Drive-archived generated audio automatically restores when selected
+    config([
+        'services.google.client_id' => 'test-client-id',
+        'services.google.client_secret' => 'test-client-secret',
+    ]);
+    UserDriveConnection::query()->create([
+        'user_id' => $owner->id,
+        'drive_email' => 'creator@gmail.com',
+        'refresh_token_encrypted' => Crypt::encryptString('fake-refresh'),
+        'auto_backup' => false,
+        'retention_days' => 7,
+    ]);
+    $archivedAsset = $assetService->storeBytes(
+        user: $owner,
+        bytes: str_repeat('ID3', 50),
+        kind: AssetKind::Audio,
+        source: AssetSource::Mugen,
+        mime: 'audio/mpeg',
+        extension: 'mp3',
+        durationMs: 90000,
+    );
+    $archivedAsset->forceFill([
+        'drive_file_id' => 'drv-viz-archived',
+        'drive_web_url' => 'https://drive.google.com/file/d/drv-viz-archived/view',
+        'purged_from_vps_at' => now(),
+    ])->save();
+    \Illuminate\Support\Facades\Storage::disk($archivedAsset->disk)->delete($archivedAsset->path);
+
+    Http::fake([
+        'https://oauth2.googleapis.com/token' => Http::response(['access_token' => 'tok', 'expires_in' => 3600], 200),
+        'https://www.googleapis.com/drive/v3/files/drv-viz-archived*' => Http::response('RESTORED_MP3_BYTES', 200),
+    ]);
+
+    $this->actingAs($owner)
+        ->postJson("/api/projects/{$vizProject->uuid}/visualizer/select-audio", [
+            'asset_uuid' => $archivedAsset->uuid,
+        ])
+        ->assertOk()
+        ->assertJsonPath('asset_uuid', $archivedAsset->uuid);
+
+    expect($archivedAsset->fresh()->isArchivedToDrive())->toBeFalse()
+        ->and(\Illuminate\Support\Facades\Storage::disk($archivedAsset->disk)->get($archivedAsset->path))->toBe('RESTORED_MP3_BYTES');
 });
