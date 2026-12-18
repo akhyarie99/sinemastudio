@@ -1060,7 +1060,7 @@ final class MusicLoopRenderer
         $filters[] = "{$current}format=yuv420p[vfinal]";
 
         $preVisPath = $hasVisualizer ? "{$workDir}/base_previs.mp4" : $outPath;
-        $pass1Args = [$ffmpeg, '-y', '-filter_complex_threads', '1'];
+        $pass1Args = [$ffmpeg, '-y', '-threads', '2', '-filter_complex_threads', '1'];
         foreach ($inputs as $arg) {
             $pass1Args[] = $arg;
         }
@@ -1107,31 +1107,34 @@ final class MusicLoopRenderer
 
         // 4) Optional FFmpeg Audio Spectrum / Wave Visualizer in a dedicated clean 2-input pass
         if ($hasVisualizer) {
-            $visW = max(320, (int) round($width * 0.72));
-            $visH = max(72, (int) round($height * 0.16));
+            $visW = max(320, ((int) round(($width * 0.72) / 2)) * 2);
+            $visH = max(72, ((int) round(($height * 0.16) / 2)) * 2);
             $visColor = $this->sanitizeHexColor((string) ($cfg['visualizer_color'] ?? '#fbbf24'));
             $visPos = (string) ($cfg['visualizer_position'] ?? 'bc');
             $visOp = max(0.25, min(1.0, ((int) ($cfg['visualizer_opacity'] ?? 85)) / 100));
+            $targetFrames = max(24, (int) floor($cycleDurationSec * 24));
 
+            // apad=pad_dur=3 + -frames:v prevents FFmpeg 6.1 showfreqs EOF buffer-loop OOM (signal 9)
             $visFilter = match ($visStyle) {
-                'bars' => sprintf('[1:a]showfreqs=s=%dx%d:mode=bar:fscale=log:colors=0x%s:win_size=2048,fps=24,format=rgba,colorchannelmixer=aa=%.2f[vis]', $visW, $visH, $visColor, $visOp),
-                'wave' => sprintf('[1:a]showwaves=s=%dx%d:mode=p2p:rate=24:colors=0x%s,format=rgba,colorchannelmixer=aa=%.2f[vis]', $visW, $visH, $visColor, $visOp),
-                default => sprintf('[1:a]showwaves=s=%dx%d:mode=cline:rate=24:colors=0x%s,format=rgba,colorchannelmixer=aa=%.2f[vis]', $visW, $visH, $visColor, $visOp),
+                'bars' => sprintf('[1:a]apad=pad_dur=3,showfreqs=s=%dx%d:mode=bar:fscale=log:colors=0x%s:win_size=2048,fps=24,format=rgba,colorchannelmixer=aa=%.2f[vis]', $visW, $visH, $visColor, $visOp),
+                'wave' => sprintf('[1:a]apad=pad_dur=3,showwaves=s=%dx%d:mode=p2p:rate=24:colors=0x%s,format=rgba,colorchannelmixer=aa=%.2f[vis]', $visW, $visH, $visColor, $visOp),
+                default => sprintf('[1:a]apad=pad_dur=3,showwaves=s=%dx%d:mode=cline:rate=24:colors=0x%s,format=rgba,colorchannelmixer=aa=%.2f[vis]', $visW, $visH, $visColor, $visOp),
             };
             $visXY = match ($visPos) {
                 'c' => '(W-w)/2:(H-h)/2',
                 'tc' => '(W-w)/2:36',
                 default => '(W-w)/2:H-h-36',
             };
-            $visGraph = sprintf('[0:v]format=yuv420p[v0];%s;[v0][vis]overlay=%s:shortest=1:format=auto,format=yuv420p[vout]', $visFilter, $visXY);
+            $visGraph = sprintf('[0:v]format=yuv420p[v0];%s;[v0][vis]overlay=%s:eof_action=repeat:format=auto,format=yuv420p[vout]', $visFilter, $visXY);
 
             $visProc = new Process([
-                $ffmpeg, '-y', '-filter_complex_threads', '1',
+                $ffmpeg, '-y', '-threads', '2', '-filter_complex_threads', '1',
                 '-i', $preVisPath,
                 '-i', $audioCyclePath,
                 '-filter_complex', $visGraph,
                 '-map', '[vout]',
                 '-map', '1:a:0',
+                '-frames:v', (string) $targetFrames,
                 '-t', sprintf('%.2f', $cycleDurationSec),
                 '-c:v', 'libx264',
                 '-preset', 'veryfast',
@@ -1140,7 +1143,6 @@ final class MusicLoopRenderer
                 '-g', '48',
                 '-sc_threshold', '0',
                 '-c:a', 'copy',
-                '-shortest',
                 '-movflags', '+faststart',
                 $outPath,
             ]);
