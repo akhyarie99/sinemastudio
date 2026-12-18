@@ -696,12 +696,8 @@ final class YouTubeSchedulerService
     public function extractThumbnailFrameIfMissing(User $user, Asset $videoAsset): ?Asset
     {
         $disk = Storage::disk($videoAsset->disk);
-        if (! $disk->exists($videoAsset->path)) {
-            if (! empty($videoAsset->drive_file_id)) {
-                $this->driveArchive->restoreAssetFromDrive($videoAsset);
-            }
-        }
-
+        // Never block an HTTP enqueue request by downloading a multi-GB Drive-archived video just for a thumbnail;
+        // UploadToYouTubeJob will stream the video in the background worker at publish time.
         if (! $disk->exists($videoAsset->path)) {
             return null;
         }

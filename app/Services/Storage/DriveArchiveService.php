@@ -9,8 +9,10 @@ use App\Models\Asset;
 use App\Models\User;
 use App\Models\UserDriveConnection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Throwable;
 
 final class DriveArchiveService
@@ -136,35 +138,15 @@ final class DriveArchiveService
                 ->get();
 
             foreach ($candidates as $asset) {
-                $fileId = (string) $asset->drive_file_id;
-                if (! $this->driveService->verifyFileExists($conn, $fileId)) {
+                $freed = $this->purgeVerifiedAssetFromVps($conn, $asset);
+                if ($freed === null) {
                     $skippedUnverified++;
 
                     continue;
                 }
 
-                $disk = Storage::disk($asset->disk);
-                if ($disk->exists($asset->path)) {
-                    $disk->delete($asset->path);
-                }
-
-                $bytesToFree = max(0, (int) $asset->size_bytes);
-
-                DB::transaction(function () use ($asset, $conn, $bytesToFree): void {
-                    $asset->forceFill([
-                        'purged_from_vps_at' => now(),
-                    ])->save();
-
-                    /** @var User|null $lockedUser */
-                    $lockedUser = User::query()->whereKey($conn->user_id)->lockForUpdate()->first();
-                    if ($lockedUser !== null && $bytesToFree > 0) {
-                        $lockedUser->storage_used_bytes = max(0, $lockedUser->storage_used_bytes - $bytesToFree);
-                        $lockedUser->save();
-                    }
-                });
-
                 $purged++;
-                $freedBytes += $bytesToFree;
+                $freedBytes += $freed;
             }
         }
 
@@ -173,6 +155,49 @@ final class DriveArchiveService
             'freed_bytes' => $freedBytes,
             'skipped_unverified' => $skippedUnverified,
         ];
+    }
+
+    public function rearchiveAssetToDriveOnly(Asset $asset): bool
+    {
+        $conn = $asset->user?->driveConnection;
+        if ($conn === null || empty($asset->drive_file_id)) {
+            return false;
+        }
+
+        return $this->purgeVerifiedAssetFromVps($conn, $asset) !== null;
+    }
+
+    private function purgeVerifiedAssetFromVps(UserDriveConnection $conn, Asset $asset): ?int
+    {
+        $fileId = (string) $asset->drive_file_id;
+        if ($fileId === '' || ! $this->driveService->verifyFileExists($conn, $fileId)) {
+            return null;
+        }
+
+        $disk = Storage::disk($asset->disk);
+        if ($disk->exists($asset->path)) {
+            $disk->delete($asset->path);
+        }
+
+        $bytesToFree = max(0, (int) $asset->size_bytes);
+
+        DB::transaction(function () use ($asset, $conn, $bytesToFree): void {
+            $wasPurged = $asset->purged_from_vps_at !== null;
+            $asset->forceFill([
+                'purged_from_vps_at' => now(),
+            ])->save();
+
+            if (! $wasPurged && $bytesToFree > 0) {
+                /** @var User|null $lockedUser */
+                $lockedUser = User::query()->whereKey($conn->user_id)->lockForUpdate()->first();
+                if ($lockedUser !== null) {
+                    $lockedUser->storage_used_bytes = max(0, $lockedUser->storage_used_bytes - $bytesToFree);
+                    $lockedUser->save();
+                }
+            }
+        });
+
+        return $bytesToFree;
     }
 
     public function restoreAssetFromDrive(Asset $asset): bool
@@ -191,9 +216,34 @@ final class DriveArchiveService
             return false;
         }
 
-        $bytes = $this->driveService->downloadFileBytes($conn, (string) $asset->drive_file_id);
-        $disk->put($asset->path, $bytes);
-        $byteSize = strlen($bytes);
+        if ($asset->disk === 'local') {
+            $targetPath = $disk->path($asset->path);
+            $partPath = $targetPath.'.part_'.Str::random(6);
+            $byteSize = $this->driveService->downloadFileToPath($conn, (string) $asset->drive_file_id, $partPath);
+            File::ensureDirectoryExists(dirname($targetPath));
+            if (! @rename($partPath, $targetPath)) {
+                @unlink($partPath);
+
+                return false;
+            }
+        } else {
+            $tmpPath = storage_path('app/private/tmp_restore_'.Str::uuid());
+            $byteSize = $this->driveService->downloadFileToPath($conn, (string) $asset->drive_file_id, $tmpPath);
+            $stream = fopen($tmpPath, 'rb');
+            if ($stream === false) {
+                @unlink($tmpPath);
+
+                return false;
+            }
+            try {
+                $disk->writeStream($asset->path, $stream);
+            } finally {
+                if (is_resource($stream)) {
+                    fclose($stream);
+                }
+                @unlink($tmpPath);
+            }
+        }
 
         DB::transaction(function () use ($asset, $byteSize): void {
             $wasPurged = $asset->purged_from_vps_at !== null;

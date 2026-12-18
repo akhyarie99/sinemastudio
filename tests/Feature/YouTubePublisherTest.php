@@ -12,15 +12,20 @@ use App\Models\ContentSchedule;
 use App\Models\ContentScheduleItem;
 use App\Models\MusicAlbum;
 use App\Models\MusicAlbumTrack;
+use App\Models\MusicLoopJob;
 use App\Models\Project;
 use App\Models\User;
+use App\Models\UserDriveConnection;
 use App\Models\YoutubeChannel;
 use App\Models\YoutubePublishJob;
+use App\Services\Storage\DriveArchiveService;
 use App\Services\Studio\AssetService;
+use App\Services\YouTube\YouTubeApiService;
 use App\Services\YouTube\YouTubeDispatcherService;
 use App\Services\YouTube\YouTubeSchedulerService;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 
 it('supports multi-channel YouTube scheduling for Autopilot Cerita and Music Albums with upload, thumbnail, and playlist', function () {
     config([
@@ -475,4 +480,91 @@ it('auto-populates rich title, description, tags, playlist, and thumbnail when q
         ->and($job->description)->toContain('Serenity Beyond')
         ->and($job->description)->toContain('City sleeps under the rain tonight')
         ->and($job->tags)->toContain('Raindrop Rhythm');
+});
+
+it('streams a Drive-archived 3h loop video to disk for scheduled YouTube upload and re-archives VPS copy afterwards', function () {
+    config([
+        'services.google.client_id' => 'test-client-id',
+        'services.google.client_secret' => 'test-client-secret',
+    ]);
+
+    $user = User::factory()->create(['credit_balance' => 10]);
+    $this->actingAs($user);
+
+    UserDriveConnection::query()->create([
+        'user_id' => $user->id,
+        'drive_email' => 'driveowner@gmail.com',
+        'refresh_token_encrypted' => Crypt::encryptString('drive-ref'),
+        'auto_backup' => false,
+        'retention_days' => 7,
+    ]);
+
+    $ch = YoutubeChannel::query()->create([
+        'user_id' => $user->id,
+        'channel_id' => 'UC_LOOP_YT_01',
+        'channel_title' => 'Relaxation Loop Channel',
+        'access_token_encrypted' => Crypt::encryptString('yt-tok'),
+        'token_expires_at' => now()->addHour(),
+        'refresh_token_encrypted' => Crypt::encryptString('yt-ref'),
+    ]);
+
+    $assetSvc = app(AssetService::class);
+    $loopAsset = $assetSvc->storeBytes($user, str_repeat('MP4', 50), AssetKind::Render, AssetSource::External, 'video/mp4', 'mp4', durationMs: 10800000);
+    // Simulate archived-only state on Google Drive (0 bytes remaining on VPS)
+    Storage::disk($loopAsset->disk)->delete($loopAsset->path);
+    $loopAsset->forceFill([
+        'drive_file_id' => 'drv-loop-3h-id',
+        'drive_web_url' => 'https://drive.google.com/file/d/drv-loop-3h-id/view',
+        'purged_from_vps_at' => now(),
+    ])->save();
+    $user->forceFill(['storage_used_bytes' => 0])->save();
+
+    $loopJob = MusicLoopJob::query()->create([
+        'user_id' => $user->id,
+        'title' => 'Whispering Desert Rain — Loop Relaksasi',
+        'source_mode' => 'compose',
+        'status' => 'completed',
+        'progress' => 100,
+        'target_duration_minutes' => 180,
+        'render_profile' => 'sharp_1080p',
+        'output_asset_id' => $loopAsset->id,
+        'output_size_bytes' => $loopAsset->size_bytes,
+        'output_duration_seconds' => 10800,
+        'drive_file_id' => 'drv-loop-3h-id',
+        'drive_web_url' => 'https://drive.google.com/file/d/drv-loop-3h-id/view',
+        'auto_purged_from_vps_at' => now(),
+    ]);
+
+    $queued = $this->postJson("/api/youtube/queue/loop/{$loopJob->uuid}", [
+        'channel_uuid' => $ch->uuid,
+        'publish_at' => now()->addHours(2)->toIso8601String(),
+        'dispatch_now' => false,
+    ])->assertCreated();
+
+    $ytJob = YoutubePublishJob::query()->where('video_asset_id', $loopAsset->id)->firstOrFail();
+
+    Http::fake([
+        'https://oauth2.googleapis.com/token' => Http::response(['access_token' => 'fresh-drive-tok', 'expires_in' => 3600], 200),
+        'https://www.googleapis.com/drive/v3/files/drv-loop-3h-id*' => function ($req) {
+            if (($req['alt'] ?? null) === 'media') {
+                return Http::response(str_repeat('VIDEO_STREAM', 20), 200);
+            }
+
+            return Http::response(['id' => 'drv-loop-3h-id', 'trashed' => false], 200);
+        },
+        'https://www.googleapis.com/upload/youtube/v3/videos*' => Http::response('', 200, [
+            'Location' => 'https://upload.googleapis.com/yt-resumable/loop-1',
+        ]),
+        'https://upload.googleapis.com/yt-resumable/loop-1' => Http::response([
+            'id' => 'YT_LOOP_VID_99',
+        ], 200),
+    ]);
+
+    (new UploadToYouTubeJob($ytJob->id))->handle(app(YouTubeApiService::class), app(DriveArchiveService::class));
+
+    expect($ytJob->fresh()->status)->toBe('completed')
+        ->and($ytJob->fresh()->youtube_video_id)->toBe('YT_LOOP_VID_99')
+        ->and($loopAsset->fresh()->isArchivedToDrive())->toBeTrue()
+        ->and(Storage::disk($loopAsset->disk)->exists($loopAsset->path))->toBeFalse()
+        ->and($user->fresh()->storage_used_bytes)->toBe(0);
 });

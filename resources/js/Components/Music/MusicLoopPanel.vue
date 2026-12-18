@@ -2228,7 +2228,7 @@ onBeforeUnmount(() => {
                         rel="noopener noreferrer"
                         class="rounded-lg bg-emerald-500 px-3 py-1.5 text-[11px] font-bold text-slate-950 hover:bg-emerald-400"
                     >
-                        ☁️ Buka di Google Drive
+                        {{ job.auto_purged_from_vps ? '▶️ Putar / Buka di Google Drive' : '☁️ Buka di Google Drive' }}
                     </a>
                     <template v-if="ytChannels.length > 0">
                         <select

@@ -7,6 +7,7 @@ namespace App\Services\Storage;
 use App\Models\Asset;
 use App\Models\UserDriveConnection;
 use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -347,6 +348,45 @@ final class GoogleDriveService
         }
 
         return $res->body();
+    }
+
+    /**
+     * Stream a Google Drive file directly to a local filesystem path with ~2MB PHP RAM usage.
+     */
+    public function downloadFileToPath(UserDriveConnection $conn, string $fileId, string $destPath): int
+    {
+        $accessToken = $this->ensureAccessToken($conn);
+        File::ensureDirectoryExists(dirname($destPath));
+
+        $res = Http::withToken($accessToken)
+            ->timeout(1800)
+            ->withOptions(['sink' => $destPath])
+            ->get("https://www.googleapis.com/drive/v3/files/{$fileId}", [
+                'alt' => 'media',
+            ]);
+
+        if (! $res->successful()) {
+            @unlink($destPath);
+            throw new RuntimeException('Gagal menarik berkas arsip dari Google Drive.');
+        }
+
+        clearstatcache(true, $destPath);
+        $size = is_file($destPath) ? (int) filesize($destPath) : 0;
+        if ($size === 0) {
+            $body = $res->body();
+            if ($body !== '') {
+                file_put_contents($destPath, $body);
+                clearstatcache(true, $destPath);
+                $size = is_file($destPath) ? (int) filesize($destPath) : 0;
+            }
+        }
+
+        if ($size <= 0) {
+            @unlink($destPath);
+            throw new RuntimeException('Berkas hasil pulihan dari Google Drive kosong.');
+        }
+
+        return $size;
     }
 
     /**

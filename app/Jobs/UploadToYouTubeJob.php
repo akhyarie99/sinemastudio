@@ -58,10 +58,12 @@ final class UploadToYouTubeJob implements ShouldQueue
 
         try {
             $videoDisk = Storage::disk($videoAsset->disk);
+            $videoWasArchived = $videoAsset->isArchivedToDrive() || (! $videoDisk->exists($videoAsset->path) && ! empty($videoAsset->drive_file_id));
             if (! $videoDisk->exists($videoAsset->path)) {
                 if (! empty($videoAsset->drive_file_id)) {
                     $job->forceFill(['progress' => 8])->save();
                     $driveArchive->restoreAssetFromDrive($videoAsset);
+                    $videoAsset->refresh();
                 }
             }
 
@@ -71,11 +73,14 @@ final class UploadToYouTubeJob implements ShouldQueue
 
             $localVideoPath = $videoDisk->path($videoAsset->path);
             $localThumbPath = null;
+            $thumbWasArchived = false;
 
             if ($job->thumbnailAsset !== null) {
                 $thumbDisk = Storage::disk($job->thumbnailAsset->disk);
+                $thumbWasArchived = $job->thumbnailAsset->isArchivedToDrive() || (! $thumbDisk->exists($job->thumbnailAsset->path) && ! empty($job->thumbnailAsset->drive_file_id));
                 if (! $thumbDisk->exists($job->thumbnailAsset->path) && ! empty($job->thumbnailAsset->drive_file_id)) {
                     $driveArchive->restoreAssetFromDrive($job->thumbnailAsset);
+                    $job->thumbnailAsset->refresh();
                 }
                 if ($thumbDisk->exists($job->thumbnailAsset->path)) {
                     $localThumbPath = $thumbDisk->path($job->thumbnailAsset->path);
@@ -106,6 +111,14 @@ final class UploadToYouTubeJob implements ShouldQueue
                 'last_uploaded_at' => now(),
                 'last_error' => null,
             ])->save();
+
+            // Clean temporary VPS copies pulled from Google Drive right after YouTube upload finishes
+            if ($videoWasArchived) {
+                $driveArchive->rearchiveAssetToDriveOnly($videoAsset->fresh() ?? $videoAsset);
+            }
+            if ($thumbWasArchived && $job->thumbnailAsset !== null) {
+                $driveArchive->rearchiveAssetToDriveOnly($job->thumbnailAsset->fresh() ?? $job->thumbnailAsset);
+            }
         } catch (Throwable $e) {
             Log::warning("UploadToYouTubeJob #{$job->id} gagal: ".$e->getMessage());
             $job->forceFill([
