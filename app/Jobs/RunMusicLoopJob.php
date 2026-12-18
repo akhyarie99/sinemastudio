@@ -52,4 +52,19 @@ class RunMusicLoopJob implements ShouldQueue
             ])->save();
         }
     }
+
+    public function failed(Throwable $e): void
+    {
+        $job = MusicLoopJob::query()->find($this->musicLoopJobId);
+        if ($job === null || $job->status === 'completed') {
+            return;
+        }
+
+        Log::warning("MusicLoopJob #{$job->id} ({$job->uuid}) failed(): ".$e->getMessage());
+        $job->forceFill([
+            'status' => 'failed',
+            'stage_message' => 'Render gagal atau terhenti di worker.',
+            'error_message' => $e->getMessage(),
+        ])->save();
+    }
 }

@@ -532,3 +532,22 @@ it('supports lightweight jobs_only polling on music loop and isolates asset down
     expect($res->json('jobs'))->toBeArray()
         ->and($res->json('library'))->toBeNull();
 });
+
+it('marks MusicLoopJob as failed cleanly when RunMusicLoopJob::failed() triggers', function () {
+    $user = User::factory()->create();
+    $loopJob = MusicLoopJob::query()->create([
+        'user_id' => $user->id,
+        'title' => 'Test Interrupted Loop',
+        'source_mode' => 'compose',
+        'status' => 'processing',
+        'progress' => 55,
+        'target_duration_minutes' => 180,
+        'render_profile' => 'compact_720p',
+    ]);
+
+    (new RunMusicLoopJob($loopJob->id))->failed(new RuntimeException('Worker stopped mid-render'));
+
+    $fresh = $loopJob->fresh();
+    expect($fresh?->status)->toBe('failed')
+        ->and($fresh?->error_message)->toBe('Worker stopped mid-render');
+});
