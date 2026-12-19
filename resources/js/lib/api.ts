@@ -1022,7 +1022,7 @@ export const api = {
     },
 
     // Looping Relaksasi 1–10 Jam
-    async listMusicLoops(jobsOnly = false): Promise<{
+    async listMusicLoops(jobsOnly = false, audioAssetUuid?: string): Promise<{
         jobs: Array<Record<string, unknown>>;
         library: {
             visuals: Array<{ uuid: string; kind: string; mime: string; name: string; category?: string; duration_ms: number | null; url: string }>;
@@ -1033,8 +1033,15 @@ export const api = {
             element_presets?: Array<{ id: string; label: string; description: string; default_scale_pct: number }>;
         };
     }> {
+        const params: Record<string, string | number> = {};
+        if (jobsOnly) {
+            params.jobs_only = 1;
+        }
+        if (audioAssetUuid) {
+            params.audio_asset_uuid = audioAssetUuid;
+        }
         const { data } = await http.get('/api/music/loop', {
-            params: jobsOnly ? { jobs_only: 1 } : undefined,
+            params: Object.keys(params).length > 0 ? params : undefined,
         });
         return data;
     },

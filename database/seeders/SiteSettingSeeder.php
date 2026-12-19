@@ -13,7 +13,7 @@ class SiteSettingSeeder extends Seeder
     {
         SiteSetting::query()->updateOrCreate(
             ['key' => 'support_whatsapp_url'],
-            ['value' => ['url' => 'https://wa.me/6281200000000', 'label' => 'Live Support WhatsApp']]
+            ['value' => ['url' => 'https://wa.me/6282323026919', 'label' => 'Live Support WhatsApp']]
         );
 
         SiteSetting::query()->updateOrCreate(

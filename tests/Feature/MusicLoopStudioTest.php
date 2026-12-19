@@ -551,3 +551,54 @@ it('marks MusicLoopJob as failed cleanly when RunMusicLoopJob::failed() triggers
     expect($fresh?->status)->toBe('failed')
         ->and($fresh?->error_message)->toBe('Worker stopped mid-render');
 });
+
+it('includes requested audio_asset_uuid and album label in music loop library and serves updated Live Support WA', function () {
+    $user = User::factory()->create();
+    $assetService = app(AssetService::class);
+    $mp3 = $assetService->storeBytes($user, str_repeat('ID3', 40), AssetKind::Audio, AssetSource::Mugen, 'audio/mpeg', 'mp3');
+
+    $album = App\Models\MusicAlbum::query()->create([
+        'user_id' => $user->id,
+        'title' => 'Marble & Sunlight',
+        'theme_idea' => 'Jazz',
+        'genre' => 'Jazz',
+        'language_code' => 'en',
+        'aspect_ratio' => '16:9',
+        'track_count' => 20,
+    ]);
+    $track = App\Models\MusicAlbumTrack::query()->create([
+        'music_album_id' => $album->id,
+        'position' => 20,
+        'title' => 'Eternal Marble Radiance',
+        'status' => 'music_ready',
+    ]);
+    $gen = App\Models\MusicGeneration::query()->create([
+        'user_id' => $user->id,
+        'album_track_id' => $track->id,
+        'mode' => 'prompt',
+        'title' => 'Eternal Marble Radiance',
+        'source' => 'album',
+        'status' => 'completed',
+        'progress' => 100,
+    ]);
+    App\Models\MusicFile::query()->create([
+        'music_generation_id' => $gen->id,
+        'asset_id' => $mp3->id,
+        'variant' => 1,
+        'mugen_file_id' => 'mugen-marble-20',
+    ]);
+
+    $res = $this->actingAs($user)
+        ->getJson("/api/music/loop?audio_asset_uuid={$mp3->uuid}")
+        ->assertOk();
+
+    $found = collect($res->json('library.audios'))->firstWhere('asset_uuid', $mp3->uuid);
+    expect($found)->not->toBeNull()
+        ->and($found['title'] ?? '')->toBe('[Marble & Sunlight #20] Eternal Marble Radiance (Varian 1)');
+
+    $this->actingAs($user)
+        ->get('/music?tab=loop')
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->where('site.support_whatsapp_url.url', 'https://wa.me/6282323026919'));
+});

@@ -86,7 +86,7 @@ class HandleInertiaRequests extends Middleware
             ] : null,
             'site' => [
                 'support_whatsapp_url' => SiteSetting::getValue('support_whatsapp_url', [
-                    'url' => 'https://wa.me/6281200000000',
+                    'url' => 'https://wa.me/6282323026919',
                     'label' => 'Live Support WhatsApp',
                 ]),
                 'tutorial_url' => SiteSetting::getValue('tutorial_url', [

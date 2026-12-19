@@ -174,21 +174,33 @@ final class MusicLoopController extends Controller
             ->all();
 
         // Available audios: MuGen generated tracks + uploaded audio assets
+        $requestedAudioUuid = trim((string) $request->query('audio_asset_uuid', ''));
+
         $mugenAudios = MusicFile::query()
             ->whereHas('generation', fn ($q) => $q->where('user_id', $user->id)->where('status', 'completed'))
-            ->with(['asset', 'generation'])
+            ->with(['asset', 'generation.albumTrack.album:id,title'])
             ->latest('id')
-            ->limit(40)
+            ->limit(300)
             ->get()
-            ->filter(fn (MusicFile $f): bool => $f->asset !== null && $f->asset->purged_from_vps_at === null)
-            ->map(fn (MusicFile $f): array => [
-                'asset_uuid' => $f->asset->uuid,
-                'title' => trim((string) ($f->generation->title ?: 'Lagu MuGen'))." (Varian {$f->variant})",
-                'styles' => $f->generation->styles,
-                'duration_seconds' => $f->duration_seconds,
-                'source' => 'mugen',
-                'url' => $this->assetService->signedUrl($f->asset),
-            ])
+            ->filter(fn (MusicFile $f): bool => $f->asset !== null && ($f->asset->purged_from_vps_at === null || ! empty($f->asset->drive_file_id)))
+            ->map(function (MusicFile $f): array {
+                $gen = $f->generation;
+                $track = $gen?->albumTrack;
+                $albumTitle = trim((string) ($track?->album?->title ?? ''));
+                $baseTitle = trim((string) ($track?->title ?: $gen?->title ?: 'Lagu MuGen'));
+                $prefix = $albumTitle !== ''
+                    ? '['.$albumTitle.' #'.str_pad((string) max(1, (int) ($track?->position ?? 1)), 2, '0', STR_PAD_LEFT).'] '
+                    : '';
+
+                return [
+                    'asset_uuid' => $f->asset->uuid,
+                    'title' => "{$prefix}{$baseTitle} (Varian {$f->variant})",
+                    'styles' => $gen?->styles,
+                    'duration_seconds' => $f->duration_seconds,
+                    'source' => 'mugen',
+                    'url' => $this->assetService->signedUrl($f->asset),
+                ];
+            })
             ->values()
             ->all();
 
@@ -198,7 +210,7 @@ final class MusicLoopController extends Controller
             ->where('source', AssetSource::Upload->value)
             ->whereNull('purged_from_vps_at')
             ->latest('id')
-            ->limit(25)
+            ->limit(50)
             ->get()
             ->map(fn (Asset $a): array => [
                 'asset_uuid' => $a->uuid,
@@ -211,19 +223,45 @@ final class MusicLoopController extends Controller
             ->values()
             ->all();
 
+        $mergedAudios = array_merge($mugenAudios, $uploadedAudios);
+
+        // Guarantee a specifically linked ?audio_asset_uuid= track is always present & selectable even if older than limit(300)
+        if ($requestedAudioUuid !== '' && ! collect($mergedAudios)->contains('asset_uuid', $requestedAudioUuid)) {
+            $reqAsset = Asset::query()->where('uuid', $requestedAudioUuid)->where('user_id', $user->id)->first();
+            if ($reqAsset !== null) {
+                $mf = MusicFile::query()->with('generation.albumTrack.album:id,title')->where('asset_id', $reqAsset->id)->first();
+                $track = $mf?->generation?->albumTrack;
+                $albumTitle = trim((string) ($track?->album?->title ?? ''));
+                $baseTitle = trim((string) ($track?->title ?: $mf?->generation?->title ?: ($reqAsset->meta['title'] ?? basename($reqAsset->path))));
+                $variantLabel = $mf !== null ? " (Varian {$mf->variant})" : '';
+                $prefix = $albumTitle !== '' && $track !== null
+                    ? '['.$albumTitle.' #'.str_pad((string) max(1, (int) $track->position), 2, '0', STR_PAD_LEFT).'] '
+                    : '';
+
+                array_unshift($mergedAudios, [
+                    'asset_uuid' => $reqAsset->uuid,
+                    'title' => "{$prefix}{$baseTitle}{$variantLabel}",
+                    'styles' => $mf?->generation?->styles,
+                    'duration_seconds' => $mf?->duration_seconds ?: ($reqAsset->duration_ms ? (int) round($reqAsset->duration_ms / 1000) : null),
+                    'source' => $mf !== null ? 'mugen' : 'upload',
+                    'url' => $this->assetService->signedUrl($reqAsset),
+                ]);
+            }
+        }
+
         // Album presets (quick-select whole album audio + first ready clip)
         $albumPresets = MusicAlbum::query()
             ->where('user_id', $user->id)
             ->with(['tracks.selectedMusicFile.asset', 'tracks.generations.files.asset'])
             ->latest('id')
-            ->limit(12)
+            ->limit(30)
             ->get()
             ->map(function (MusicAlbum $album): ?array {
                 $audioUuids = [];
                 $visualUuid = null;
                 foreach ($album->tracks as $t) {
                     $mf = $t->selectedMusicFile ?? $t->generations->first()?->files?->first();
-                    if ($mf !== null && $mf->asset !== null && $mf->asset->purged_from_vps_at === null) {
+                    if ($mf !== null && $mf->asset !== null && ($mf->asset->purged_from_vps_at === null || ! empty($mf->asset->drive_file_id))) {
                         $audioUuids[] = $mf->asset->uuid;
                     }
                     if ($visualUuid === null && is_array($t->video_clips)) {
@@ -294,7 +332,7 @@ final class MusicLoopController extends Controller
             'jobs' => $jobs,
             'library' => [
                 'visuals' => $visualAssets,
-                'audios' => array_merge($mugenAudios, $uploadedAudios),
+                'audios' => $mergedAudios,
                 'album_presets' => $albumPresets,
                 'overlays' => $logosAndOverlays,
                 'atmosphere_presets' => $atmospherePresets,

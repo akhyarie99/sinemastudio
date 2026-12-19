@@ -205,6 +205,21 @@ const selectedAudios = computed(() =>
         .map((uuid) => audios.value.find((a) => a.asset_uuid === uuid))
         .filter((a): a is AudioOption => Boolean(a)),
 );
+const audioSearchQuery = ref<string>('');
+const filteredAudios = computed(() => {
+    const q = audioSearchQuery.value.trim().toLowerCase();
+    const list = q
+        ? audios.value.filter(
+              (a) => a.title.toLowerCase().includes(q) || (a.styles ?? '').toLowerCase().includes(q),
+          )
+        : audios.value;
+    // Always float currently selected tracks to the top so linked/picked tracks are visible immediately
+    return [...list].sort((a, b) => {
+        const aSel = selectedAudioUuids.value.includes(a.asset_uuid) ? 0 : 1;
+        const bSel = selectedAudioUuids.value.includes(b.asset_uuid) ? 0 : 1;
+        return aSel - bSel;
+    });
+});
 
 const hasModifiers = computed(() =>
     builtInOverlays.value.length > 0
@@ -828,7 +843,13 @@ let pollTimer: number | null = null;
 
 async function fetchLoopData(): Promise<void> {
     try {
-        const res = await api.listMusicLoops();
+        const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+        const paramAudio = params?.get('audio_asset_uuid') || '';
+        const paramAlbum = params?.get('album_uuid') || '';
+        const paramVisual = params?.get('visual_asset_uuid') || '';
+        const paramTitle = params?.get('title') || '';
+
+        const res = await api.listMusicLoops(false, paramAudio || undefined);
         jobs.value = res.jobs as unknown as LoopJobItem[];
         visuals.value = res.library.visuals;
         audios.value = res.library.audios;
@@ -841,17 +862,15 @@ async function fetchLoopData(): Promise<void> {
             elementPresets.value = res.library.element_presets;
         }
 
-        const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
-        const paramAudio = params?.get('audio_asset_uuid') || '';
-        const paramAlbum = params?.get('album_uuid') || '';
-        const paramVisual = params?.get('visual_asset_uuid') || '';
-        const paramTitle = params?.get('title') || '';
-
         const matchedAlbum = paramAlbum ? albumPresets.value.find((ap) => ap.uuid === paramAlbum) : null;
         if (matchedAlbum) {
             applyAlbumPreset(matchedAlbum);
         } else if (paramAudio && audios.value.some((a) => a.asset_uuid === paramAudio)) {
             selectedAudioUuids.value = [paramAudio];
+            const picked = audios.value.find((a) => a.asset_uuid === paramAudio);
+            if (picked) {
+                noticeMsg.value = `🎯 Lagu terpilih otomatis: ${picked.title}`;
+            }
         } else if (selectedAudioUuids.value.length === 0 && audios.value.length > 0) {
             selectedAudioUuids.value = [audios.value[0].asset_uuid];
         }
@@ -1524,12 +1543,33 @@ onBeforeUnmount(() => {
                     </button>
                 </div>
 
-                <div class="max-h-36 space-y-1 overflow-y-auto rounded-lg border border-slate-800 bg-slate-900/70 p-2">
-                    <p v-if="audios.length === 0" class="text-[11px] text-slate-500">Belum ada lagu selesai. Buat lagu di tab Studio / Album atau upload MP3.</p>
+                <!-- Search & Clear Audio Filter -->
+                <div class="flex flex-wrap items-center gap-2">
+                    <input
+                        v-model="audioSearchQuery"
+                        type="text"
+                        placeholder="🔍 Cari judul lagu atau nama album (mis. Eternal Marble)..."
+                        class="min-w-[200px] flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-100 placeholder:text-slate-500"
+                    />
+                    <button
+                        v-if="selectedAudioUuids.length > 0"
+                        type="button"
+                        class="rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-slate-300 hover:border-rose-400 hover:text-rose-300"
+                        @click="selectedAudioUuids = []"
+                    >
+                        Kosongkan ({{ selectedAudioUuids.length }})
+                    </button>
+                </div>
+
+                <div class="max-h-44 space-y-1 overflow-y-auto rounded-lg border border-slate-800 bg-slate-900/70 p-2">
+                    <p v-if="filteredAudios.length === 0" class="text-[11px] text-slate-500">
+                        {{ audios.length === 0 ? 'Belum ada lagu selesai. Buat lagu di tab Studio / Album atau upload MP3.' : 'Tidak ada lagu yang cocok dengan pencarian.' }}
+                    </p>
                     <label
-                        v-for="a in audios"
+                        v-for="a in filteredAudios"
                         :key="a.asset_uuid"
                         class="flex cursor-pointer items-center justify-between gap-2 rounded px-2 py-1 hover:bg-slate-800/70"
+                        :class="selectedAudioUuids.includes(a.asset_uuid) ? 'bg-amber-500/10 ring-1 ring-amber-400/30' : ''"
                     >
                         <span class="flex items-center gap-2 truncate">
                             <input
