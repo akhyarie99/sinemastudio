@@ -719,7 +719,7 @@ final class YouTubeController extends Controller
             ->firstOrFail();
 
         if ($loopJob->output_asset_id !== null && $this->assetAlreadyActiveInYoutube($user, (int) $loopJob->output_asset_id)) {
-            return response()->json(['message' => 'Video Looping ini sudah masuk antrean atau sudah ter-upload ke YouTube.'], 422);
+            return response()->json(['message' => 'Video Looping ini sudah masuk antrean atau sudah ter-upload ke YouTube. Hapus riwayat di menu 📺 YouTube jika ingin upload ulang.'], 422);
         }
 
         $this->scheduler->enqueueFromLoopJob($user, $loopJob, $channel, $validated);

@@ -567,4 +567,26 @@ it('streams a Drive-archived 3h loop video to disk for scheduled YouTube upload 
         ->and($loopAsset->fresh()->isArchivedToDrive())->toBeTrue()
         ->and(Storage::disk($loopAsset->disk)->exists($loopAsset->path))->toBeFalse()
         ->and($user->fresh()->storage_used_bytes)->toBe(0);
+
+    // Also verify 30-minute loop formats duration cleanly as "30 Menit" instead of "1 Jam"
+    $shortAsset = $assetSvc->storeBytes($user, str_repeat('MP4', 20), AssetKind::Render, AssetSource::External, 'video/mp4', 'mp4', durationMs: 1800000);
+    $shortLoop = MusicLoopJob::query()->create([
+        'user_id' => $user->id,
+        'title' => 'Eternal Marble Radiance — Loop Relaksasi',
+        'source_mode' => 'compose',
+        'status' => 'completed',
+        'progress' => 100,
+        'target_duration_minutes' => 30,
+        'render_profile' => 'compact_720p',
+        'output_asset_id' => $shortAsset->id,
+    ]);
+    $this->postJson("/api/youtube/queue/loop/{$shortLoop->uuid}", [
+        'channel_uuid' => $ch->uuid,
+        'publish_at' => now()->addHours(3)->toIso8601String(),
+        'dispatch_now' => false,
+    ])->assertCreated();
+
+    $shortYt = YoutubePublishJob::query()->where('video_asset_id', $shortAsset->id)->firstOrFail();
+    expect($shortYt->title)->toContain('30 Menit Relaksasi / Fokus')
+        ->and($shortYt->tags)->toContain('30Minutes');
 });

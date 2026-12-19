@@ -285,12 +285,12 @@ final class YouTubeSchedulerService
         }
         $thumb ??= $this->extractThumbnailFrameIfMissing($user, $videoAsset);
 
-        $hours = max(1, (int) round(((int) $loopJob->target_duration_minutes) / 60));
-        $defaultTitle = trim((string) ($options['title'] ?? "{$loopJob->title} ({$hours} Jam Relaksasi / Fokus)"));
-        $defaultDesc = trim((string) ($options['description'] ?? "Musik relaksasi & ambient durasi {$hours} jam: {$loopJob->title}.\nCocok untuk tidur nyenyak, belajar, kerja fokus, dan meditasi.\n\n#RelaxingMusic #SleepMusic #AmbientLoop"));
+        $dur = $this->formatLoopDurationBadge((int) $loopJob->target_duration_minutes);
+        $defaultTitle = trim((string) ($options['title'] ?? "{$loopJob->title} ({$dur['label']} Relaksasi / Fokus)"));
+        $defaultDesc = trim((string) ($options['description'] ?? "Musik relaksasi & ambient durasi {$dur['label']}: {$loopJob->title}.\nCocok untuk tidur nyenyak, belajar, kerja fokus, dan meditasi.\n\n#RelaxingMusic #SleepMusic #AmbientLoop"));
         $tags = ! empty($options['tags']) && is_array($options['tags'])
             ? $options['tags']
-            : ['RelaxingMusic', 'SleepMusic', 'AmbientMusic', 'StudyMusic', "{$hours}Hours"];
+            : ['RelaxingMusic', 'SleepMusic', 'AmbientMusic', 'StudyMusic', $dur['tag']];
 
         $publishAt = $this->resolveRequestedPublishAt($options['publish_at'] ?? null, (int) ($options['jitter_minutes'] ?? 20), $channel);
 
@@ -469,7 +469,7 @@ final class YouTubeSchedulerService
             ->first();
 
         if ($loopJob !== null) {
-            $hours = max(1, (int) round(((int) $loopJob->target_duration_minutes) / 60));
+            $dur = $this->formatLoopDurationBadge((int) $loopJob->target_duration_minutes);
             $cfg = is_array($loopJob->config) ? $loopJob->config : [];
             $thumb = null;
             if (! empty($cfg['visual_asset_uuid'])) {
@@ -482,9 +482,9 @@ final class YouTubeSchedulerService
             return [
                 'source_type' => 'music_loop',
                 'source_id' => $loopJob->id,
-                'title' => "{$loopJob->title} ({$hours} Jam Relaksasi / Fokus)",
-                'description' => "🎧 {$loopJob->title}\nDurasi: {$hours} Jam tanpa jeda untuk tidur nyenyak, belajar fokus, relaksasi, maupun meditasi.\n\n#RelaxingMusic #SleepMusic #AmbientLoop #StudyMusic",
-                'tags' => ['RelaxingMusic', 'SleepMusic', 'AmbientMusic', 'StudyMusic', "{$hours}Hours", Str::limit($loopJob->title, 30, '')],
+                'title' => "{$loopJob->title} ({$dur['label']} Relaksasi / Fokus)",
+                'description' => "🎧 {$loopJob->title}\nDurasi: {$dur['label']} tanpa jeda untuk tidur nyenyak, belajar fokus, relaksasi, maupun meditasi.\n\n#RelaxingMusic #SleepMusic #AmbientLoop #StudyMusic",
+                'tags' => ['RelaxingMusic', 'SleepMusic', 'AmbientMusic', 'StudyMusic', $dur['tag'], Str::limit($loopJob->title, 30, '')],
                 'playlist_title' => null,
                 'category_id' => '10',
                 'default_language' => 'id',
@@ -738,6 +738,28 @@ final class YouTubeSchedulerService
         } finally {
             @unlink($tmpJpg);
         }
+    }
+
+    /**
+     * @return array{label: string, tag: string}
+     */
+    private function formatLoopDurationBadge(int $minutes): array
+    {
+        $mins = max(1, $minutes);
+        if ($mins < 60) {
+            return [
+                'label' => "{$mins} Menit",
+                'tag' => "{$mins}Minutes",
+            ];
+        }
+
+        $hours = round($mins / 60, 1);
+        $hoursStr = rtrim(rtrim(number_format($hours, 1, '.', ''), '0'), '.');
+
+        return [
+            'label' => "{$hoursStr} Jam",
+            'tag' => "{$hoursStr}Hours",
+        ];
     }
 
     /**
